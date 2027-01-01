@@ -20,7 +20,7 @@ plainly.
 
 The domain is every cell on the hermetic venue and one per host and term
 on the bed, of a shell with a prompt pattern and a terminal to print it
-on, and on the bed both cells whose first expect was measured returning
+on, and on the bed the cell whose first expect was measured returning
 the waiting prompt and its own answer together, which the projection
 alone would not keep.
 """
@@ -56,9 +56,7 @@ ROUNDS = 3
 ROUND_S = 20.0
 """How long one ``expect`` waits for the prompt."""
 
-PROMPT_AND_ANSWER_IN_ROUND_ONE = frozenset(
-    {"bed-unix[test2:telnet:sftp]", "bed-unix[test4:telnet:ftp]"}
-)
+PROMPT_AND_ANSWER_IN_ROUND_ONE = frozenset({"bed-unix[test2:telnet:sftp]"})
 """The bed cells whose first expect was measured returning the waiting prompt and its own
 answer together: kept beside the projection."""
 
@@ -71,7 +69,7 @@ def applies(resolved: ResolvedCell) -> bool:
 
 
 def drawn(space: "Sequence[ResolvedCell]", venue: str) -> "frozenset[str]":
-    """The labels the draw keeps: the answer contracts' of *space*, and the two measured reading
+    """The labels the draw keeps: the answer contracts' of *space*, and the one measured reading
     both in round one."""
     return answer_domain(space, venue) | PROMPT_AND_ANSWER_IN_ROUND_ONE
 

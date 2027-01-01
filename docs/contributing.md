@@ -1838,7 +1838,7 @@ placed once, by one function (`part_of_item` in `tests/conformance/conftest.py`)
 
 | Item | Part |
 |---|---|
-| a cell | the part of the cell's element: `unix` for a host of the lab file's `unix` lab (`test1`, `test2`, `test3`), `guests` for every other (`test4` and `ubu2404` too) |
+| a cell | the part of the cell's element: `unix` for a host of the lab file's `unix` lab (`test1`, `test2`, `test3`), `guests` for every other (`ubu2404` too). `test4` has no cell: it is only the hop of the Zephyr guests and of `ubu2404` (`HOPS_ONLY` in `tests/conformance/_bed.py`) |
 | a leg of a cell (proxied, chained, own-credential) | its base cell's |
 | a container cell, and the cell of the ftp server confined to one directory | its parent's: `alpine320-on-test3` and `centos7-on-test1` are `unix` |
 | a netcat contract cell | the part of the element it names |
@@ -3896,13 +3896,16 @@ new behaviour, machine or profile does not do is only listed.
 
 ```text
 Conformance-loss: <behaviour> <number of losses> <digest>: <why this is right>
+Conformance-loss: host <host> <number of losses> <digest>: <why this is right>
 ```
 
 The maintainer reads the lines and the losses in the summary of CI's `lint-python` job, so write
 the reason for someone who did not see the change. The line is a footer: it stands with the other
 trailers, after a blank line, in a commit with a conventional subject (`test: ...`). Under any
 other subject it is not read. A landing has one line for each behaviour, in any of its commits,
-and a squash has to keep it. The digest is over the very losses of the whole landing, so when they
+and a squash has to keep it. A host that no route is measured on any more has one line of its own
+(the second form), for all the routes it had and for no loss of another host. The reason then says
+which hosts keep what it promised. The digest is over the very losses of the whole landing, so when they
 change, the line is stale and the check prints the new one.
 
 ### Declaring a limitation

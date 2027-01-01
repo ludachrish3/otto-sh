@@ -545,13 +545,13 @@ venue's cells:
   is exhaustive by arithmetic. This is what `make conformance`
   runs and what the nightly CI job runs.
 - **Bed (`OTTO_CONFORMANCE_BED=1`).** Real hardware, built from the bed's own
-  lab data by `tests/conformance/_bed.py`: the Unix VMs across
+  lab data by `tests/conformance/_bed.py`: the Unix VMs `test1` to `test3` across
   `{ssh, telnet} × {scp, sftp, ftp, nc}` and `test2` also over its serial
   `console` × `{scp, sftp, ftp}` (never `nc`, which a console refuses), the
   five BusyBox guests over hopped telnet, `bb1350` also over hopped ssh (its
   2012 dropbear) and over its serial `console` with `shell`, and the seven
-  Zephyr guests over their consoles.
-  55 cells over 16 elements — 35 `bed-unix`, 13 `bed-busybox`, 7
+  Zephyr guests over their consoles. `test4` is the hop to those and has no cell of its own.
+  47 cells over 15 elements — 27 `bed-unix`, 13 `bed-busybox`, 7
   `bed-zephyr` — of which 11 open a single-client console (the seven Zephyr
   cells, `test2`'s three and `bb1350`'s one). The bed's wedge guard relies
   on otto draining each of those consoles to quiet before it releases it
@@ -566,8 +566,8 @@ venue's cells:
   ({ref}`hosted lanes <hosted-lanes>`;
   `tests/unit/test_tier_marker_invariants.py` asserts that no other lane
   can set the knob), and the lane is **exhaustive by
-  default** rather than sampled (a part always is), because a budget of 8 against a space of 55
-  measures roughly one cell in seven and the crossing is this venue's whole claim.
+  default** rather than sampled (a part always is), because a budget of 8 against a space of 47
+  measures roughly one cell in six and the crossing is this venue's whole claim.
   `make conformance-bed CONFORMANCE_CELLS=N` samples off the session seed
   instead.
 
@@ -631,7 +631,8 @@ two agent sessions — take turns on a console. These do not take it:
   console with no console lock;
 - `tests/e2e/console`, which guards `test2`'s serial line with the `test2`
   host lease, a different lock from the one the conformance `console` cells
-  on `test2` take;
+  on `test2` take (their `xdist_group` only gives them to one worker, to save
+  time: it keeps nobody else off the line);
 - an item that carries no `resolved_cell` param at all: the autouse fixture
   reads the cell off the item's callspec, so a test parametrized some other
   way gets no hold (the bed openers' witness is deliberately the only such
@@ -800,7 +801,7 @@ resolving its loopback `sshd` visible rather than silent. Measured on the
 dev VM today, the hermetic space holds 8 cells and the default budget is 8 —
 so at the hermetic default the draw *is* the whole space, and sampling only
 starts to bite at a smaller budget. The bed venue is where the space is
-genuinely bigger than a budget (55 against 8), which is why its lane sets
+genuinely bigger than a budget (47 against 8), which is why its lane sets
 `OTTO_CONFORMANCE_CELLS=all` and draws every one.
 
 ### Why it is nightly, not per-push

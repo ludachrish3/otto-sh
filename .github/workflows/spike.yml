@@ -1,0 +1,17 @@
+name: spike
+on:
+  push:
+    branches: [spike/bed-on-runner-1047]
+permissions:
+  contents: read
+  packages: read
+  statuses: read
+jobs:
+  conformance:
+    permissions:
+      contents: read
+      packages: read
+      statuses: read
+    uses: ./.github/workflows/bed.yml
+    with:
+      lanes: '["make conformance-bed-guests COPIES_TRIAL=a", "make conformance-bed-guests COPIES_TRIAL=b"]'

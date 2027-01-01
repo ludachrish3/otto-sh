@@ -1,6 +1,6 @@
 """The lab context a HOPPED bed cell needs before it can open at all.
 
-23 of the bed venue's 55 cells name a host that is only reachable through
+23 of the bed venue's 47 cells name a host that is only reachable through
 another one: the five BusyBox guests hop ``test1`` (bb1350 three times, over
 telnet, ssh and console), the seven Zephyr guests hop ``test4``, and
 ``test2``'s three console cells dial their console server ``test1`` (measured,

@@ -39,7 +39,7 @@ implementation and its userland, not by a bed host's name.
 
 | Bed hosts | What they are |
 | --- | --- |
-| `test1`, `test2`, `test3`, `test4` | Ubuntu lab VM |
+| `test1`, `test2`, `test3` | Ubuntu lab VM |
 | `bb1161` | BusyBox 1.16.1 guest |
 | `bb1211` | BusyBox 1.21.1 guest |
 | `bb1281` | BusyBox 1.28.1 guest |
@@ -54,7 +54,7 @@ by every bed host listed in it.
 
 | Netcat | `exec_name` | Bed hosts | Route | `ss` | `netstat` | `proc` |
 | --- | --- | --- | --- | --- | --- | --- |
-| netcat-openbsd | `nc` | `test1`, `test2`, `test3`, `test4` | direct | works | works | works |
+| netcat-openbsd | `nc` | `test1`, `test2`, `test3` | direct | works | works | works |
 | BusyBox 1.16.1 applet | `nc` | `bb1161` | tunnelled | tool absent | works | works |
 | BusyBox 1.21.1 applet | `nc` | `bb1211` | tunnelled | tool absent | works | works |
 | BusyBox 1.28.1 applet | `nc` | `bb1281` | tunnelled | tool absent | works | works |
@@ -74,5 +74,5 @@ host does not have the tool the strategy runs.
 
 | Bed hosts | `ss` | `netstat` | `python` | `proc` |
 | --- | --- | --- | --- | --- |
-| `test1`, `test2`, `test3`, `test4`, `ubu2404` | works | works | works | works |
+| `test1`, `test2`, `test3`, `ubu2404` | works | works | works | works |
 | `bb1161`, `bb1211`, `bb1281`, `bb1310`, `bb1350` | not available | works | not available | works |

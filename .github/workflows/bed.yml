@@ -603,8 +603,32 @@ jobs:
           uv run --no-sync python -m scripts.bed.runner_bed up "${options[@]}"
 
       - name: Run the lane
-        timeout-minutes: 85
-        run: uv run python -m scripts.bed.runner_bed run --log reports/bed/lane.txt -- $LANE_COMMAND
+        timeout-minutes: 100
+        run: |
+          mkdir -p reports/bed
+          lscpu | grep "Model name" > reports/bed/cpu.txt
+          cp reports/bed/run/bed.json "$RUNNER_TEMP/bed8.json"
+          vmstat -n -t 2 > reports/bed/vmstat.txt & sampler=$!
+          series="1:8 4:8 8:8 1:12 4:12 8:16"
+          case "$LANE_COMMAND" in *TRIAL=b) series="8:16 4:12 1:12 8:8 4:8 1:8" ;; esac
+          rc=0
+          for one in $series; do
+            n=${one%:*}; export PYTEST_XDIST_AUTO_NUM_WORKERS=${one#*:}
+            python3 - "$n" "$RUNNER_TEMP/bed8.json" <<'PY'
+          import json, sys
+          bed = json.load(open(sys.argv[2]))
+          bed["copies"] = [c for c in bed["copies"] if c["number"] <= int(sys.argv[1])]
+          json.dump(bed, open("reports/bed/run/bed.json", "w"))
+          PY
+            name=c${n}w$PYTEST_XDIST_AUTO_NUM_WORKERS
+            echo "== $name $(date -u +%T)"; date +%s > "reports/bed/start-$name"
+            uv run python -m scripts.bed.runner_bed run --log "reports/bed/lane-$name.txt" -- $LANE_COMMAND || rc=$?
+            date +%s > "reports/bed/end-$name"; free -m > "reports/bed/free-$name"
+            mkdir -p "reports/bed/out-$name"; cp -r reports/junit "reports/bed/out-$name/"; mv reports/conformance-records "reports/bed/out-$name/rec"
+          done
+          mkdir -p reports/conformance-records; cp -r "reports/bed/out-$name/rec/." reports/conformance-records/
+          kill "$sampler"
+          exit "$rc"
 
       - name: A lane that leaves the tree changed is red
         if: always() && needs.firmware.result == 'success' && needs.guest-files.result == 'success' && needs.base-images.result == 'success'

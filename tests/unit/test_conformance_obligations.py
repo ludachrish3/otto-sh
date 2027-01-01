@@ -120,7 +120,7 @@ def test_the_bed_owes_the_reconciled_totals():
         "keys": len(owed),
         "asked": sum(one.asked for one in owed),
         "evidence": sum(len(one.drawn) for one in owed),
-    } == {"routes": 6039, "keys": 2980, "asked": 2343, "evidence": 2108}
+    } == {"routes": 5103, "keys": 2623, "asked": 2016, "evidence": 1845}
 
 
 def _every_asked_item():
@@ -332,10 +332,10 @@ def test_the_bed_collects_exactly_what_it_owes(on_the_bed):
             for cell in crossed(space, selection_for(row))
             if module.applies(cell) and base_label(cell) not in kept
         }
-    assert len(left_out) == 237
+    assert len(left_out) == 172
     found = account(obligations(BED), on_the_bed)
     assert set(found.not_collected) == left_out
-    assert len(found.not_collected) == 237
+    assert len(found.not_collected) == 172
     assert found.unowed == ()
 
 
@@ -364,9 +364,8 @@ def test_dropping_one_of_two_transfers_under_an_answer_key_is_seen(on_the_bed):
     for one in on_the_bed:
         if one.behaviour == "answer-first-expect":
             by_key[one.key].append(one)
-    pairs = [found for found in by_key.values() if len(found) == 2]
-    assert len(pairs) == 2, "premise: two keys are asked over two transfers"
-    dropped = pairs[0][0]
+    (pair,) = [found for found in by_key.values() if len(found) == 2]
+    dropped = pair[0]
     found = account(obligations(BED), [one for one in on_the_bed if one != dropped])
     missing = [gap for gap in found.not_collected if gap.why == MISSING]
     assert missing == [Gap(*dropped, why=MISSING)]
@@ -423,7 +422,7 @@ def test_a_marker_lost_from_a_module_is_evidence_missing(on_the_bed, monkeypatch
     assert [gap.key for gap in missing] == [
         one.key for one in owed if one.behaviour == row.id and "entry=exec" in one.key
     ]
-    assert len(missing) == 28
+    assert len(missing) == 25
 
 
 @pytest.mark.parametrize("why", ["not asked there", "outside the domain"])
@@ -511,7 +510,7 @@ def test_every_test_that_collects_this_suite_in_a_child_takes_one_environment():
         for name, source in _child_sessions(path).items()
     }
     without = {name for name, source in sessions.items() if "conformance_child_env(" not in source}
-    assert len(sessions) - len(without) == 9, "a child of this suite came or went: count it here"
+    assert len(sessions) - len(without) == 10, "a child of this suite came or went: count it here"
     strays = {name for name in without if name.partition("::")[0] not in holds_none_of_it}
     assert not strays, (
         f"{sorted(strays)} start a pytest child with an environment of their own: take "

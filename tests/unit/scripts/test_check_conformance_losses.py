@@ -3,6 +3,7 @@
 import dataclasses
 import importlib.metadata
 import json
+import re
 import sys
 import tempfile
 import venv
@@ -263,6 +264,74 @@ def test_each_behaviour_has_its_one_line_and_no_line_is_about_anything_else(line
     wrong = gate.refusals(["a 1 0123456789ab"], lines)
     assert len(wrong) == len(said)
     assert all(map(str.startswith, wrong, said))
+
+
+# --- A host that leaves -----------------------------------------------------------------------
+
+
+def _on(specimen: str, route: str = "ssh", **changed: Any) -> "dict[str, Any]":
+    axes = {"specimen": specimen, "profile": "gnu"}
+    return promise(route=f"specimen={specimen};{route}", axes=axes, **changed)
+
+
+_TWO_HOSTS = [
+    _on("test2"),
+    _on("test4"),
+    _on("test4", "nc"),
+    _on("test4", behaviour="netcat"),
+]
+
+
+def _lines(*head: "dict[str, Any]") -> "list[str]":
+    return gate.owed(gate.compare(listed(*_TWO_HOSTS), listed(*head))[0])
+
+
+def test_a_host_that_is_gone_has_one_line_for_all_it_promised():
+    (line,) = _lines(_on("test2"))
+    assert re.fullmatch("host test4 3 [0-9a-f]{12}", line)
+    assert gate.refusals([line], [f"{line}: test2 keeps each"]) == []
+    assert gate.refusals([line], [f"{line.removeprefix('host ')}: right"])
+
+
+def test_the_line_of_a_host_answers_for_no_other_loss():
+    """Not for a promise of another host, lost in the same landing, whatever its behaviour."""
+    (alone,) = _lines(_on("test2"))
+    for other in (_lines(_on("test2", put=FAILS)), _lines()):
+        assert alone in other
+        (more,) = {*other} - {alone}
+        assert gate.refusals(other, [f"{alone}: right"]) == [f"no line for: {more}"]
+
+
+def test_a_host_that_keeps_one_route_has_a_line_for_each_behaviour():
+    lines = _lines(_on("test2"), _on("test4"))
+    assert [line.rsplit(" ", 1)[0] for line in lines] == ["netcat 1", "transfer-mode 1"]
+
+
+def test_a_host_named_in_another_s_route_is_not_the_host_that_is_gone():
+    """A hop that is no longer measured still leads to what is: the axes say whose route it is."""
+    behind = _on("zephyr", "path=test4")
+    base = listed(*_TWO_HOSTS, behind)
+    (line,) = gate.owed(gate.compare(base, listed(_on("test2"), behind))[0])
+    assert line.startswith("host test4 3 ")
+    lines = gate.owed(gate.compare(base, listed(_on("test2")))[0])
+    assert [line.rsplit(" ", 1)[0] for line in lines] == ["host test4 3", "host zephyr 1"]
+
+
+def test_a_route_that_is_still_listed_has_the_line_of_its_behaviour():
+    """Whatever host the other tree says it is of: only a route that is gone is the host's."""
+    here = _on("test2") | {"route": _on("test4")["route"]}
+    lines = gate.owed(gate.compare(listed(_on("test4")), listed(here | {"drawn": False}))[0])
+    assert [line.rsplit(" ", 1)[0] for line in lines] == ["transfer-mode 1"]
+
+
+def test_the_line_of_a_host_says_which_behaviours_it_lost():
+    """The same route of another behaviour is another loss."""
+    head = listed(_on("test2"))
+    one, other = (
+        gate.owed(gate.compare(listed(_on("test2"), _on("test4", behaviour=name)), head)[0])
+        for name in ("netcat", "transfer-mode")
+    )
+    assert one != other
 
 
 # --- Against a commit -------------------------------------------------------------------------

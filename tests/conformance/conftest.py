@@ -14,22 +14,16 @@ or a path-less ``pytest -m conformance`` collects nothing and exits 5 — every
 five BusyBox artifacts as subprocesses. ``not conformance`` now rides every
 catch-all in ``Makefile`` and ``noxfile.py`` for exactly that reason.
 
-DELIBERATELY STAMPS NOTHING ELSE, and ``xdist_group`` is the one it would be
-tempting to add. **CORRECTED, WITH A MEASUREMENT.** This paragraph used to say
-that a group stamped here would be honoured under ``make conformance`` and
-silently inert under ``pytest tests/conformance``, because this hook's position
-relative to xdist's own ``pytest_collection_modifyitems`` depends on the
-INVOCATION SHAPE. That is TRUE of ``tests/integration/host/`` and NOT of this
-tree, and the difference is structural: ``tests/conformance`` is itself a
-``testpaths`` entry (``pyproject.toml``), so this conftest is an *initial*
-conftest under BOTH shapes and the shape decides nothing. Measured here, one
-cell's six items under ``-n2 --dist loadgroup``: with the stamp and no
-``tryfirst`` there is no ``@group`` suffix in EITHER shape and the items split
-across two workers; adding ``tryfirst`` makes it honoured in BOTH (``@local``
-suffix, all six on one worker). What the stamp depends on is ``tryfirst`` and
-``--dist loadgroup``, not the command line. This tree still stamps no group,
-and ``tests/conformance/_console_safety.py`` records the three reasons a LOCK
-was chosen over one for the single-client-console protection below.
+IT STAMPS ONE THING MORE: an ``xdist_group`` on the items of ``test2``'s serial
+console, which saves time and protects nothing. What protects a console that
+serves one client is a lock; ``tests/conformance/_console_safety.py`` records
+why, and what the one group is for. xdist reads the groups in its own
+``pytest_collection_modifyitems``, so the stamp takes effect only with
+``tryfirst`` here and ``--dist loadgroup`` (both measured: without either, no
+``@group`` suffix and the items spread over the workers). The shape of the
+invocation, path-named or ``-m conformance``, decides nothing:
+``tests/conformance`` is a ``testpaths`` entry, so this conftest is an
+*initial* one under both, unlike that of ``tests/integration/host/``.
 
 Each module here ALSO declares ``pytestmark = [pytest.mark.conformance]``, and
 those marks are load-bearing rather than redundant, for the reasons
@@ -61,6 +55,7 @@ from tests.conformance import (
 )
 from tests.conformance._console_safety import (
     SharedCpuLock,
+    console_line,
     opens_a_single_client_console,
     serialized_console,
     serialized_shared_cpu,
@@ -337,7 +332,7 @@ def pytest_generate_tests(metafunc):
     set is to mark the item SKIPPED, which would put back exactly the silent
     green this whole venue is built against -- and the failure would be
     invisible in a report that already contains the draw line. Unreachable
-    from real data (of the 55 bed cells, 3 are outside the transfer domain and
+    from real data (of the 47 bed cells, 3 are outside the transfer domain and
     7 outside the timeout one; 0 of the 8 hermetic cells is outside either, and
     the application-shell domain keeps the loopback cells of every hermetic
     draw that holds one), so
@@ -474,8 +469,12 @@ def part_of_item(item) -> str:
     return GUESTS if item.get_closest_marker("bed_guests") is not None else UNIX
 
 
+@pytest.hookimpl(tryfirst=True)
 def pytest_collection_modifyitems(config, items):
     """Auto-apply the ``conformance`` marker to every item under this tree, then take a part.
+
+    The items of one serial line (:func:`~tests.conformance._console_safety.console_line`) are
+    made one ``xdist_group``. ``tryfirst``, because xdist reads the groups in this same hook.
 
     Idempotent and additive: an item that already declares the marker is
     unharmed, and any other marker it carries survives.
@@ -488,6 +487,10 @@ def pytest_collection_modifyitems(config, items):
     ours = [item for item in items if _CONFORMANCE_ROOT in item.path.parents]
     for item in ours:
         item.add_marker("conformance")
+        resolved = _cell_under_test(item)
+        line = None if resolved is None else console_line(resolved)
+        if line is not None:
+            item.add_marker(pytest.mark.xdist_group(line))
     part = _part_of_run()
     if part is None:
         return
@@ -631,7 +634,7 @@ def _single_client_console(request: pytest.FixtureRequest, _shared_cpu_family: N
     every contract here opens and closes inside the body, well within it.
 
     A no-op for every other cell. That is the whole point of a lock rather than
-    an ``-n0`` lane: the bed venue's 55 cells include 11 single-client console
+    an ``-n0`` lane: the bed venue's 47 cells include 11 single-client console
     ones, and only those eleven pay for the serialization. Full one-group
     serialization of the bed measured >450s against the Makefile's 240s cap
     (``tests/integration/host/conftest.py``'s grouping note), which is the

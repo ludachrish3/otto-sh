@@ -127,6 +127,11 @@ for _once, _key, _name in _SOAKS:
         RUNNER_LANES[_once], by_hand=True, name=_name, nightly=True
     )
 
+for _t in "ab":
+    RUNNER_LANES[f"make conformance-bed-guests COPIES_TRIAL={_t}"] = dataclasses.replace(
+        RUNNER_LANES["make conformance-bed-guests"], by_hand=True, name=f"series-{_t}", copies="bb1350=8"
+    )
+
 GITHUB_ONLY = frozenset(
     {"make conformance-bed-unix", "make conformance-bed-guests", "make conformance-results"}
 )

@@ -28,7 +28,7 @@ from tests._fixtures._host_pool import DOCKER_HOST
 from tests._fixtures.docker_reap import docker_parents
 from tests._fixtures.labdata import lab_data_path
 from tests._fixtures.paths import CHECKOUT_ROOT, TECH1_GOLDEN
-from tests.conformance._bed import BED_SUDO
+from tests.conformance._bed import BED_SUDO, HOPS_ONLY
 from tests.e2e.test_tunnel_e2e import _INGRESS
 from tests.unit.scripts._bed_guest_harness import exec_command
 from tests.unit.scripts._bed_provision_harness import PROVISION, Bed, Run
@@ -213,7 +213,11 @@ def test_the_ftp_jail_role_is_the_host_the_conformance_cell_names():
 
 
 def test_the_sudo_policy_of_hosts_json_is_the_bed_sudo_table():
-    for key, host in hosts.read_hosts()["host"].items():
+    table = hosts.read_hosts()["host"]
+    assert {element for element, _ in BED_SUDO} == table.keys() - HOPS_ONLY
+    assert not any(table[key]["sudo"] for key in HOPS_ONLY), "a hop needs no sudo"
+    for key in table.keys() - HOPS_ONLY:
+        host = table[key]
         fact = BED_SUDO[(key, "test")]
         lines = host["sudo"]
         assert fact.asks_password

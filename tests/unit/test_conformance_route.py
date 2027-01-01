@@ -399,15 +399,15 @@ def test_a_small_hermetic_sample_always_holds_a_cell_traced_at_open():
     assert all(module.applies(cell) for cell in cells)
 
 
-def test_the_two_extra_answer_cells_are_decided_in_the_draw_alone(bed, monkeypatch):
+def test_the_extra_answer_cell_is_decided_in_the_draw_alone(bed, monkeypatch):
     """What the draw drops is dropped from collection too: there is no second list."""
     module = importlib.import_module("tests.conformance.test_answer_expect_contract")
     extra = module.PROMPT_AND_ANSWER_IN_ROUND_ONE
     monkeypatch.setattr(_answer, "_venue_domain", lambda draw: draw(bed, BED))
-    cells = [cell for cell in bed if cell_label(cell) in extra]
-    assert [module.applicable_cell(cell) for cell in cells] == [True, True]
+    (cell,) = [cell for cell in bed if cell_label(cell) in extra]
+    assert module.applicable_cell(cell)
     monkeypatch.setattr(module, "drawn", _answer.answer_domain)
-    assert [module.applicable_cell(cell) for cell in cells] == [False, False]
+    assert not module.applicable_cell(cell)
 
 
 def test_every_module_with_a_draw_says_both_halves():

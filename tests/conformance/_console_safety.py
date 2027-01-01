@@ -19,7 +19,7 @@ inherits nothing, and the venue's default ``-n auto --dist loadgroup``
 (``pyproject.toml`` addopts) would put two workers on one console.
 
 WHAT THE COLLISION ACTUALLY LOOKS LIKE HERE, measured rather than assumed,
-because it is not the shape the integration tree faces. The bed space is 55
+because it is not the shape the integration tree faces. The bed space is 47
 cells of which 11 open a single-client console: the 7 ``bed-zephyr`` cells --
 ONE cell per guest, since a Zephyr host reports a single ``(term, console)``
 pair -- plus the 4 cells that reach a unix host over the ``console`` term
@@ -40,10 +40,10 @@ open. EXCLUSIVE and not the SHARED hold the integration tree's per-device
 tests take, and the difference is not a preference: SHARED is safe THERE only
 because the ``xdist_group`` stamp has already pinned one device's tests to one
 worker, so the shared holders are never two clients of one console. This tree
-has no such stamp (see below), so SHARED would permit exactly the collision
-above. EXCLUSIVE costs the parallelism of running two DIFFERENT guests at
-once, which is 11 cells' worth of the space and, at the default budget of 8
-drawn from 55, usually one or two.
+stamps one line only, to save time (see below), and SHARED would permit exactly
+the collision above on every other. EXCLUSIVE costs the parallelism of running
+two DIFFERENT guests at once, which is 11 cells' worth of the space and, at the
+default budget of 8 drawn from 47, usually one or two.
 
 ANOTHER PYTEST SESSION of the same user is serialized too: the lock lives
 under ``tests._fixtures.bed_locks.bed_lock_root()``, as the integration
@@ -111,8 +111,8 @@ one cell's six items under ``-n2 --dist loadgroup``: WITHOUT ``tryfirst``,
 inert in both shapes (no ``@group`` suffix, items split gw0/gw1); WITH it,
 honoured in both (``@local`` suffix, all six on gw0).
 
-So the option was live and it was still not taken, for three reasons that
-survive the correction:
+So the option was live, and as the PROTECTION it was still not taken, for three
+reasons that survive the correction:
 
 - A GROUP IS ONLY READ BY ``--dist loadgroup``. Measured, same stamp, same
   tree, ``-n2 --dist load``: silently ignored, items split, no suffix. The
@@ -126,15 +126,25 @@ survive the correction:
   inferring it from a nodeid suffix.
 - THERE IS ALMOST NO PARALLELISM TO PRESERVE. A group's whole advantage over
   an exclusive lock is that two DIFFERENT guests can still run at once; 11 of
-  the 55 cells are console cells, and at the default budget of 8 a run draws
+  the 47 cells are console cells, and at the default budget of 8 a run draws
   one or two of them.
+
+A GROUP IS USED FOR THE TIME, on one line. ``test2``'s serial console is one
+device with a tenth of the unix part's items and a quarter of its work, and a
+worker that is handed one while another worker holds the lock sits out the
+wait: 35 worker-minutes in a run of 37 minutes on four workers.
+:func:`console_line` names that line, and ``tests/conformance/conftest.py``
+makes its items one ``xdist_group``, so one worker takes them one after
+another and the others run something else. The lock stays, and it is still
+what protects the line: a group that is not honoured costs time and nothing
+else. Neither says anything to those listed above who take no lock or another.
 
 WHY NOT DROP THE CONSOLE CELLS FROM THE SPACE. That is the safest option and
 it was rejected on what it costs: spec s4 names the Zephyr guests as bed
-hosts, and a venue that resolves 44 of 55 cells would ship without ever
+hosts, and a venue that resolves 36 of 47 cells would ship without ever
 reaching the one host family whose contract nothing else crosses. The
 exclusion would also have to be argued down in the docs as deliberate rather
-than accidental. The lock keeps all 55.
+than accidental. The lock keeps all 47.
 """
 
 import fcntl
@@ -142,6 +152,7 @@ import os
 from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
+from functools import cache
 from pathlib import Path
 
 from otto.host.telnet import abort_console_transports
@@ -170,7 +181,7 @@ from tests.conformance._resolved import ResolvedCell
 # rule against otto's OWN answer -- `isinstance(host, EmbeddedHost)`, the class
 # whose `__post_init__` is the only place in `src/` that sets
 # `TelnetOptions.single_client_console=True`, or a host built on the
-# `console` term -- over the whole 55-cell space, so a renamed kind reddens
+# `console` term -- over the whole bed space, so a renamed kind reddens
 # there instead of silently unprotecting a guest.
 SINGLE_CLIENT_CONSOLE_KINDS = frozenset({BED_ZEPHYR})
 
@@ -190,8 +201,8 @@ FAMILY_RESOURCE_NAME = "busybox_family.resource"
 # guests) contend for its CPU the way the BusyBox guests contend for
 # `test1`'s. A guest whose lab entry hops through this host, and that is not a
 # single-client console cell, takes the lock below. Keyed on the hop and not
-# on the kind: the Ubuntu guest's kind is `bed-unix`, the same as `test1` to
-# `test4` themselves.
+# on the kind: the Ubuntu guest's kind is `bed-unix`, the same as `test1`'s
+# own.
 TEST4_GUESTS_HOP = "test4"
 TEST4_GUESTS_GATE_NAME = "test4_guests.gate"
 TEST4_GUESTS_RESOURCE_NAME = "test4_guests.resource"
@@ -220,6 +231,22 @@ _HELD: "list[Path]" = []
 def opens_a_single_client_console(resolved: ResolvedCell) -> bool:
     """Whether standing *resolved* up puts a client on a single-client console."""
     return resolved.kind in SINGLE_CLIENT_CONSOLE_KINDS or on_console(resolved)
+
+
+def console_line(resolved: ResolvedCell) -> "str | None":
+    """The one serial line *resolved* is reached over, by the name the lab gives it, or None.
+
+    That is what the lab entry of its host reserves, and a host with one line for everybody
+    reserves it. No other console is named: a guest's is a port of its emulator, and a bed can
+    have more of them.
+    """
+    return _reserved_by(resolved.host_element) if on_console(resolved) else None
+
+
+@cache
+def _reserved_by(element: str) -> "str | None":
+    """What *element*'s lab entry reserves, in one name. Every item of a run asks."""
+    return "+".join(sorted(lab_entry(element, tech=BED_TECH).get("resources", ()))) or None
 
 
 def shared_cpu_lock(kind: "str | None", element: str) -> "SharedCpuLock | None":

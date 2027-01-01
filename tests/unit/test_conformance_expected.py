@@ -14,6 +14,7 @@ from tests._fixtures.paths import CHECKOUT_ROOT
 from tests._fixtures.support_matrix import SURFACES
 from tests.conformance import _expected, _expected_at, _obligations, _promise
 from tests.conformance._answer import LEAK_PLACES
+from tests.conformance._entry import EXEC, RUN
 from tests.conformance._expected import (
     KINDS,
     LEG,
@@ -24,6 +25,7 @@ from tests.conformance._expected import (
 )
 from tests.conformance._expected_at import axes_of, matching
 from tests.conformance._obligations import asked_items, module_of
+from tests.conformance._promise import RoutePromise
 from tests.conformance._venue import BED, HERMETIC, VENUES
 
 # Its subject is the conformance suite's own file; the suite runs on one Python.
@@ -228,13 +230,42 @@ def test_every_entry_is_about_routes_and_parts_that_are_asked() -> None:
             )
 
 
-def test_every_route_has_one_promise_for_each_part() -> None:
+_ONE_ENUMERATION = pytest.mark.xdist_group("every_promise")
+"""Keeps the tests over :func:`promised` on one worker, so it is made once."""
+
+
+@pytest.fixture(scope="module")
+def promised() -> "dict[str, list[RoutePromise]]":
+    return {venue: _promise.promises(venue) for venue in VENUES}
+
+
+@_ONE_ENUMERATION
+def test_every_route_has_one_promise_for_each_part(promised) -> None:
     """Made whole, so an entry that two routes' items read differently, or two entries for one
     part, is found here and not in a run. Every promise has a part."""
-    for venue in VENUES:
-        made = _promise.promises(venue)
+    for made in promised.values():
         assert made
         assert [one.route for one in made if not one.parts] == []
+
+
+@_ONE_ENUMERATION
+def test_sudo_s_refusal_is_drawn_on_the_one_host_that_refuses_it(promised) -> None:
+    """test2 is the only host where sudo refuses a user, so nothing else would show that one of
+    these is no longer asked: the second user, named on each term, and the leg's own login."""
+    refused = {
+        (one.axes["specimen"], one.axes["connection"], one.axes["entry"], part)
+        for one in promised[BED]
+        for part, state in one.parts.items()
+        if part.endswith("/sudo/refused") and one.drawn and not state
+    }
+    user, login = "named/sudo/refused", "login/sudo/refused"
+    terms = {user: ("ssh", "telnet", "console"), login: ("ssh", "telnet")}
+    assert refused == {
+        ("test2", term, entry, part)
+        for part, found in terms.items()
+        for term in found
+        for entry in (RUN, EXEC)
+    }
 
 
 def test_the_file_is_in_the_order_it_says() -> None:
