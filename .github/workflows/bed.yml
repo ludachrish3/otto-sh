@@ -471,8 +471,9 @@ jobs:
   # The lanes that run on the guests as well: the QEMU guests and the hosts of the labs a record
   # names, in one container each, from this run's firmware and guest files as the record takes them.
   # A record of admission's `guests` output names a lane, its command, its labs, its downloads, its
-  # products group and, where it has one, its number of pytest workers (pytest-xdist reads it for
-  # `-n auto`; empty is one per processor); an empty list is skipped.
+  # products group and, where it has them, the copies of a guest its bed starts (`BED_COPIES`) and
+  # its number of pytest workers (pytest-xdist reads it for `-n auto`; empty is one per
+  # processor); an empty list is skipped.
   # The job runs whenever admission passed, and its first steps fail unless the firmware, guest-files
   # and base-images jobs succeeded, so one of them that failed, ran out of time or was skipped turns
   # every guests lane red instead of skipping it (a run cancelled as a whole starts no lane); the
@@ -495,6 +496,7 @@ jobs:
         copy: ${{ fromJSON(needs.admission.outputs.copies) }}
     env:
       BED_LABS: ${{ matrix.record.labs }}
+      BED_COPIES: ${{ matrix.record.copies }}
       PYTEST_XDIST_AUTO_NUM_WORKERS: ${{ matrix.record.workers }}
       UV_PYTHON: "3.10"
       COVERAGE_WORKERS: "4"

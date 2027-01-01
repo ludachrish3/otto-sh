@@ -26,6 +26,7 @@ from xdist.plugin import pytest_xdist_auto_num_workers
 
 from scripts.bed import ready_images
 from scripts.bed.hosted import RUNNER_LANES, job_name
+from scripts.bed.runner_bed import asked_copies
 from scripts.release_bed import RESULTS_FILE, results_artifact
 from tests._fixtures.paths import CHECKOUT_ROOT
 
@@ -342,6 +343,13 @@ def test_the_guests_job_gives_pytest_the_workers_of_its_record():
     with pytest.MonkeyPatch.context() as env:
         env.setenv(name, "8")
         assert pytest_xdist_auto_num_workers(SimpleNamespace()) == 8
+
+
+def test_the_guests_job_asks_the_bed_for_the_copies_of_its_record(monkeypatch):
+    """A name `up` does not read would leave the lane with one guest of each, unseen."""
+    (name,) = [n for n, v in GUESTS_JOB["env"].items() if v == "${{ matrix.record.copies }}"]
+    monkeypatch.setenv(name, "bb1350=4")
+    assert len(asked_copies()["bb1350"]) == 4
 
 
 def test_the_view_and_the_python_are_the_local_beds():

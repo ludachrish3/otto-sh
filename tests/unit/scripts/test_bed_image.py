@@ -536,14 +536,24 @@ def test_the_boot_script_parses_and_the_shell_linter_is_clean_on_it():
 
 
 def _boot(
-    bed: Bed, key: str, guests: str = "", *, app: "Path | None" = None, accel: "str | None" = None
+    bed: Bed,
+    key: str,
+    guests: str = "",
+    *,
+    app: "Path | None" = None,
+    accel: "str | None" = None,
+    copies: "str | None" = None,
 ):
     """Run the boot script of the tree *app* (the checkout's own by default) with a run file, with
-    no HOME, as systemd runs a system service. *accel* is the run file's second line."""
+    no HOME, as systemd runs a system service. *accel* is the run file's accelerator line and
+    *copies* the line of copies after it."""
     run_file = bed.root / "etc" / "otto-bed" / "run"
     run_file.parent.mkdir(parents=True, exist_ok=True)
     run_file.write_text(
-        f"{key} {guests}".rstrip() + "\n" + ("" if accel is None else f"accel={accel}\n")
+        f"{key} {guests}".rstrip()
+        + "\n"
+        + ("" if accel is None else f"accel={accel}\n")
+        + ("" if copies is None else f"copies={copies}\n")
     )
     env = {
         "PATH": f"{bed.stubs}:/usr/bin:/bin",
@@ -659,6 +669,24 @@ def test_the_run_file_carries_the_accelerator_and_boot_exports_it(tmp_path, acce
     assert [line for line in done.stdout.splitlines() if line.startswith("guest ")] == [
         f"guest accel={accel or 'unset'} key=test1 install",
         f"guest accel={accel or 'unset'} key=test1 start",
+    ]
+
+
+@pytest.mark.parametrize("accel", [None, "kvm"])
+@pytest.mark.parametrize("copies", [None, "bb1350=4"])
+def test_the_run_files_line_of_copies_is_exported_to_the_guest_scripts(tmp_path, accel, copies):
+    app = _tree_with_stub_guests(tmp_path)
+    (app / "scripts/bed/guests/busybox.sh").write_text(
+        '#!/bin/bash\necho "guest copies=${BED_COPIES-unset} accel=${BED_ACCEL-unset} $1"\n'
+    )
+    table = _TABLE["host"]["test1"]
+    bed = Bed(tmp_path / "bed", data_ip=table["data_ip"], container=True)
+    done = _boot(bed, "test1", "busybox", app=app, accel=accel, copies=copies)
+    assert done.returncode == 0, done.stderr
+    said = f"guest copies={copies or 'unset'} accel={accel or 'unset'}"
+    assert [line for line in done.stdout.splitlines() if line.startswith("guest ")] == [
+        f"{said} install",
+        f"{said} start",
     ]
 
 

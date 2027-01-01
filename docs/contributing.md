@@ -459,15 +459,41 @@ restarted, or whose console says `Kernel panic` ends `up` at once, with its cons
 saves those journals for each host that runs guests, and every console file of each Ubuntu guest.
 
 When every guest is ready, `up` writes `reports/bed/run/bed.json` (`scripts/bed/bed_file.py`), and
-`run` passes its path to the lane as `OTTO_BED_FILE`. The conformance tests read two facts there:
-that the bed belongs to this run alone, so that each guest's console has a lock of its own, and
-whether the BusyBox and Ubuntu guests are emulated and so slow each other down on one processor.
+`run` passes its path to the lane as `OTTO_BED_FILE`. The conformance tests read there which
+guests have [copies](#copies-of-a-guest), and two facts: that the bed belongs to this run alone,
+so that each guest's console has a lock of its own, and whether the BusyBox and Ubuntu guests are emulated and so slow each other down on one processor.
 The Zephyr guests are emulated on every bed, and take no lock for it. Without the file, as on the
 local bed, one lock covers all consoles, and the tests of the BusyBox guests take turns.
 
 After the lane, `run` reads the unit of each BusyBox guest. One that ended or was restarted during
 the lane turns the job red, whatever the tests said: a guest that systemd starts again answers like
 a healthy one, and a crash would pass unseen.
+
+(copies-of-a-bed-guest)=
+### Copies of a guest
+
+A bed on a runner can start several copies of one BusyBox guest, so that tests of it run side by
+side instead of one after the other. A copy is a whole guest: its own QEMU process, network
+interface, address and serial console. All copies boot one image. Only `bb1350` has copies, and
+only in `conformance-bed-guests`, where the whole lane waited for the checks that reach it. The
+local bed has one guest of each. (The `copy 1` in a job's name is something else: how often the
+job is repeated.)
+
+`BED_COPIES=bb1350=4` asks for them. The lane's record in `RUNNER_LANES`
+(`scripts/bed/hosted.py`) sets it, with the number of pytest workers in the same record. By hand,
+export it before `up`. The addresses, interface names and console ports of the copies are computed
+in one place, `scripts/bed/guest_copies.py`. Only one guest of a run may have copies, because two
+guests' copies would be given the same addresses. Copy 1 is the guest the lab file names, with its
+usual unit on `test1`, `busybox-qemu-1.35.0`. Copy 2's unit is `busybox-qemu-1.35.0-2`, and its
+console port is the next one. `lab_health` and the bed reap read the lab file, so they see copy 1
+alone; `up` waits for every copy itself.
+
+A conformance item leases one copy for its whole life: a free one if there is one, and copy 1 last.
+The items that make a login through an `otto` process of their own take copy 1 and no other, because that
+process reads the lab file, whose address is copy 1's. An item that opens the guest without a lease
+fails with a message that says so. To see which copy a failed item used, read its report (`guest
+copy`) or its `guest_copy` property in the JUnit file. `guest-leases-<worker>.jsonl`, beside the
+records of the run, has the wait and the hold of every lease.
 
 ### The bed on GitHub
 
@@ -1863,7 +1889,8 @@ needs a line in a commit message: {ref}`When a promise gets weaker <when-a-promi
 **What no guard reads.** An item with no cell goes to the unix part. Nothing refuses a
 new one that reaches a guest and lacks `bed_guests`: the shared guard of the parts of
 `coverage-bed` (`tests/_fixtures/bed_parts.py`) reads only the `integration` and
-`embedded` tiers, which these items carry neither of. Mark such an item `bed_guests`.
+`embedded` tiers, which these items carry neither of. Mark such an item
+`bed_guests(element="<the guest>")`: the name also gives it its copy of the guest and its locks.
 
 A part has its own stamp key, as the parts of `coverage-bed` do.
 

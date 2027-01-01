@@ -50,9 +50,10 @@ class RunnerLane:
     *name* is the lane's job name when its goal does not say it (:func:`job_name`): a soak of a
     target another row runs once. *nightly* is a lane the nightly run asks for
     (:data:`NIGHTLY_LANES`); a manual run without a list leaves it out.
+    *copies* is what the lane's bed takes more than one of, as ``runner_bed up`` reads it from
+    ``BED_COPIES`` (``element=count``, ``scripts/bed/guest_copies.py``), or empty.
     *workers* is how many pytest workers a lane that leaves it to ``-n auto`` runs, or empty for
-    one per processor: more, for a lane whose workers mostly wait for a guest to answer. Only the
-    workflow's guests job reads it.
+    one per processor: more, for a lane whose workers mostly wait for a guest to answer.
     *records* is a lane whose job must keep one record of each item for the judge, and *judges*
     is the judge: it has no labs and no bed, and runs after the lanes that leave records.
     """
@@ -67,6 +68,7 @@ class RunnerLane:
     nightly: bool = False
     records: bool = False
     judges: bool = False
+    copies: str = ""
     workers: str = ""
 
     @property
@@ -84,6 +86,7 @@ RUNNER_LANES: "dict[str, RunnerLane]" = {
         firmware=True,
         guest_files=True,
         records=True,
+        copies="bb1350=4",
         workers="8",
     ),
     "make conformance-results": RunnerLane("", judges=True),
@@ -181,6 +184,9 @@ def _record(key: str) -> "dict[str, str]":
     }
     if lane.records:
         record["records"] = "true"
+    if lane.copies:
+        # Only for a lane that has them: a job's BED_COPIES is empty for every other record.
+        record["copies"] = lane.copies
     if lane.workers:
         record["workers"] = lane.workers
     if lane.headers:

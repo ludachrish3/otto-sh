@@ -1,7 +1,8 @@
 """What a bed that a runner brings up says about itself (``scripts/bed/runner_bed.py``).
 
 ``up`` writes the **bed file** last, and ``run`` names it to the lane as ``OTTO_BED_FILE``. The
-tests read from it which of the local bed's locks this bed does not need; ``run`` reads which start
+tests read from it which of the local bed's locks this bed does not need, and the copies of a
+guest (``scripts/bed/guest_copies.py``); ``run`` reads which start
 of each guest it has to find again after the lane. The local bed has no bed file.
 """
 
@@ -10,6 +11,8 @@ from __future__ import annotations
 import json
 from dataclasses import asdict, dataclass
 from pathlib import Path
+
+from scripts.bed.guest_copies import Copy
 
 
 @dataclass(frozen=True)
@@ -36,6 +39,9 @@ class BedFile:
 
     starts: tuple[GuestStart, ...] = ()
 
+    copies: tuple[Copy, ...] = ()
+    """Every copy of each guest that has several, copy 1 included."""
+
 
 def write(path: Path, bed: BedFile) -> None:
     """Write *bed* to *path*."""
@@ -47,6 +53,7 @@ def read(path: Path) -> BedFile:
     try:
         raw = json.loads(path.read_text(encoding="utf-8"))
         starts = tuple(GuestStart(**one) for one in raw.pop("starts"))
-        return BedFile(**raw, starts=starts)
+        copies = tuple(Copy(**one) for one in raw.pop("copies"))
+        return BedFile(**raw, starts=starts, copies=copies)
     except (AttributeError, KeyError, TypeError, json.JSONDecodeError) as exc:
         raise ValueError(f"{path} is not a bed file: {exc!r}") from exc

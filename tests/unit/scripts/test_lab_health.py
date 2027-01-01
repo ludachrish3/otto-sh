@@ -1281,6 +1281,22 @@ def test_an_empty_creds_list_reads_as_no_creds_at_every_routing_site(creds):
     assert not lab_health._has_console_row(entry)
 
 
+def test_reset_console_resets_one_console_through_the_server_among_the_hosts(monkeypatch):
+    asked = []
+
+    def check(host, hops, *, logout):
+        asked.append((host, hops, logout))
+        return {"ok": True}
+
+    monkeypatch.setattr(lab_health, "_check_console", check)
+    entry = _console_entry(creds=True)
+    assert lab_health.reset_console(entry, [_SERVER, entry]) == {"ok": True}
+    [(host, hops, logout)] = asked
+    assert host is entry
+    assert hops[lab_health._host_id(_SERVER)] is _SERVER
+    assert logout is True
+
+
 def test_check_console_refuses_a_credless_console_without_dialling(monkeypatch):
     """The never-Ctrl-D-a-Zephyr-shell guard is the routing decision itself:
     a credential-less console reaching the state probe is a routing defect, so

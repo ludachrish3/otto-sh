@@ -953,7 +953,7 @@ Vagrant.configure("2") do |config|
         provision_bed_script(
             vm, "busybox", nil, "busybox-qemu", dir: "guests",
             reads: ["scripts/bed/guests/_seed.sh", "scripts/bed/guests/_kvm.sh",
-                    "scripts/build_busybox_guest_images.py",
+                    "scripts/build_busybox_guest_images.py", "scripts/bed/guest_copies.py",
                     "tests/_ambient_env.py",
                     "tests/_fixtures/busybox.py", "tests/_fixtures/busybox_pins.json"]
         )

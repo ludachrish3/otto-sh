@@ -8,7 +8,9 @@
 # The run file is /etc/otto-bed/run, which scripts/bed/runner_bed.py mounts. Its first line is the
 # host's id (test1 to test4, a row of hosts.json) and then the guest scripts of scripts/bed/guests/
 # the host runs, in order. An optional second line, `accel=kvm|tcg`, is the accelerator the runner
-# asks of the guests, and is exported as BED_ACCEL. The hostname is no key: test4's is `zephyr`.
+# asks of the guests, and is exported as BED_ACCEL. An optional line after it,
+# `copies=<element=N>`, asks for copies of a guest and is exported as BED_COPIES
+# (scripts/bed/guest_copies.py). The hostname is no key: test4's is `zephyr`.
 # The runner works the lines out from the lab file; the image has no otto.
 #
 # The image (a target of the Dockerfile here, chosen by what the host runs) carries the packages
@@ -29,12 +31,20 @@ run_file=${BED_SYSROOT:-}/etc/otto-bed/run
     exit 1
 }
 read -r key guests <"$run_file" || [ -n "$key" ]
-# An optional second line, accel=kvm|tcg, is the accelerator the runner asks of the guests. A run
-# file without it exports nothing, and a guest script then takes its own.
 accel_line=
+copies_line=
+line=
+# The lines after the first are each optional, and are told apart by their names: accel=kvm|tcg, the
+# accelerator the runner asks of the guests, and copies=<element=N>. A run file without one exports
+# nothing for it, and a guest script then takes its own.
 {
     read -r _ || true
-    read -r accel_line || true
+    while read -r line || [ -n "$line" ]; do
+        case $line in
+        accel=*) accel_line=$line ;;
+        copies=*) copies_line=$line ;;
+        esac
+    done
 } <"$run_file"
 roles=$(python3 "$hosts" get "host.$key.roles")
 
@@ -55,6 +65,9 @@ export BED_KVM=1
 export BED_KEY=$key
 case $accel_line in
 accel=*) export BED_ACCEL=${accel_line#accel=} ;;
+esac
+case $copies_line in
+copies=*) export BED_COPIES=${copies_line#copies=} ;;
 esac
 # systemd gives a system service no HOME, which a login on a VM always has.
 export HOME=${HOME:-/root}

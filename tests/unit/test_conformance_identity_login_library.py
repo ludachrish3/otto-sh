@@ -862,13 +862,13 @@ def test_a_cell_or_a_leg_the_bed_has_not_is_refused(monkeypatch):
     chained one, and every other user and login is as it was. Every unix host of the bed declares
     such a user, so here each is without."""
     usual = _first_of_test1()
-    entry_of = _bed.host_data
+    entry_of = _bed.lab_entry
 
     def without_proxy_users(element: str, tech: str) -> dict:
-        entry = dict(entry_of(element, tech))
+        entry = dict(entry_of(element, tech=tech))
         return entry | {"creds": [one for one in entry.get("creds", ()) if "proxy" not in one]}
 
-    monkeypatch.setattr(_bed, "host_data", without_proxy_users)
+    monkeypatch.setattr(_bed, "lab_entry", without_proxy_users)
     space = bed_space()
     monkeypatch.setattr(_bed, "bed_space", lambda: space)
     guest = _first_of_test1()

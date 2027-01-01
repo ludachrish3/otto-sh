@@ -93,9 +93,9 @@ if args == ["--dropbear-pin"] and mode == "short-pin":
 if args == ["--dropbear-pin"] and mode == "bad-checksum":
     print(f"{{builder.DROPBEAR_PIN.version}}\\tnot-a-checksum\\t{{builder.DROPBEAR_PIN.url}}")
     sys.exit(0)
-if args == ["--table"] and mode == "empty-table":
+if args[:1] == ["--table"] and mode == "empty-table":
     sys.exit(0)
-if args == ["--table"] and mode == "short-row":
+if args[:1] == ["--table"] and mode == "short-row":
     print("\\n".join(row.rsplit("\\t", 1)[0] for row in builder.table_rows()))
     sys.exit(0)
 sys.exit(builder.main())
@@ -569,6 +569,7 @@ class GuestBed(GuestScriptBed):
 
     def __init__(self, root: Path, *, arch: str = "amd64") -> None:
         super().__init__(root, "busybox.sh", stubs=_BUSYBOX_STUBS)
+        self.copy_into_checkout("scripts/bed/guest_copies.py")
         (self.root / "dev").mkdir(exist_ok=True)
         (self.checkout / "scripts" / "build_busybox_guest_images.py").write_text(
             _STAND_IN_BUILDER.format(real=str(REAL_BUILDER))

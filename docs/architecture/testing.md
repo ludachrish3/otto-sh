@@ -561,7 +561,9 @@ venue's cells:
   or exit, [#828](https://github.com/ludachrish3/otto-sh/issues/828)). `make conformance-bed` and its two
   parts, `make conformance-bed-unix` and `make conformance-bed-guests` ({ref}`the
   parts <the-parts-of-conformance-bed>` in the contributing guide),
-  are its only lanes; the whole is **dev VM only**, and CI runs the parts on a lab bed of its own
+  are its only lanes (on GitHub the guests part runs on
+  {ref}`several copies of bb1350 <copies-of-a-bed-guest>`); the whole is **dev VM only**, and
+  CI runs the parts on a lab bed of its own
   ({ref}`hosted lanes <hosted-lanes>`;
   `tests/unit/test_tier_marker_invariants.py` asserts that no other lane
   can set the knob), and the lane is **exhaustive by

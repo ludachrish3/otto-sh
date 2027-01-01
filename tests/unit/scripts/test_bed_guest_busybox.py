@@ -6,6 +6,7 @@ once compared the Vagrantfile's hand-written copy of the table with the builder'
 by tests of the files the script writes from that table.
 """
 
+import gzip
 import hashlib
 import re
 import shutil
@@ -14,12 +15,8 @@ from pathlib import Path
 
 import pytest
 
-from scripts.build_busybox_guest_images import (
-    DROPBEAR_PIN,
-    GUEST_TABLE,
-    artifact_releases,
-    unit_name,
-)
+from scripts.bed.runner_bed import bed_view
+from scripts.build_busybox_guest_images import DROPBEAR_PIN, GUEST_TABLE, artifact_releases
 from tests._fixtures.paths import CHECKOUT_ROOT
 from tests.unit.scripts._bed_guest_harness import (
     BED_DIR,
@@ -162,7 +159,7 @@ def test_every_guest_is_enabled_and_no_other_unit_is(bed):
     enabled = sorted(path.name for path in (bed.state / "enabled").iterdir())
     assert enabled == sorted(UNITS)
     # The name the runner's bring-up asks systemd for, which nothing else holds to this one.
-    assert enabled == sorted(unit_name(guest.element) for guest in GUEST_TABLE)
+    assert enabled == sorted(guest.unit for guest in bed_view(["busybox"]).guests)
 
 
 # --- install writes and downloads; start is what touches a live guest -----------------------
@@ -388,7 +385,7 @@ def test_the_image_is_built_as_vagrant_into_the_beds_cache_and_no_call_writes_by
     assert built.startswith(f"sudo -u vagrant env OTTO_BUSYBOX_CACHE={bed.bed}/cache python3 -B ")
     assert f" {builder} --dest {bed.bed} " in built
     # all three import the checkout's modules: they must not leave bytecode in it
-    for flag in ("--table", "--dropbear-pin"):
+    for flag in ("--table --copies ", "--dropbear-pin"):
         assert f"python3 -B {builder} {flag}" in install.calls
 
 
@@ -414,7 +411,7 @@ def test_a_run_cut_off_between_two_restarts_restarts_only_the_rest(bed):
         ("short-pin", "dropbear pin"),
         ("bad-checksum", "sha256"),
         ("empty-table", "guest table is empty"),
-        ("short-row", "seven fields"),
+        ("short-row", "eight fields"),
     ],
 )
 def test_an_absent_or_malformed_pin_or_table_is_refused_and_nothing_is_written(
@@ -840,7 +837,9 @@ def test_fetch_runs_on_an_amd64_machine_only_and_needs_a_directory(tmp_path):
     assert "usage: busybox.sh fetch DIR" in bare.run_guest("fetch").stderr
 
 
-# --- the accelerator -----------------------------------------------------------------------
+# --- copies and the accelerator -------------------------------------------------------------
+
+COPY_KEYS = ["1.35.0", "1.35.0-2", "1.35.0-3"]
 
 
 def _wrapper(bed: GuestBed, key: str) -> str:
@@ -858,12 +857,45 @@ def test_asked_for_emulation_the_files_are_what_the_local_bed_has(bed, tmp_path)
         assert "-accel" not in _wrapper(bed, guest.version)
 
 
+def test_each_copy_has_its_own_unit_wrapper_and_record_and_one_image(bed):
+    install, start = bed.converge(BED_COPIES="bb1350=3")
+    assert (install.returncode, start.returncode) == (0, 0), (install.stderr, start.stderr)
+    assert sorted(restarts(start)) == sorted(
+        [*UNITS, "busybox-qemu-1.35.0-2.service", "busybox-qemu-1.35.0-3.service"]
+    )
+    images = sorted(p.name for p in bed.bed.glob("initramfs-*.cpio.gz"))
+    assert images == sorted(f"initramfs-{g.version}.cpio.gz" for g in GUEST_TABLE)
+    told = [
+        g.element
+        for g in GUEST_TABLE
+        if b"otto.guest_ip="
+        in gzip.decompress((bed.bed / f"initramfs-{g.version}.cpio.gz").read_bytes())
+    ]
+    assert told == ["bb1350"], "the one image that takes its address from the command line"
+    for key, ip, port, tap in [
+        ("1.35.0-2", "198.51.100.109", 2451, "bbeth-1350-2"),
+        ("1.35.0-3", "198.51.100.113", 2452, "bbeth-1350-3"),
+    ]:
+        command = exec_command(_wrapper(bed, key))
+        assert f"telnet:127.0.0.1:{port},server,nowait" in command
+        assert f"/{BED_DIR}/initramfs-1.35.0.cpio.gz" in command
+        assert f"console=ttyS0 rdinit=/init panic=-1 otto.guest_ip={ip}" in command
+        assert command[-1].endswith(f"ifname={tap}")
+        unit = (bed.root / f"etc/systemd/system/busybox-qemu-{key}.service").read_text()
+        assert f"ExecStart=/home/vagrant/run-busybox-qemu-{key}.sh\n" in unit
+        assert (bed.bed / f"started-{key}").is_file()
+    first = exec_command(_wrapper(bed, "1.35.0"))
+    assert not any("otto.guest_ip" in word for word in first), "the image has that address"
+    again = bed.run_guest("start", BED_COPIES="bb1350=3")
+    assert (again.returncode, restarts(again)) == (0, []), again.stderr
+
+
 def test_with_kvm_every_wrapper_asks_for_it_and_vagrant_joins_the_devices_group(bed):
     bed.kvm("join")
-    install, start = bed.converge(BED_ACCEL="kvm")
+    install, start = bed.converge(BED_ACCEL="kvm", BED_COPIES="bb1350=3")
     assert (install.returncode, start.returncode) == (0, 0), (install.stderr, start.stderr)
-    for guest in GUEST_TABLE:
-        command = exec_command(_wrapper(bed, guest.version))
+    for key in [*(g.version for g in GUEST_TABLE), *COPY_KEYS]:
+        command = exec_command(_wrapper(bed, key))
         assert command[command.index("-accel") + 1] == "kvm"
     assert "usermod -aG hostkvm vagrant" in install.calls
 
@@ -894,3 +926,10 @@ def test_an_accelerator_that_is_neither_is_refused(bed):
     run = bed.run_guest("install", BED_ACCEL="hvf")
     assert run.returncode == 1
     assert "BED_ACCEL is 'hvf'" in run.stderr
+
+
+def test_a_second_guest_with_copies_is_refused_before_anything_is_written(bed):
+    run = bed.run_guest("install", BED_COPIES="bb1350=2,bb1161=2")
+    assert run.returncode == 1
+    assert "only one guest" in run.stderr
+    assert not list((bed.root / "home/vagrant").glob("run-busybox-*"))

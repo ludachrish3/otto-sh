@@ -423,6 +423,8 @@ own lanes exercise."""
 BED_SCRIPTS = frozenset(
     {
         "scripts/_lab_document.py",
+        "scripts/bed/bed_file.py",
+        "scripts/bed/guest_copies.py",
         "scripts/bed/zephyr_guests.py",
         "scripts/bed_lease.py",
         "scripts/bed_reap.py",
@@ -465,6 +467,7 @@ PROVISION_LANES = ["make coverage-bed", "make conformance-bed", STABILITY_TUNNEL
 """The lanes a provisioning change reaches: the whole lanes, as the oracle always names them."""
 GUEST_PATHS = (
     "scripts/bed/guests/",
+    "scripts/bed/guest_copies.py",
     "scripts/bed/guest_scripts.py",
     "scripts/bed/hosts.json",
     "scripts/bed/hosts.py",

@@ -94,10 +94,11 @@ AMBIENT_OPT_INS: "dict[str, str]" = {
         "the default sample size (spec s4), so nothing in CI sets it"
     ),
     "OTTO_BED_FILE": (
-        "the bed file of the bed a conformance run uses: whether the bed is the run's own and "
-        "whether its guests share a processor (tests/_fixtures/bed_facts.py, "
-        "scripts/bed/bed_file.py); set by `runner_bed run`, never on the local bed. Stripped, "
-        "every item waits under the local bed's locks and the run ends green, only late"
+        "the bed file of the bed a conformance run uses: which guests have copies, whether the "
+        "bed is the run's own and whether its guests share a processor "
+        "(tests/_fixtures/bed_facts.py, scripts/bed/bed_file.py); set by `runner_bed run`, "
+        "never on the local bed. Stripped, every item uses copy 1 under the local bed's locks "
+        "and the run ends green, only late"
     ),
     "OTTO_CONFORMANCE_PART": (
         "which part of the bed conformance selection a run takes, `unix` or "
