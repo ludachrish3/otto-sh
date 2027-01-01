@@ -18,13 +18,13 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 
-from otto.host.options import UNESCAPED_IAC
 from otto.result import CommandResult
 from otto.utils import ESCAPE_SEQUENCE, Status, strip_escape_sequences, wait_for
 from tests.conformance import _login_child
-from tests.conformance._bed import bed_exact_output, bed_host_id, bed_lab_of
+from tests.conformance._bed import bed_host_id, bed_lab_of
 from tests.conformance._container_cells import ensure_running
-from tests.conformance._entry import CONTAINER, UNIX, on_console
+from tests.conformance._entry import CONTAINER, UNIX
+from tests.conformance._expected_at import answer
 from tests.conformance._framing import plain_text
 from tests.conformance._login_capture import (
     LOGIN_END_SECONDS,
@@ -33,6 +33,7 @@ from tests.conformance._login_capture import (
     session_log_output,
 )
 from tests.conformance._options import fresh_token
+from tests.conformance._output_cases import unescaped
 from tests.conformance._resolved import ResolvedCell
 from tests.conformance._sample import cell_label
 from tests.conformance._vocabulary import OTTO_SENTINEL_PREFIX
@@ -94,13 +95,13 @@ def cli_login_cell(resolved: ResolvedCell) -> bool:
     """A unix host over a term a person logs in by (:data:`LOGIN_TERMS`), whose console, if
     that is the term, parses telnet.
 
-    A console whose server does not parse telnet (it declares
-    :data:`~otto.host.options.UNESCAPED_IAC`) is out: the bridge's window-size
+    A console whose server does not parse telnet (the expected results say that it
+    sends 0xFF unescaped) is out: the bridge's window-size
     frame reaches its guest as typed bytes and the byte after it is lost, so
     the login loses the person's first keystroke and a failed item leaves the
     console logged in.
     """
-    if on_console(resolved) and bed_exact_output(resolved.cell) is UNESCAPED_IAC:
+    if unescaped(answer(resolved, "exec-output-exact")):
         return False
     return resolved.family == UNIX and resolved.cell.term in LOGIN_TERMS
 

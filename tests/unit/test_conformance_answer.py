@@ -21,13 +21,13 @@ from tests.conformance._answer import (
     failed_parts,
     follow_up,
     traced_case,
-    traced_parts,
 )
 from tests.conformance._framing import polluted
 from tests.conformance._halves import refuses
 from tests.conformance._identity import never_ran_result, timed_out_line
 from tests.conformance._mints import ids_since, mint_mark, watch_mints
 from tests.conformance._parts import PartsFailed
+from tests.conformance._promise import known_leak
 from tests.conformance._resolved import ResolvedCell
 from tests.conformance._sinks import KnownLeak, findings_in
 from tests.conformance._vocabulary import POSIX, ZEPHYR_SHELLS, Vocabulary
@@ -176,9 +176,8 @@ def test_the_traced_calls_have_distinct_codes_zero_among_them():
 
 
 def test_calls_that_ran_out_of_time_are_not_the_known_lag():
-    """Every call timed out: a part of its own, in no expected set, and not codes or answers."""
+    """Every call timed out: a part of its own, not codes or answers, the parts of the lag."""
     assert _failed(_calls([0, 1, 2, 3], timed_out=True)) == {"run-completed"}
-    assert "run-completed" not in traced_parts(_cell())
 
 
 def test_the_frame_judge_reads_every_value_not_only_the_first():
@@ -188,12 +187,6 @@ def test_the_frame_judge_reads_every_value_not_only_the_first():
     dirty = polluted(later, ids_since(mark))
     with pytest.raises(AssertionError):
         assert_frame_free([(first, got), (second, dirty)], _cell())
-
-
-@pytest.mark.parametrize("entry", ["run", "session"])
-def test_the_traced_parts_are_the_items_own_entrys(entry):
-    asked = dataclasses.replace(_cell(), entry=entry)
-    assert traced_parts(asked) == (f"{entry}-codes", f"{entry}-answers")
 
 
 _P = "vagrant@test1:~$ "
@@ -360,18 +353,8 @@ def test_an_application_shell_reply_is_judged_by_its_value_alone():
     assert_own_answer(reply, resolved=resolved, case=mine, label="l")
 
 
-_PRIOR_ITEM = "test_a_prior_set_x_leaves_each_answer_its_own"
-_AT_OPEN_ITEM = "test_a_shell_traced_at_open_leaves_each_answer_its_own"
-
-
 def _known_leaks() -> "list[KnownLeak]":
-    from tests.conformance import test_answer_traced_at_open_contract as at_open
-    from tests.conformance import test_answer_traced_contract as prior
-
-    leaks = [
-        prior.expected_frame_leak(_cell(), _PRIOR_ITEM),
-        at_open.expected_frame_leak(_cell(), _AT_OPEN_ITEM),
-    ]
+    leaks = [known_leak(_cell(), f"answer-traced-{form}") for form in ("prior", "at-open")]
     assert all(leak is not None for leak in leaks)
     return leaks  # type: ignore[return-value]
 

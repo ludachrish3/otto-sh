@@ -5,9 +5,9 @@ and each road that reaches them -- ``user=``, an ``as_user()`` scope, and, on
 the ``session`` item alone, a named handle after ``switch_user`` -- the item asks two
 things, each a named part (:class:`~tests.conformance._parts.Parts`):
 
-- ``<user>/<road>/is-user``: the vocabulary's who-am-I command answers
+- ``<role>/<road>/is-user``: the vocabulary's who-am-I command answers
   exactly that user;
-- ``<user>/<road>/denied``: a mode-600 file of the cell's login is refused
+- ``<role>/<road>/denied``: a mode-600 file of the cell's login is refused
   to that user through that road, and the same read gives its token exactly
   once the file is made readable (:func:`~tests.conformance._owned_files.opened_up`).
   A refusal counts only beside that read, so a file that was never there, or
@@ -16,38 +16,36 @@ things, each a named part (:class:`~tests.conformance._parts.Parts`):
   same of a file that account owns.
 
 Root, reached by elevating a login that may sudo, is asked by ``sudo=True``
-(``root/sudo/is-user``) and reads a file only root may read that way
-(``root/sudo/reaches``); the login is shown that file refused first, outside
-every part. By name, root is asked the same (``root/user/is-user``,
-``root/user/reaches``) where the cell can answer ``user="root"``
+(``elevated/sudo/is-user``) and reads a file only root may read that way
+(``elevated/sudo/reaches``); the login is shown that file refused first, outside
+every part. By name, root is asked the same (``elevated/user/is-user``,
+``elevated/user/reaches``) where the cell can answer ``user="root"``
 (:attr:`~tests.conformance._resolved.ResolvedCell.root_by_name`); where it
 declares no password for root, otto refuses the call by design
-(``root/user/refused``, :data:`ROOT_BY_NAME_REFUSED`), and a call naming no
-user must then answer the login (``root/user/then-answers``): a row of its own
-(``test_identity_root_refused_contract.py``), asked with the functions here. On the bed
-that refusal leaves the session it ran on at ``su``'s prompt: the ``run``
-session, and on a console, whose ``exec`` shares the one line, the ``exec``
-one too (:func:`refusal_leaves_the_session_at_the_prompt`). So a refused call
-and its follow-up are an item's LAST calls, after every file is removed,
-and where the follow-up does not answer the login the device is then left as
-found (:func:`~tests.conformance._identity.after_refusal`). A follow-up that
+(``elevated/user/refused``, :data:`ROOT_BY_NAME_REFUSED`), and a call naming no
+user must then answer the login (``elevated/user/then-answers``): a row of its own
+(``test_identity_root_refused_contract.py``), asked with the functions here. A refusal can leave
+its session at ``su``'s prompt (a known failure of ``tests/conformance/expected.toml``), so a
+refused call and its follow-up are an item's LAST calls, after every file is removed, and where
+the follow-up does not answer the login the device is then left as found
+(:func:`~tests.conformance._identity.after_refusal`). A follow-up that
 answers as anyone but the login, or that timed out having printed anything but
 a password prompt, fails as itself, never as that part
 (:func:`judge_follow_up_user`); one that never ran answered as no one. Where the
 device cannot be left as found, nothing more is asked of it, and the item fails as
 itself, with that fault and what failed before it. A second user is also asked with
-``sudo=True`` and their name: ``<user>/sudo/is-root`` (root, with the second user as
-``SUDO_USER``) where sudo lets them, ``<user>/sudo/refused`` where it does
+``sudo=True`` and their name: ``<role>/sudo/is-root`` (root, with the second user as
+``SUDO_USER``) where sudo lets them, ``<role>/sudo/refused`` where it does
 not. A login that may not sudo is asked ``login/sudo/refused``. A refusal
 counts only where it names the account refused
 (:class:`~tests.conformance._options.Refusal`).
 
 A login the lab declares and the server refuses
 (:func:`~tests.conformance._options.server_refused_targets`) is asked down ``user=`` and
-``as_user()``, on every cell and leg alike: ``<user>/<road>/refused`` owes an error that
+``as_user()``, on every cell and leg alike: ``<role>/<road>/refused`` owes an error that
 denies the call and names them (:class:`~tests.conformance._options.ServerRefusal`), whatever
 the login may elevate to: nothing falls back to ``sudo`` or ``su``. Then
-``<user>/<road>/then-answers`` owes an answer to the next call, so no session was left at a
+``<role>/<road>/then-answers`` owes an answer to the next call, so no session was left at a
 prompt. Both are made and judged as root's refusal and its follow-up are, by one sequence
 (:func:`ask_refused`). Any error of such a call is its part's
 answer and never the item's. They are asked once the other users' files are gone.
@@ -68,7 +66,7 @@ ON THE RUNNER, IDENTITY ONLY. A cell that runs on the runner reaches its
 second user and root through stand-in ``su`` and ``sudo`` scripts, which
 change only what ``id`` reports; so does a stand-in login or second user. No
 file permission and no ``SUDO_USER`` is proved there: only the identity
-parts are asked, ``is-user`` and ``<user>/sudo/is-root`` by the who-am-I
+parts are asked, ``is-user`` and ``<role>/sudo/is-root`` by the who-am-I
 command (:func:`proves_files`).
 
 A product error a road raises is returned by :func:`ask` for the part to
@@ -96,7 +94,8 @@ from otto.host.host import BaseHost
 from otto.host.identity import ROOT_LOGIN
 from otto.host.login_proxy import LoginProxyError
 from otto.result import CommandResult, Status
-from tests.conformance._entry import RUN, SESSION, closed_beside, is_leg, on_console, opened
+from tests.conformance._entry import SESSION, closed_beside, is_leg, opened
+from tests.conformance._expected_at import breaks
 from tests.conformance._identity import (
     ANSWERS_CASE,
     FOLLOW_UP_TIMED_OUT,
@@ -107,7 +106,6 @@ from tests.conformance._identity import (
     ancestry_command,
     asks_the_login,
     asks_the_path,
-    dials_a_named_user,
     has_a_user_to_ask,
     judge_owed,
     judge_path,
@@ -117,6 +115,7 @@ from tests.conformance._identity import (
     passing_directions,
     prove_accounts,
     reaches_only_the_login,
+    role_of,
     root_target,
     run_on_handle,
     server_refusal,
@@ -127,7 +126,6 @@ from tests.conformance._identity import (
     wrong_server_refusals,
     wrong_walks,
 )
-from tests.conformance._known_failure import REFUSED_LOGIN_ISSUE, ROOT_REFUSAL_ISSUE, KnownFailure
 from tests.conformance._options import (
     AS_USER_ROAD,
     NAMED_ROADS,
@@ -142,8 +140,7 @@ from tests.conformance._options import (
     described,
     forget_sudo_timestamp,
     fresh_token,
-    honours_sudo,
-    honours_user,
+    honours,
     issue_as,
     login_elevation_owed,
     named_targets,
@@ -164,7 +161,8 @@ from tests.conformance._owned_files import (
     read_command,
     setup_host,
 )
-from tests.conformance._parts import Parts, parts_failed
+from tests.conformance._parts import Parts
+from tests.conformance._promise import known_failure
 from tests.conformance._resolved import (
     PROXY,
     ResolvedCell,
@@ -186,23 +184,28 @@ SUDO_PROBE = "sh -c 'echo \"$(id -un) ${SUDO_USER-}\"'"
 
 _ITEM = "test_a_command_runs_as_the_user_it_names"
 
-ROOT_REFUSED, ROOT_ANSWERS = f"root/user/{REFUSED_CASE}", f"root/user/{ANSWERS_CASE}"
+ROOT_REFUSED, ROOT_ANSWERS = (f"elevated/user/{case}" for case in (REFUSED_CASE, ANSWERS_CASE))
 """The parts asked where the cell cannot answer ``user="root"``."""
 
 
-def left_at_the_prompt(who: str, parts: "list[str]") -> KnownFailure:
-    """The defect that fails *parts*, each the call after otto refused *who*."""
-    return KnownFailure(
-        reason=f"after otto refuses {who}, the session it ran on is left at su's password prompt "
-        f"and the next call times out or is reported as never run (#{ROOT_REFUSAL_ISSUE})",
-        raises=parts_failed(*parts),
+def _role(resolved: ResolvedCell, user: str) -> str:
+    """The role *user*'s parts are named by (:func:`~tests.conformance._identity.role_of`). Root
+    is the second elevated user where it is reached by name beside one reached through a proxy:
+    both have a ``user/is-user`` then."""
+    beside_another = (
+        user == ROOT_LOGIN
+        and resolved.root_by_name
+        and any(target.reached_by == PROXY for target in named_targets(resolved))
     )
+    return role_of(resolved, user, second=beside_another)
 
 
 def asked_parts(resolved: ResolvedCell, test_name: str) -> "list[str]":
     """Every part *test_name* asks on *resolved*, whose host honours ``user=`` and ``sudo=``."""
     by_session = resolved.entry == SESSION
-    names = [f"{target.user}/{road}/is-user" for target, road in named_calls(resolved)]
+    names = [
+        f"{_role(resolved, target.user)}/{road}/is-user" for target, road in named_calls(resolved)
+    ]
     if not by_session:
         names += ["login/is-user"] if asks_the_login(resolved) else []
         names += ["login/path"] if asks_the_path(resolved) else []
@@ -210,11 +213,13 @@ def asked_parts(resolved: ResolvedCell, test_name: str) -> "list[str]":
         if second is not None:
             _, owed = sudo_user_owed(resolved, second)
             names.append(
-                f"{second.user}/sudo/{'refused' if isinstance(owed, Denied) else 'is-root'}"
+                f"{_role(resolved, second.user)}/sudo/"
+                f"{'refused' if isinstance(owed, Denied) else 'is-root'}"
             )
         if root_target(resolved) is not None:
-            names += ["root/user/is-user"] if resolved.root_by_name else []
-            names.append("root/sudo/is-user")
+            root = _role(resolved, ROOT_LOGIN)
+            names += [f"{root}/user/is-user"] if resolved.root_by_name else []
+            names.append(f"{root}/sudo/is-user")
         elif login_sudo_denied(resolved) is not None:
             names.append("login/sudo/refused")
     if proves_files(resolved):
@@ -229,62 +234,22 @@ def asked_parts(resolved: ResolvedCell, test_name: str) -> "list[str]":
 def _file_parts(resolved: ResolvedCell) -> "list[str]":
     """The parts of :func:`_ask_files` on *resolved*."""
     names = [
-        f"{target.user}/{road}/denied"
+        f"{_role(resolved, target.user)}/{road}/denied"
         for target, road in named_calls(resolved)
         if proves_files(resolved, target)
     ]
     if resolved.entry != SESSION and is_leg(resolved):
         names += [name for name, _ in hop_parts(resolved)]
     names += [
-        f"{target.user}/{road}/denied-via"
+        f"{_role(resolved, target.user)}/{road}/denied-via"
         for target, road in named_calls(resolved)
         if passes_through_another(resolved, target)
     ]
     if resolved.entry != SESSION and root_target(resolved) is not None:
-        names += ["root/user/reaches"] if resolved.root_by_name else []
-        names.append("root/sudo/reaches")
+        root = _role(resolved, ROOT_LOGIN)
+        names += [f"{root}/user/reaches"] if resolved.root_by_name else []
+        names.append(f"{root}/sudo/reaches")
     return names
-
-
-def expected_item_failure(resolved: ResolvedCell, test_name: str) -> "KnownFailure | None":
-    """Two defects, as one failure of the parts each fails: on the roads where otto types
-    ``su`` for a declared login the server refuses, that call is not the refusal owed
-    (:attr:`RefusedCall.defect`, of the calls the item makes: :func:`refused_calls`); and where
-    such a refused ``su`` leaves the session at its prompt, the next call does not answer: it times
-    out, or is reported as never run."""
-    if test_name != _ITEM:
-        return None
-    tried = [call.prefix for call in refused_calls(resolved) if call.defect is not None]
-    if not tried:
-        return None
-    refused = "a declared login the server refuses"
-    said = [f"otto types su for {refused}, instead of denying the call (#{REFUSED_LOGIN_ISSUE})"]
-    failing = [f"{prefix}/{REFUSED_CASE}" for prefix in tried]
-    if refusal_leaves_the_session_at_the_prompt(resolved):
-        answers = [f"{prefix}/{ANSWERS_CASE}" for prefix in tried]
-        said.append(left_at_the_prompt(refused, answers).reason)
-        failing += answers
-    return KnownFailure(reason="; ".join(said), raises=parts_failed(*failing))
-
-
-def types_a_switch(resolved: ResolvedCell, road: str) -> bool:
-    """Whether otto types ``su`` today down *road* for a declared login the server refuses: down
-    every one but ``exec`` with ``user=`` where that opens a connection as them
-    (:func:`~tests.conformance._identity.dials_a_named_user`)."""
-    return resolved.entry == RUN or road != USER or not dials_a_named_user(resolved)
-
-
-def refusal_leaves_the_session_at_the_prompt(resolved: ResolvedCell) -> bool:
-    """Whether a refused ``su``, ``user="root"``'s or that of a declared login the server
-    refuses, leaves this entry's session at its prompt.
-
-    THE ONE PREDICATE for the declared failure, and for the control, which never leaves a
-    session there. ``run``:
-    measured on ssh, telnet and console. ``exec``: on a console only, whose
-    ``exec`` shares the one line with ``run``; ssh and telnet ``exec`` were
-    measured answering the next call.
-    """
-    return resolved.entry == RUN or on_console(resolved)
 
 
 def applicable_cell(resolved: ResolvedCell) -> bool:
@@ -408,23 +373,23 @@ def named_calls(resolved: ResolvedCell) -> "list[tuple[Target, str]]":
     ]
 
 
-def user_roads(resolved: ResolvedCell, host: BaseHost, target: Target) -> "list[Road]":
-    """The roads that name *target* (:func:`named_calls`), where *host* honours a user."""
-    if not honours_user(host):
+def user_roads(resolved: ResolvedCell, target: Target) -> "list[Road]":
+    """The roads that name *target* (:func:`named_calls`), where the host honours a user."""
+    if not honours(resolved, "user"):
         return []
     return [Road(road, one.user) for one, road in named_calls(resolved) if one == target]
 
 
 def passes_through_another(resolved: ResolvedCell, target: Target) -> bool:
     """Whether *target* is reached through a proxy from an account that is neither the login nor
-    themselves, whose files they are asked not to read (``<user>/<road>/denied-via``)."""
+    themselves, whose files they are asked not to read (``<role>/<road>/denied-via``)."""
     return target.reached_by == PROXY and target.via not in (None, resolved.login, target.user)
 
 
-def login_sudo_refused(resolved: ResolvedCell, host: BaseHost) -> "Denied | None":
+def login_sudo_refused(resolved: ResolvedCell) -> "Denied | None":
     """What ``sudo=True`` by the login owes where sudo refuses it (``login/sudo/refused``);
     ``None`` where that part is not asked (:func:`login_sudo_denied`)."""
-    return login_sudo_denied(resolved) if honours_sudo(host) else None
+    return login_sudo_denied(resolved) if honours(resolved, "sudo") else None
 
 
 def login_sudo_denied(resolved: ResolvedCell) -> "Denied | None":
@@ -461,7 +426,7 @@ async def _handle(host: BaseHost, resolved: ResolvedCell):
     if resolved.entry != SESSION:
         yield None
         return
-    assert honours_user(host), f"{cell_label(resolved)}: the host refuses a user"
+    assert honours(resolved, "user"), f"{cell_label(resolved)}: the host refuses a user"
     assert resolved.switch_user is not None
     async with switched_handle(host, SESSION_NAME, resolved.switch_user) as session:
         yield session
@@ -532,7 +497,7 @@ async def test_a_command_runs_as_the_user_it_names(
         return parts.bounded(name, known)
 
     refusals: "list[AfterRefusal]" = []
-    known = expected_item_failure(resolved, _ITEM)
+    known = known_failure(resolved, "identity-command")
     declared = None if known is None else known.raises
     by_session = resolved.entry == SESSION
     async with closed_beside(opened(resolved), label, declared=declared) as host:
@@ -540,9 +505,9 @@ async def test_a_command_runs_as_the_user_it_names(
         async with _handle(host, resolved) as session, setup_host(host, resolved) as setup:
             await prove_accounts(setup, resolved)
             for target in targets:
-                for road in user_roads(resolved, host, target):
+                for road in user_roads(resolved, target):
                     got = await ask(host, resolved, road, whoami, session=session)
-                    with part(f"{target.user}/{road.name}/is-user"):
+                    with part(f"{_role(resolved, target.user)}/{road.name}/is-user"):
                         judge_owed(got, Answer(target.user), label, f"{road.name} {target.user}")
 
             if not by_session and asks_the_login(resolved):
@@ -557,23 +522,23 @@ async def test_a_command_runs_as_the_user_it_names(
                     judge_path(got, resolved, label)
 
             second = None if by_session else second_user_target(resolved)
-            if second is not None and honours_user(host) and honours_sudo(host):
+            if second is not None and honours(resolved, "user") and honours(resolved, "sudo"):
                 owed, got = await ask_sudo_user(host, resolved, second, label)
                 name = "refused" if isinstance(owed, Denied) else "is-root"
-                with part(f"{second.user}/sudo/{name}"):
+                with part(f"{_role(resolved, second.user)}/sudo/{name}"):
                     judge_owed(got, owed, label, f"sudo=True, user={second.user}")
 
             root = None if by_session else root_target(resolved)
             if root is not None:
-                if honours_user(host) and resolved.root_by_name:
+                if honours(resolved, "user") and resolved.root_by_name:
                     got = await ask(host, resolved, Road(USER, ROOT_LOGIN), whoami)
-                    with part("root/user/is-user"):
+                    with part(f"{_role(resolved, ROOT_LOGIN)}/user/is-user"):
                         judge_owed(got, Answer(ROOT_LOGIN), label, "user=root")
-                if honours_sudo(host):
+                if honours(resolved, "sudo"):
                     owed, got = await ask_login_sudo(host, resolved, label)
-                    with part("root/sudo/is-user"):
+                    with part(f"{_role(resolved, ROOT_LOGIN)}/sudo/is-user"):
                         judge_owed(got, owed, label, "sudo=True")
-            elif not by_session and (denied := login_sudo_refused(resolved, host)) is not None:
+            elif not by_session and (denied := login_sudo_refused(resolved)) is not None:
                 got = await ask(
                     host, resolved, Road(SUDO, sudo=True), whoami, owed_error=owed_refusal(denied)
                 )
@@ -583,7 +548,7 @@ async def test_a_command_runs_as_the_user_it_names(
             if proves_files(resolved):
                 await _ask_files(host, resolved, setup, remote_scratch, session, part, label)
         # LAST, outside every fixture: a refusal may leave the session at a prompt.
-        if honours_user(host):
+        if honours(resolved, "user"):
             for call in refused_calls(resolved):
                 refusals.append(await ask_refused(host, resolved, call, part, label))
                 if refusals[-1].fault is not None:
@@ -599,6 +564,9 @@ async def test_a_command_runs_as_the_user_it_names(
 class RefusedCall:
     """A call that is refused: down which road, by what, and how a filed defect answers it."""
 
+    role: str
+    """Who it names, as its parts are named (:func:`~tests.conformance._identity.role_of`)."""
+
     road: Road
     refusal: Refusal
     """What the call owes."""
@@ -609,8 +577,8 @@ class RefusedCall:
 
     @property
     def prefix(self) -> str:
-        """The parts' name prefix: ``<user>/<road>``."""
-        return f"{self.road.user}/{self.road.name}"
+        """The parts' name prefix: ``<role>/<road>``."""
+        return f"{self.role}/{self.road.name}"
 
 
 def refused_calls(resolved: ResolvedCell) -> "list[RefusedCall]":
@@ -622,12 +590,15 @@ def refused_calls(resolved: ResolvedCell) -> "list[RefusedCall]":
     for target in server_refused_targets(resolved):
         refusal = server_refusal(resolved, target.user)
         for name in NAMED_ROADS:
-            defect = switch_tried(target.user) if types_a_switch(resolved, name) else None
-            calls.append(RefusedCall(Road(name, target.user), refusal, defect))
+            call = RefusedCall(_role(resolved, target.user), Road(name, target.user), refusal)
+            # A filed defect of that part is otto typing `su` for them.
+            if breaks(resolved, "identity-command", f"{call.prefix}/{REFUSED_CASE}"):
+                call = dataclasses.replace(call, defect=switch_tried(target.user))
+            calls.append(call)
     return calls
 
 
-ROOT_CALL = RefusedCall(Road(USER, ROOT_LOGIN), ROOT_BY_NAME_REFUSED)
+ROOT_CALL = RefusedCall("elevated", Road(USER, ROOT_LOGIN), ROOT_BY_NAME_REFUSED)
 """``user="root"`` where the cell cannot name root, the one call of its own row."""
 
 
@@ -715,10 +686,10 @@ async def _ask_files(
     login = resolved.login
     assert login is not None
     named = [
-        (f"{target.user}/{road.name}/denied", road)
+        (f"{_role(resolved, target.user)}/{road.name}/denied", road)
         for target in named_targets(resolved)
         if proves_files(resolved, target)
-        for road in user_roads(resolved, host, target)
+        for road in user_roads(resolved, target)
     ]
     owners = {part_name: login for part_name, _ in named}
     if is_leg(resolved) and resolved.entry != SESSION:
@@ -743,11 +714,13 @@ async def _ask_files(
         (target, road)
         for target in named_targets(resolved)
         if passes_through_another(resolved, target)
-        for road in user_roads(resolved, host, target)
+        for road in user_roads(resolved, target)
     ]
     for via in dict.fromkeys(target.via for target, _ in vias):
         assert via is not None
-        roads = [(f"{t.user}/{r.name}/denied-via", r) for t, r in vias if t.via == via]
+        roads = [
+            (f"{_role(resolved, t.user)}/{r.name}/denied-via", r) for t, r in vias if t.via == via
+        ]
         file, refused, allowed = await _denied_reads(
             host, resolved, setup, scratch, via, roads, session
         )
@@ -797,9 +770,9 @@ async def _ask_root_file(
         await forget_sudo_timestamp(host, resolved, label, elevated_owed, resolved.login_sudo)
         elevated = await ask(host, resolved, Road(SUDO, sudo=True), read)
     if by_name is not None:
-        with part("root/user/reaches"):
+        with part(f"{_role(resolved, ROOT_LOGIN)}/user/reaches"):
             judge_read(by_name, file, label, "user=root")
-    with part("root/sudo/reaches"):
+    with part(f"{_role(resolved, ROOT_LOGIN)}/sudo/reaches"):
         judge_owed(elevated, elevated_owed, label, "sudo=True")
 
 
@@ -845,7 +818,7 @@ async def test_control_a_wrong_user_or_a_readable_file_is_refused(
         closed_beside(opened(resolved), label) as host,
         setup_host(host, resolved) as setup,
     ):
-        assert honours_user(host), f"{label}: the host refuses user="
+        assert honours(resolved, "user"), f"{label}: the host refuses user="
         if resolved.entry == SESSION:
             wrong |= await _control_handle(host, resolved, setup, remote_scratch, label)
             passed = await passing_directions(wrong)
@@ -876,9 +849,9 @@ async def test_control_a_wrong_user_or_a_readable_file_is_refused(
                 other, Answer(login), label, "control"
             )
         else:
-            # Root by elevation is the only user to reach: the item's `root/sudo/is-user`.
+            # Root by elevation is the only user to reach: the item's `elevated/sudo/is-user`.
             assert root_target(resolved) is not None, f"{label}: no user for the control"
-            assert honours_sudo(host), f"{label}: the host refuses sudo="
+            assert honours(resolved, "sudo"), f"{label}: the host refuses sudo="
             owed, elevated = await ask_login_sudo(host, resolved, label)
             judge_owed(elevated, owed, label, "the honest sudo=True")
             plain = await ask(host, resolved, Road(NONE), whoami)
@@ -888,9 +861,9 @@ async def test_control_a_wrong_user_or_a_readable_file_is_refused(
         if asks_the_path(resolved):
             wrong |= await _control_path(host, resolved, label)
         second = second_user_target(resolved)
-        if second is not None and honours_sudo(host):
+        if second is not None and honours(resolved, "sudo"):
             wrong |= await _control_sudo_user(host, resolved, second, label)
-        if (denied := login_sudo_refused(resolved, host)) is not None:
+        if (denied := login_sudo_refused(resolved)) is not None:
             got = await ask(
                 host, resolved, Road(SUDO, sudo=True), whoami, owed_error=owed_refusal(denied)
             )
@@ -1007,8 +980,8 @@ async def control_root_refusal(
     """otto's refusal of ``user="root"``, its wrong look-alikes, and the follow-up judges.
 
     The refusal is asked of the host where that leaves no session at
-    ``su``'s prompt (:func:`refusal_leaves_the_session_at_the_prompt`); where
-    it would, it is a ``LoginProxyError`` saying the one product sentence the
+    ``su``'s prompt; where the expected results say that it does (the next call is
+    then not answered), it is a ``LoginProxyError`` saying the one product sentence the
     matcher reads (:meth:`~tests.conformance._options.Refusal.spoken`, the
     cell's label in place of the host's id, otto's advice after it left out),
     so the control never leaves a session, or a console, at a prompt. Its
@@ -1017,7 +990,7 @@ async def control_root_refusal(
     and the right account named outside the sentence. The follow-up judges are offered values.
     """
     whoami = whoami_command(resolved)
-    if refusal_leaves_the_session_at_the_prompt(resolved):
+    if breaks(resolved, "identity-command-root-refused", ROOT_ANSWERS):
         refusal: Got = LoginProxyError(ROOT_BY_NAME_REFUSED.spoken(label))
     else:
         refusal = await ask(

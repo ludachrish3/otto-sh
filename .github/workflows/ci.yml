@@ -860,10 +860,12 @@ jobs:
       # The shrinking-rules list is compared with the list at the merge base
       # of the range's start and HEAD (scripts/check_shrinking_rules.py
       # --against, as `make check-breaking` runs it): no rule may count more
-      # places of a kind than there. It runs first, on the tree the lint job
-      # checked (a pull request's merged tree); only then may the marking
-      # check detach.
-      - name: check-breaking-marks — a public-API golden deletion must be marked, and no rule counts more places of a kind
+      # places of a kind than there. So are the conformance promises
+      # (scripts/check_conformance_losses.py): none may be gone or weaker than
+      # there without a `Conformance-loss:` line in a commit message. Both run
+      # first, on the tree the lint job checked (a pull request's merged
+      # tree); only then may the marking check detach.
+      - name: check-breaking-marks — a public-API golden deletion must be marked, no rule counts more places of a kind, and no conformance promise gets weaker without its line
         run: |
           if [ "${{ github.event_name }}" = "pull_request" ]; then
             RANGE="${{ github.event.pull_request.base.sha }}..HEAD"
@@ -873,6 +875,7 @@ jobs:
             RANGE="origin/main..HEAD"
           fi
           uv run python scripts/check_shrinking_rules.py --against "${RANGE%%..*}"
+          uv run python scripts/check_conformance_losses.py --against "${RANGE%%..*}"
           if [ "${{ github.event_name }}" = "pull_request" ]; then
             if git show "${{ github.event.pull_request.base.sha }}:tests/unit/api_snapshot/public_api.txt" 2>/dev/null \
                 | grep -qxE '[[:space:]]*# api-snapshot v2[[:space:]]*' \

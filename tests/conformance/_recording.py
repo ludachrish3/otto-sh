@@ -16,8 +16,10 @@ from typing import Any, TypeVar
 import pytest
 
 from tests._fixtures.docker_reap import REAP_FIXTURE
+from tests._fixtures.support_matrix import SURFACES
 from tests.conformance._container_cells import BED_CONTAINER
 from tests.conformance._controls import control_surface_of_item, marks_a_positive_control
+from tests.conformance._expected import CONTRACT
 from tests.conformance._observable import observable_of
 from tests.conformance._observation import (
     CONTROL,
@@ -30,6 +32,7 @@ from tests.conformance._observation import (
     observation_record,
     observations_dir,
     outcome_of,
+    surface_for,
     write_record,
 )
 from tests.conformance._resolved import ResolvedCell
@@ -105,6 +108,19 @@ def record_kind_of(item: pytest.Item) -> "tuple[str, str | None] | None":
         surface = control_surface_of_item(item)
         return None if surface is None else (CONTROL, surface)
     return OBSERVATION, None
+
+
+def behaviour_of(node: pytest.Item) -> "tuple[str, str] | None":
+    """The behaviour and the item of it (the contract, or the control beside it) that *node* is,
+    as the expected results name them; ``None`` for a test that no row of the matrix names.
+
+    THE ONE WAY from a test to its expected results (``tests/conformance/_promise.py``).
+    """
+    if marks_a_positive_control(node):
+        surface = control_surface_of_item(node)
+        return (surface, CONTROL) if any(row.id == surface for row in SURFACES) else None
+    row = surface_for(contract_of(node.nodeid))
+    return None if row is None else (row.id, CONTRACT)
 
 
 def planned_record(item: pytest.Item, resolved: ResolvedCell, venue: str) -> "dict | None":

@@ -31,6 +31,7 @@ from otto.host.host import BaseHost
 from otto.result import CommandResult
 from otto.utils import Status
 from tests.conformance._entry import issue, opened
+from tests.conformance._expected_at import refusal
 from tests.conformance._framing import assert_single_line_answer
 from tests.conformance._parts import assert_refused_because
 from tests.conformance._resolved import ResolvedCell
@@ -48,6 +49,9 @@ pytestmark = [pytest.mark.asyncio, pytest.mark.conformance]
 
 UNREAD = "unread"
 """What ``terminal_read_command`` answers where the command has no controlling terminal."""
+
+_SWITCH = "terminal-switch"
+"""The row whose expected results say which values are refused."""
 
 _SETTINGS = re.compile(r"(no)?echo (no)?icanon")
 """The shape of ``terminal_read_command``'s answer where it read a terminal."""
@@ -98,7 +102,6 @@ async def answered(host: BaseHost, resolved: ResolvedCell) -> CommandResult:
 def judge(resolved: ResolvedCell, result: CommandResult) -> str:
     """Assert *result* shows the mode *resolved*'s value is owed; return the words for it."""
     owed, asked, words = owed_mode(resolved), described(resolved.terminal), resolved.vocabulary
-    assert owed != "refused", f"{cell_label(resolved)}: {asked} is owed a refusal, not a mode"
     answer = result.output
     if words.terminal_read_command is None:
         assert_single_line_answer(answer, words, resolved.cell, f"the command sent with {asked}")
@@ -147,7 +150,7 @@ async def test_a_command_sees_the_terminal_mode_it_asked_for(
             await ask(host, by_default(resolved_cell))
         if resolved_cell.terminal is False:
             await ask_for(host, resolved_cell, True)
-        if owed_mode(resolved_cell) == "refused":
+        if refusal(resolved_cell, _SWITCH) is not None:
             await assert_refused_by_name(ask(host, resolved_cell), resolved_cell)
             seen = "refused by name"
         else:
@@ -194,7 +197,7 @@ def wrong_answer(resolved: ResolvedCell) -> CommandResult:
 def other_mode(resolved: ResolvedCell) -> "ResolvedCell | None":
     """*resolved*, asked for the mode it is not owed; ``None`` where the host refuses that one."""
     other = dataclasses.replace(resolved, terminal=owed_mode(resolved) != "terminal")
-    return None if owed_mode(other) == "refused" else other
+    return None if refusal(other, _SWITCH) else other
 
 
 async def assert_the_judge_moves(host: BaseHost, resolved: ResolvedCell) -> None:
@@ -224,7 +227,7 @@ async def test_control_the_mode_reading_tells_a_terminal_from_none(
     the host accepts: it must say that nothing was refused.
     """
     async with opened(resolved_cell) as host:
-        if owed_mode(resolved_cell) == "refused":
+        if refusal(resolved_cell, _SWITCH) is not None:
             await assert_the_refusal_judge_refuses(
                 ask(host, by_default(resolved_cell)), resolved_cell
             )

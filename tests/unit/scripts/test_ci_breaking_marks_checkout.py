@@ -49,6 +49,7 @@ V1_TEXT = "# a v1 golden header\notto:Alpha\n"
 INLINE_TEXT = "# a header that merely mentions # api-snapshot v2 inline\notto:Alpha\n"
 CHECK = f"uv run python scripts/check_breaking_marks.py {BASE_SHA}..HEAD"
 SHRINK = "uv run python scripts/check_shrinking_rules.py --against "
+LOSSES = "uv run python scripts/check_conformance_losses.py --against "
 
 
 def _marking_step_script() -> str:
@@ -234,8 +235,9 @@ def test_a_well_headed_v1_or_absent_golden_reaches_the_check(tmp_path, event, ch
     [(V1_TEXT, V2_TEXT), (V1_TEXT, V1_TEXT)],
     ids=["v2-pr-detaches", "v1-pr-keeps-the-merged-tree"],
 )
-def test_the_shrinking_list_is_compared_on_the_merged_tree_before_any_detach(
-    tmp_path, base_text, head_text
+@pytest.mark.parametrize("check", [SHRINK, LOSSES], ids=["shrinking-list", "losses"])
+def test_the_base_is_compared_with_the_merged_tree_before_any_detach(
+    tmp_path, base_text, head_text, check
 ):
     """A branch that forked before main removed a place still passes on its merged tree.
 
@@ -244,18 +246,19 @@ def test_the_shrinking_list_is_compared_on_the_merged_tree_before_any_detach(
     the branch's own head (whose list still counts the place main removed).
     """
     calls = _run_pr_step(tmp_path, base_text, head_text)
-    assert f"{SHRINK}{BASE_SHA}" in calls, calls
-    compared = calls.index(f"{SHRINK}{BASE_SHA}")
+    assert f"{check}{BASE_SHA}" in calls, calls
+    compared = calls.index(f"{check}{BASE_SHA}")
     checkouts = [i for i, c in enumerate(calls) if c.startswith("git checkout")]
     assert all(compared < i for i in checkouts), calls
     assert compared < calls.index(CHECK)
 
 
-def test_a_push_compares_the_shrinking_list_with_the_start_of_its_range(tmp_path):
+@pytest.mark.parametrize("check", [SHRINK, LOSSES], ids=["shrinking-list", "losses"])
+def test_a_push_compares_with_the_start_of_its_range(tmp_path, check):
     proc, calls = _run_marking_step(tmp_path, event="push", checked_out=V1_TEXT)
     assert proc.returncode == 0, proc.stdout + proc.stderr
     # The fixture's push has no `before`, so the range is origin/main..HEAD.
-    assert f"{SHRINK}origin/main" in calls, calls
+    assert f"{check}origin/main" in calls, calls
 
 
 # --- The shrinking list's verdict on real trees -------------------------------------------

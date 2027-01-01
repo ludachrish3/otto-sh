@@ -111,6 +111,12 @@ for _once, _key, _name in _SOAKS:
         RUNNER_LANES[_once], by_hand=True, name=_name, nightly=True
     )
 
+GITHUB_ONLY = frozenset(
+    {"make conformance-bed-unix", "make conformance-bed-guests", "make conformance-results"}
+)
+"""The lane keys that only a job of the run can pass: a local run's result never stands in for
+one. The expected results are judged against what GitHub's own bed measured."""
+
 NIGHTLY_LANES: "tuple[str, ...]" = tuple(key for key, lane in RUNNER_LANES.items() if lane.nightly)
 """The lane keys the nightly run asks ``bed.yml`` for, as ``lanes: nightly``: the three soaks, the
 two chaos lanes and the console-release proof."""
@@ -273,6 +279,8 @@ def _judge_lane(
         seen = ", ".join(sorted({r or "not completed" for r in results}))
     if shown == _PASSED:
         return True, f"green {name}: no job passed in this run ({seen}); the evidence is green"
+    if key in GITHUB_ONLY:
+        return False, f"red   {name}: it did not pass ({seen}): re-run the failed jobs"
     return (
         False,
         (
@@ -405,13 +413,15 @@ def _evidence(args: argparse.Namespace, keys: "list[str]") -> "dict[str, str]":
     """Return the local evidence for *keys* (:func:`bed_evidence`), none when none is asked.
 
     Asked for by --sha and --tree together with --repo-slug (a pull request); a push gives
-    an empty --sha and --tree, and every needed lane then runs. No lane needed, no read. A
+    an empty --sha and --tree, and every needed lane then runs. No lane needed, no read, and
+    none for a lane of :data:`GITHUB_ONLY`. A
     refusal of GitHub's is ``GateError``, which is red: never "no evidence".
     """
     if not (args.sha or args.tree):
         return {}
     if not (args.sha and args.tree and args.repo_slug):
         raise HostedError("--repo-slug, --sha and --tree go together")
+    keys = [key for key in keys if key not in GITHUB_ONLY]
     if not keys:
         return {}
     return bed_evidence(args.repo_slug, args.sha, args.tree, keys, api=gh_api)

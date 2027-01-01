@@ -750,7 +750,7 @@ def exit_echoed(left: Left) -> bool:
 
 def known_drop(resolved: ResolvedCell, switched_from: "str | None", seen: LoginSeen) -> bool:
     """Whether *seen*'s way out is the filed defect
-    (:data:`~tests.conformance._known_failure.LEFT_LOGIN_ISSUE`): ``exit`` typed at a settled
+    (a known failure of ``tests/conformance/expected.toml``): ``exit`` typed at a settled
     prompt, and a live prompt took the terminal back with the login still open, which otto's
     escape then ended with status 0; on a cell whose prompt names its account
     (:func:`prompt_names_account`), *switched_from*, the account the last switch was typed

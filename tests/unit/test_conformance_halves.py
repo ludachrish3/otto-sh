@@ -43,7 +43,12 @@ from tests.conformance._halves import (
     regular_file_at,
 )
 from tests.conformance._mints import watch_mints
-from tests.conformance._parts import Parts, PartsFailed, parts_failed
+from tests.conformance._parts import (
+    KnownFailure,
+    Parts,
+    PartsFailed,
+    parts_failed,
+)
 from tests.conformance._resolved import ResolvedCell
 from tests.conformance._vocabulary import POSIX, ZEPHYR_SHELLS, Vocabulary, quoted
 
@@ -237,6 +242,21 @@ def test_a_part_left_because_another_failed_is_named_beside_it(known):
     with pytest.raises(PartsFailed, match=r"not asked after that: \['get'\]") as raised:
         parts.finish()
     assert (raised.value.parts == {"put"}) is known
+
+
+@pytest.mark.parametrize(
+    ("hides", "absorbed"), [({"get"}, True), (set(), False), ({"get", "after"}, False)]
+)
+def test_a_known_failure_hides_exactly_the_parts_it_is_said_to(hides, absorbed):
+    """One part more or fewer left unasked is an error of its own, never the known failure."""
+    known = KnownFailure("the defect", parts_failed("put"), hides=frozenset(hides))
+    parts = Parts("cell", ["put", "get"], known)
+    with parts.bounded("put"):
+        raise AssertionError("broken")
+    parts.leave("get", after=["put"])
+    with pytest.raises(AssertionError) as raised:
+        parts.finish()
+    assert isinstance(raised.value, known.raises) is absorbed
 
 
 def test_a_failure_excuses_no_part_that_was_not_left_for_it():

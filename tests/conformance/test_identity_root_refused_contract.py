@@ -6,8 +6,7 @@ asks by: that contract asks who each command runs as, this one what otto owes wh
 nobody. otto refuses the call by design
 (:data:`~tests.conformance._identity.ROOT_BY_NAME_REFUSED`), and a call naming no user must then
 answer the login: on the bed the refused ``su`` leaves the session it ran on at its prompt, which
-is the filed defect the second part fails by
-(:func:`~tests.conformance.test_identity_command_contract.refusal_leaves_the_session_at_the_prompt`).
+is the filed defect the second part fails by (``tests/conformance/expected.toml``).
 No file is placed: nothing runs as root here.
 """
 
@@ -18,9 +17,9 @@ import pytest
 from tests.conformance import test_identity_command_contract as _command
 from tests.conformance._entry import closed_beside, opened
 from tests.conformance._identity import asks_root_refusal, passing_directions
-from tests.conformance._known_failure import KnownFailure
-from tests.conformance._options import honours_user
+from tests.conformance._options import honours
 from tests.conformance._parts import Parts
+from tests.conformance._promise import known_failure
 from tests.conformance._resolved import ResolvedCell
 from tests.conformance._sample import cell_label
 
@@ -38,15 +37,6 @@ def asked_parts(resolved: ResolvedCell, test_name: str) -> "list[str]":
     return [_command.ROOT_REFUSED, _command.ROOT_ANSWERS]
 
 
-def expected_item_failure(resolved: ResolvedCell, test_name: str) -> "KnownFailure | None":
-    """The call after the refusal, where that leaves the session at ``su``'s prompt. A stand-in
-    ``su`` asks nothing, and no cell of the runner is asked."""
-    leaves = _command.refusal_leaves_the_session_at_the_prompt(resolved)
-    if test_name != _ITEM or not applicable_cell(resolved) or not leaves:
-        return None
-    return _command.left_at_the_prompt("user='root'", [_command.ROOT_ANSWERS])
-
-
 @pytest.mark.entries("run", "exec")
 @pytest.mark.legs("proxied", "chained")
 @pytest.mark.observable(
@@ -59,10 +49,10 @@ async def test_root_by_name_is_refused_and_the_next_call_answers(
     """The refusal, and the next call; a part each."""
     resolved, label = resolved_cell, cell_label(resolved_cell)
     parts = Parts(label, asked_parts(resolved, _ITEM))
-    known = expected_item_failure(resolved, _ITEM)
+    known = known_failure(resolved, "identity-command-root-refused")
     declared = None if known is None else known.raises
     async with closed_beside(opened(resolved), label, declared=declared) as host:
-        assert honours_user(host), f"{label}: the host refuses user="
+        assert honours(resolved, "user"), f"{label}: the host refuses user="
         seen = await _command.ask_refused(host, resolved, _command.ROOT_CALL, parts.bounded, label)
         # Judged before the host is closed, so a fault closing it never replaces this.
         _command.finish(resolved, parts, [seen], label)

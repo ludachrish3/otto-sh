@@ -76,11 +76,11 @@ from otto.host.identity import ROOT_LOGIN
 from otto.utils import WaitTimeoutError, wait_for_async
 from tests._fixtures.witness_shell import running_program_template
 from tests.conformance._entry import UNIX
+from tests.conformance._expected_at import breaks
 from tests.conformance._file_results import Got, failed, failed_saying, keyed_by, shape_pattern
 from tests.conformance._framing import clean
 from tests.conformance._halves import md5_of, md5sum_answer
 from tests.conformance._identity import passing_directions, refused_on_console, root_target
-from tests.conformance._known_failure import NC_LINK_SIZE_ISSUE, KnownFailure
 from tests.conformance._options import described, fresh_token, proves_files
 from tests.conformance._owned_files import (
     DIR_LISTING_TEMPLATE,
@@ -95,7 +95,7 @@ from tests.conformance._owned_files import (
     owned_program,
     setup_host,
 )
-from tests.conformance._parts import Parts, parts_failed
+from tests.conformance._parts import Parts
 from tests.conformance._resolved import ResolvedCell
 from tests.conformance._sample import cell_label
 from tests.conformance._transfer import signs_in_for_itself
@@ -131,28 +131,16 @@ USER, ELEVATED, ROOT_SELF = "a user signed in as itself", "root by elevation", "
 root, reached by the login's elevation; root, the login itself."""
 
 
-@dataclasses.dataclass(frozen=True)
-class Today:
-    """What a put does today on one row of :data:`TODAY`."""
-
-    result: str
-    """:data:`IN_PLACE` or :data:`REPLACED`."""
-
-    link_report_issue: "int | None" = None
-    """The filed defect that makes a put onto a symbolic link report a failure on this row,
-    after it placed the bytes; ``None`` where it reports success."""
-
-
-TODAY: "dict[tuple[str, str], Today]" = {
-    (USER, "scp"): Today(IN_PLACE),
-    (USER, "sftp"): Today(IN_PLACE),
-    (USER, "ftp"): Today(IN_PLACE),
-    (USER, "nc"): Today(IN_PLACE, link_report_issue=NC_LINK_SIZE_ISSUE),
-    (ELEVATED, "scp"): Today(REPLACED),
-    (ELEVATED, "sftp"): Today(REPLACED),
-    (ELEVATED, "nc"): Today(REPLACED),
-    (ROOT_SELF, "shell"): Today(REPLACED),
-    (ROOT_SELF, "nc"): Today(IN_PLACE, link_report_issue=NC_LINK_SIZE_ISSUE),
+TODAY: "dict[tuple[str, str], str]" = {
+    (USER, "scp"): IN_PLACE,
+    (USER, "sftp"): IN_PLACE,
+    (USER, "ftp"): IN_PLACE,
+    (USER, "nc"): IN_PLACE,
+    (ELEVATED, "scp"): REPLACED,
+    (ELEVATED, "sftp"): REPLACED,
+    (ELEVATED, "nc"): REPLACED,
+    (ROOT_SELF, "shell"): REPLACED,
+    (ROOT_SELF, "nc"): IN_PLACE,
 }
 """THE ONE TABLE of what a put onto a file that exists does today, by who puts it and the
 transfer backend, each row measured on the bed's GNU and BusyBox guests: a closed set, so
@@ -275,9 +263,15 @@ def placement_subjects(resolved: ResolvedCell) -> "list[Placed]":
     return asked
 
 
-def today(resolved: ResolvedCell, subject: Placed) -> "Today | None":
+def today(resolved: ResolvedCell, subject: Placed) -> "str | None":
     """*subject*'s row of :data:`TODAY` on *resolved*, or ``None`` where the table has none."""
     return TODAY.get((subject.reach, resolved.cell.transfer))
+
+
+def misreports_a_link(resolved: ResolvedCell, subject: Placed) -> bool:
+    """Whether a filed defect makes *subject*'s put onto a symbolic link report a failure today,
+    after it placed the bytes."""
+    return breaks(resolved, "put-placement", f"{subject.prefix}/link/reported") is not None
 
 
 def applicable_cell(resolved: ResolvedCell) -> bool:
@@ -292,9 +286,6 @@ def applicable_cell(resolved: ResolvedCell) -> bool:
     )
 
 
-_ITEM = "test_a_put_onto_a_file_that_exists_leaves_what_today_s_table_says"
-
-
 def subject_parts(subject: Placed) -> "list[str]":
     """The parts one subject is asked."""
     names = [
@@ -304,38 +295,9 @@ def subject_parts(subject: Placed) -> "list[str]":
     return names + ([f"{subject.prefix}/running-program"] if subject.runs_program else [])
 
 
-def part_names(resolved: ResolvedCell) -> "list[str]":
+def asked_parts(resolved: ResolvedCell, test_name: str = "") -> "list[str]":
     """Every part the item asks on *resolved*."""
     return [name for subject in placement_subjects(resolved) for name in subject_parts(subject)]
-
-
-def asked_parts(resolved: ResolvedCell, test_name: str) -> "list[str]":
-    """Every part *test_name* asks on *resolved*."""
-    return part_names(resolved)
-
-
-def expected_item_failure(resolved: ResolvedCell, test_name: str) -> "KnownFailure | None":
-    """Where a row says a put onto a symbolic link reports a failure today, that subject's
-    ``link/reported`` part, and only it."""
-    if test_name != _ITEM:
-        return None
-    failing: "list[str]" = []
-    issues: "set[int]" = set()
-    for subject in placement_subjects(resolved):
-        row = today(resolved, subject)
-        if row is not None and row.link_report_issue is not None:
-            failing.append(f"{subject.prefix}/link/reported")
-            issues.add(row.link_report_issue)
-    if not failing:
-        return None
-    said = ", ".join(f"#{issue}" for issue in sorted(issues))
-    return KnownFailure(
-        reason=(
-            f"over {resolved.cell.transfer}, a put onto a symbolic link writes its target, then "
-            f"reports a size mismatch ({said})"
-        ),
-        raises=parts_failed(*failing),
-    )
 
 
 def arm_of(resolved: ResolvedCell) -> "str | None":
@@ -346,7 +308,7 @@ def arm_of(resolved: ResolvedCell) -> "str | None":
         row = today(resolved, subject)
         if row is None:
             return None
-        phrase = PHRASES.get((subject.reach, row.result))
+        phrase = PHRASES.get((subject.reach, row))
         if phrase is None:
             return None
         said.append(phrase)
@@ -682,7 +644,7 @@ SIZE_MISMATCH = (
     r"(?: \(two attempts were made\))?"
 )
 """otto's whole report of a put onto a symbolic link over ``nc`` today
-(:data:`~tests.conformance._known_failure.NC_LINK_SIZE_ISSUE`): the bytes put against the
+(:func:`misreports_a_link`): the bytes put against the
 link's own length, with the suffix its retry adds (``otto.host.transfer.nc``)."""
 
 
@@ -912,10 +874,10 @@ def judge_running(ran: Ran, result: str, label: str, what: str) -> None:
 # --------------------------------------------------------------------------
 
 
-async def ask(placer: Placer, subject: Placed, row: Today, part: "Callable[..., Any]") -> None:
-    """Every part of *subject*, judged as *row* says, each before what it asked of is
+async def ask(placer: Placer, subject: Placed, result: str, part: "Callable[..., Any]") -> None:
+    """Every part of *subject*, judged as its *result* says, each before what it asked of is
     removed."""
-    label, p, result = placer.label, subject.prefix, row.result
+    label, p = placer.label, subject.prefix
     what = f"a put as {p} onto"
     async with placer.named(subject) as named:
         with part(f"{p}/own-file"):
@@ -925,7 +887,7 @@ async def ask(placer: Placer, subject: Placed, row: Today, part: "Callable[..., 
     async with placer.symlink(subject) as linked:
         with part(f"{p}/link/placed"):
             judge_link_placed(linked, result, label, f"{what} a symbolic link")
-        known = row.link_report_issue is None or succeeded(linked.got)
+        known = not misreports_a_link(placer.resolved, subject) or succeeded(linked.got)
         known = known or known_size_mismatch(linked)
         with part(f"{p}/link/reported", known):
             judge_reported(linked.got, label, f"{what} a symbolic link")
@@ -965,7 +927,7 @@ async def test_a_put_onto_a_file_that_exists_leaves_what_today_s_table_says(
         for subject, row in rows:
             assert row is not None
             await ask(placer, subject, row, parts.bounded)
-    assert parts.asked == part_names(resolved), f"{label}: asked {parts.asked}"
+    assert parts.asked == asked_parts(resolved), f"{label}: asked {parts.asked}"
     parts.finish()
 
 
@@ -1009,21 +971,30 @@ async def test_control_the_other_result_a_leftover_or_a_stopped_program_is_refus
         if subject.runs_program:
             async with placer.running(subject) as ran:
                 pass
-    wrong = control_offers(subject, row, label, named, linked, ran)
+    misreports = misreports_a_link(resolved, subject)
+    wrong = control_offers(subject, row, label, named, linked, ran, misreports=misreports)
     passed = await passing_directions(wrong)
     assert not passed, f"{label}: the judges passed {passed}"
 
 
 def control_offers(
-    subject: Placed, row: Today, label: str, named: Case, linked: Case, ran: "Ran | None"
+    subject: Placed,
+    result: str,
+    label: str,
+    named: Case,
+    linked: Case,
+    ran: "Ran | None",
+    *,
+    misreports: bool,
 ) -> "dict[str, Callable[[], None]]":
     """The cell's own answers judged honest, and the wrong offers the control makes of them:
-    THE ONE TABLE of what the control proves can go red."""
-    result, other, p = row.result, flipped(row.result), subject.prefix
+    THE ONE TABLE of what the control proves can go red. *misreports* is
+    :func:`misreports_a_link`."""
+    other, p = flipped(result), subject.prefix
     judge_own_file(named, result, label, "the honest put onto a file")
     judge_hard_link(named, result, label, "the honest put onto a second name")
     judge_link_placed(linked, result, label, "the honest put onto a link")
-    if row.link_report_issue is None:
+    if not misreports:
         judge_reported(linked.got, label, "the honest put onto a link")
     stray_entries = ((*named.after.entries[0], ".tmp-stray"), *named.after.entries[1:])
     stray = dataclasses.replace(
@@ -1053,7 +1024,7 @@ def control_offers(
         f"{p}'s put that left a temporary file": lambda: judge_own_file(stray, result, label, "c"),
         f"{p}'s link {MOVED_LINK[result]}": lambda: judge_link_placed(moved, result, label, "c"),
     }
-    if row.link_report_issue is None:
+    if not misreports:
         lost = failed_result(linked.source, f"{linked.source}: Connection lost")
         offers[f"{p}'s failed put onto a link offered as reported"] = lambda: judge_reported(
             lost, label, "c"

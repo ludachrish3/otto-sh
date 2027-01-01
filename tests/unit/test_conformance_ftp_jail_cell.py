@@ -22,6 +22,7 @@ from tests.conformance import conftest as _conformance_conftest
 from tests.conformance import test_path_contract as _path_contract
 from tests.conformance._bed import bed_vocabulary
 from tests.conformance._cells import hermetic_space
+from tests.conformance._expected import CONTROL
 from tests.conformance._ftp_jail_cell import (
     BED_FTP_JAIL,
     FTP_JAIL_CELL,
@@ -30,7 +31,7 @@ from tests.conformance._ftp_jail_cell import (
     transfer_dir,
 )
 from tests.conformance._observation import observation_record, profile_for
-from tests.conformance._parts import parts_failed
+from tests.conformance._promise import known_failure
 from tests.conformance._sample import cell_label
 from tests.conformance._venue import BED, HERMETIC
 
@@ -148,7 +149,9 @@ class _RecordingMetafunc:
         self.fixturenames = ["resolved_cell"]
         self.config = config
         self.definition = SimpleNamespace(
-            nodeid=f"tests/conformance/{module.__name__}.py::test_x", name="test_x"
+            get_closest_marker=lambda _name: None,
+            nodeid=f"tests/conformance/{module.__name__}.py::test_x",
+            name="test_x",
         )
         self.module = module
         self.labels: "list[str] | None" = None
@@ -219,19 +222,17 @@ def test_the_jail_is_in_the_domain_of_the_opted_in_module_only(
 
 
 def test_each_contract_on_the_jail_is_its_own_known_failure_and_no_control_is(on_the_bed):
+    """The server refuses every host path, so a put and a get fail; the duplicate contract takes a
+    clean refusal of both sources, and its transfer's own known failure is never reached there."""
     (jail_cell,) = ftp_jail_space()
-    for name in _CONTRACTS:
-        known = _path_contract.expected_item_failure(jail_cell, name)
-        parts = _path_contract._JAIL_PARTS[name]
-        if not parts:
-            # The kind's row wins over its transfer's known break.
-            assert known is None, name
-            continue
-        assert known is not None, name
-        assert "#2062" in known.reason
-        assert known.raises is parts_failed(*parts)
-    for name in _CONTROLS:
-        assert _path_contract.expected_item_failure(jail_cell, name) is None
+    for row, parts in (
+        ("transfer-path-checksum", {"put", "get"}),
+        ("transfer-path-space", {"put", "get"}),
+        ("transfer-path-duplicate", None),
+    ):
+        known = known_failure(jail_cell, row)
+        assert (None if known is None else known.raises.parts) == parts, row
+        assert known_failure(jail_cell, row, CONTROL) is None, row
 
 
 def test_a_jail_record_names_no_profile_and_the_collator_discards_it(on_the_bed):

@@ -101,7 +101,9 @@ class _RecordingMetafunc:
         self.fixturenames = ["resolved_cell"]
         self.config = config
         self.definition = SimpleNamespace(
-            nodeid=f"tests/conformance/{module.__name__}.py::test_x", name="test_x"
+            get_closest_marker=lambda _name: None,
+            nodeid=f"tests/conformance/{module.__name__}.py::test_x",
+            name="test_x",
         )
         self.module = module
         self.labels: "list[str] | None" = None

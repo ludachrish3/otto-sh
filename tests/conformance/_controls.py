@@ -30,8 +30,8 @@ behind different transports, and an observable that moves on one can be inert
 on the other. So a control lives in its contract's own module and is
 parametrized by ``tests/conformance/conftest.py`` over the very same drawn
 cells -- inheriting that module's ``applicable_cell`` domain, because a control
-is only as applicable as the contract it is about. A module's
-``expected_item_failure`` declaration names the item it breaks, so a control
+is only as applicable as the contract it is about. An entry of
+``tests/conformance/expected.toml`` names the item it breaks, so a control
 beside a known failure is not marked and still has to pass.
 
 **A CONTROL IS NOT A CONTRACT, AND THE ARTIFACT MUST NOT CONFUSE THE TWO.**

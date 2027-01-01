@@ -13,12 +13,13 @@ rewrite assertions in this module.
 import dataclasses
 from collections.abc import Awaitable
 
-from otto.host.host import BaseHost
 from otto.host.shell_liveness import probe_markers
 from otto.result import CommandResult
 from otto.testing import OutputCase
+from tests.conformance._expected_at import answer
 from tests.conformance._framing import declare_injection, ids_since, polluted, refusal_of
 from tests.conformance._output_cases import (
+    ArmCases,
     arm_cases,
     first_of_each_shape,
     mismatches,
@@ -128,10 +129,18 @@ async def assert_refused(call: "Awaitable[object]", label: str, what: str) -> No
     raise AssertionError(f"{label}: {what} was not refused, so the frame check missed a marker")
 
 
-def shape_cases(resolved: ResolvedCell, host: BaseHost) -> "dict[str, OutputCase]":
-    """The first output case of each shape *host*'s arm holds, once they are the stated ones."""
+def cases_of(resolved: ResolvedCell) -> ArmCases:
+    """The output arm *resolved*'s route runs and its cases, as the expected results say.
+
+    THE ONE READING of it, for the output, log and frame contracts."""
+    return arm_cases(resolved.vocabulary, answer(resolved, "exec-output-exact"))
+
+
+def shape_cases(resolved: ResolvedCell) -> "dict[str, OutputCase]":
+    """The first output case of each shape *resolved*'s arm holds, once they are the stated
+    ones."""
     words = resolved.vocabulary
-    by_shape = first_of_each_shape(arm_cases(words, host).cases)
+    by_shape = first_of_each_shape(cases_of(resolved).cases)
     assert tuple(by_shape) == words.output_shapes, (
         f"{cell_label(resolved)}: the output cases hold the shapes {tuple(by_shape)}, but the "
         f"vocabulary states {words.output_shapes}"

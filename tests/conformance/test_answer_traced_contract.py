@@ -12,7 +12,7 @@ judged: their place in the value is not ruled.
 
 A known break carries two expectations, judged apart: the body's strict
 expected failure (its exact failed parts) and the teardown's expected
-frame leak in the logs (:func:`expected_frame_leak`). Pytest reports each
+frame leak in the logs (both in ``tests/conformance/expected.toml``). Pytest reports each
 as an expected failure, neither absorbs a change in the other, the
 observation record carries the body's reason, and the cell reads as
 measured broken.
@@ -22,7 +22,6 @@ import pytest
 
 from tests.conformance._answer import (
     CALLS,
-    LEAK_PLACES,
     SETUP,
     answer_domain,
     ask_follow_ups,
@@ -32,32 +31,17 @@ from tests.conformance._answer import (
     judge_traced,
     judged_parts,
     offers_the_form,
-    traced_parts,
 )
 from tests.conformance._entry import opened
 from tests.conformance._framing import clean
-from tests.conformance._known_failure import TRACED_PRIOR_ISSUE, KnownFailure
 from tests.conformance._mints import ids_since, mint_mark
 from tests.conformance._parts import Parts
-from tests.conformance._path_domain import EVERY, Known, known_item_failure
 from tests.conformance._resolved import ResolvedCell
 from tests.conformance._sample import cell_label
-from tests.conformance._sinks import KnownLeak
 
 pytestmark = [pytest.mark.asyncio, pytest.mark.conformance]
 
 _ITEM = "test_a_prior_set_x_leaves_each_answer_its_own"
-
-_KNOWN: "dict[tuple[str, str], Known | None]" = {
-    (_ITEM, EVERY): Known(
-        issue=f"#{TRACED_PRIOR_ISSUE}",
-        what=(
-            "after `set -x` every other call reads as never run and each answer arrives one "
-            "call late or more, the lag growing"
-        ),
-        parts=traced_parts,
-    )
-}
 
 
 def applies(resolved: ResolvedCell) -> bool:
@@ -78,22 +62,6 @@ def applicable_cell(resolved: ResolvedCell) -> bool:
 def asked_parts(resolved: ResolvedCell, test_name: str) -> "list[str]":
     """Every part *test_name* asks on *resolved*."""
     return [SETUP, *judged_parts(resolved.entry)]
-
-
-def expected_item_failure(resolved: ResolvedCell, test_name: str) -> "KnownFailure | None":
-    """The traced item fails its form's codes and answers on every cell."""
-    return known_item_failure(_KNOWN, resolved, test_name)
-
-
-def expected_frame_leak(resolved: ResolvedCell, test_name: str) -> "KnownLeak | None":
-    """The traced item leaks the BEGIN marker to the logs; the control traces nothing."""
-    if test_name != _ITEM:
-        return None
-    return KnownLeak(
-        reason=f"otto's frame leaks to the logs under a traced shell (#{TRACED_PRIOR_ISSUE})",
-        places=LEAK_PLACES,
-        text=r"_BEGIN__",
-    )
 
 
 # --------------------------------------------------------------------------

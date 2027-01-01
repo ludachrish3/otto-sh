@@ -33,12 +33,12 @@ no-connection-name-compare nc src/otto/host/unix_host.py 2
 no-connection-name-compare nc src/otto/run_context.py 1
 no-connection-name-compare nc tests/conformance/_bed.py 2
 no-connection-name-compare nc tests/conformance/_identity.py 1
-no-connection-name-compare nc tests/conformance/test_path_home_user_contract.py 4
+no-connection-name-compare nc tests/conformance/test_path_home_user_contract.py 3
 no-connection-name-compare scp src/otto/host/survey/engine.py 2
-no-connection-name-compare scp tests/conformance/test_path_home_user_contract.py 4
+no-connection-name-compare scp tests/conformance/test_path_home_user_contract.py 3
 no-connection-name-compare scp tests/conformance/test_progress_contract.py 1
 no-connection-name-compare sftp src/otto/host/survey/engine.py 2
-no-connection-name-compare sftp tests/conformance/test_path_home_user_contract.py 4
+no-connection-name-compare sftp tests/conformance/test_path_home_user_contract.py 3
 no-connection-name-compare shell src/otto/host/survey/engine.py 3
 no-connection-name-compare shell tests/conformance/test_bed_opener_witness.py 1
 no-connection-name-compare ssh src/otto/cli/remote_completion.py 1
@@ -123,7 +123,6 @@ no-host-class-check EmbeddedHost src/otto/host/survey/engine.py 1
 no-host-class-check EmbeddedHost tests/conformance/_bed.py 1
 no-host-class-check EmbeddedHost tests/conformance/_entry.py 1
 no-host-class-check EmbeddedHost tests/conformance/_halves.py 1
-no-host-class-check EmbeddedHost tests/conformance/test_transfer_contract.py 3
 no-host-class-check LocalHost src/otto/coverage/collect.py 1
 no-host-class-check LocalHost src/otto/coverage/fetcher/remote.py 1
 no-host-class-check LocalHost src/otto/host/builtin_hosts.py 1

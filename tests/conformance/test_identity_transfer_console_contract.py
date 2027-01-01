@@ -2,9 +2,9 @@
 
 A row of its own beside ``test_identity_transfer_contract.py``, whose subjects, calls and judges
 it uses. Such a console carries every transfer on its one session as its login, so otto refuses
-one as any account it authenticates: named with ``user=`` (``<user>/put/refused``,
-``<user>/get/refused``) and inside such a user's ``as_user()`` block, where several files are
-moved by one call (``as-user/<user>/put/several/refused`` and the get's). Nothing lands and
+one as any account it authenticates: named with ``user=`` (``<role>/put/refused``,
+``<role>/get/refused``) and inside such a user's ``as_user()`` block, where several files are
+moved by one call (``block/put/several/refused`` and the get's). Nothing lands and
 nothing comes back. What the console does carry is the other row's.
 
 Bed venue only (``tests/conformance/_venue.py``, ``BED_ONLY_MODULES``).
@@ -16,7 +16,6 @@ import pytest
 
 from tests.conformance import test_identity_transfer_contract as _transfer
 from tests.conformance._identity import passing_directions
-from tests.conformance._known_failure import KnownFailure
 from tests.conformance._parts import Parts
 from tests.conformance._resolved import ResolvedCell
 from tests.conformance._sample import cell_label
@@ -35,14 +34,6 @@ def asked_parts(resolved: ResolvedCell, test_name: str) -> "list[str]":
         for subject in _transfer.console_refused_subjects(resolved)
         for part in _transfer.subject_parts(subject)
     ]
-
-
-def expected_item_failure(resolved: ResolvedCell, test_name: str) -> "KnownFailure | None":
-    """The parts the filed defects break of what the item asks: a block's calls are moved as the
-    login where a refusal is owed."""
-    if test_name != _ITEM or not applicable_cell(resolved):
-        return None
-    return _transfer.known_breaks(resolved, _transfer.console_refused_subjects(resolved))
 
 
 @pytest.mark.observable(

@@ -13,15 +13,15 @@ in named parts (:class:`~tests.conformance._parts.Parts`):
 - on each path leg a cell has, an item each (``proxied``, one switch from the account
   connected as, and ``chained``, two), naming no user:
 
-  - ``<leg>/login/is-user``: the who-am-I command typed at the prompt answers exactly the
+  - ``login/is-user``: the who-am-I command typed at the prompt answers exactly the
     leg's login;
-  - ``<leg>/login/path``: the accounts on the session's own process ancestry are the leg's
+  - ``login/path``: the accounts on the session's own process ancestry are the leg's
     login and each of its hops
     (:func:`~tests.conformance._identity.judge_path`, as the command contract reads it);
-  - ``<leg>/login/left``: left with ``exit``, the login ends: end of file, and the child
+  - ``login/left``: left with ``exit``, the login ends: end of file, and the child
     exits 0;
 
-- ``<user>/login/refused``: ``host.login(user=<user>)`` on the cell's own login, for a login the
+- ``<role>/login/refused``: ``host.login(user=<user>)`` on the cell's own login, for a login the
   lab declares and the server refuses
   (:func:`~tests.conformance._options.server_refused_targets`), is denied by that server, as
   the command line's ``--user`` is owed
@@ -41,14 +41,9 @@ No unix host is asked on a console that serves one client
 refusal is asked beside would share its one line. No console cell has a leg, and the command
 line's contract asks the refusal there.
 
-KNOWN BREAKS, each absorbed only in the shape it was measured in
-(:func:`is_known_break`). A leg's login left with ``exit`` drops to the shell of the account
-the last switch was typed from, the login still open until otto's escape ends it
-(:func:`~tests.conformance._login_seen.known_drop`). A login naming one the server refuses is
-refused by otto before it dials, so the server is never asked (:func:`refused_undialled`):
-that refusal is the last error the child printed, whole, so another one raised after it is not
-absorbed. Any other failure of those parts fails them under another name, which no expected
-failure holds (:meth:`~tests.conformance._parts.Parts.bounded`).
+KNOWN BREAKS are in ``tests/conformance/expected.toml``, each absorbed only in the shape it was
+measured in (:func:`has_known_shape`). Any other failure of those parts fails them under another
+name (:meth:`~tests.conformance._parts.Parts.bounded`).
 
 Bed venue only (``tests/conformance/_venue.py``, ``BED_ONLY_MODULES``): a hermetic cell's
 users are stand-ins, and the child resolves the bed's cells.
@@ -63,23 +58,18 @@ import pytest
 from otto.host.identity import ROOT_LOGIN
 from tests.conformance._console_safety import opens_a_single_client_console
 from tests.conformance._entry import EMBEDDED, is_leg
+from tests.conformance._expected import ExpectedError
+from tests.conformance._expected_at import breaks
 from tests.conformance._identity import (
     accounts_proved,
     ancestry_command,
     asks_the_path,
-    block_prefix,
     judge_path,
-    login_prefix,
     passing_directions,
+    role_of,
     server_refusal,
     whoami_command,
     wrong_walks,
-)
-from tests.conformance._known_failure import (
-    AS_USER_LOGIN_ISSUE,
-    LEFT_LOGIN_ISSUE,
-    LOGIN_USER_ISSUE,
-    KnownFailure,
 )
 from tests.conformance._login_seen import (
     DIRECT_LOGIN_SENTENCE,
@@ -110,7 +100,7 @@ from tests.conformance._login_seen import (
 )
 from tests.conformance._login_session import cli_login_cell, library_capture
 from tests.conformance._options import REFUSED_USER, as_user_targets
-from tests.conformance._parts import Parts, parts_failed
+from tests.conformance._parts import Parts
 from tests.conformance._resolved import ResolvedCell
 from tests.conformance._sample import cell_label
 
@@ -139,8 +129,6 @@ PATH, OPENS = "path", "opens"
 ``LEFT`` and ``REFUSED``; :func:`~tests.conformance._login_seen.part_name` makes each one's
 name."""
 
-_ITEM = "test_a_library_login_lands_as_the_user_it_is_for"
-
 
 @dataclasses.dataclass(frozen=True)
 class LibraryLogin:
@@ -162,13 +150,10 @@ class LibraryLogin:
 
     @property
     def prefix(self) -> str:
-        """The parts' name prefix: ``<leg>/login``, ``as-user/<user>/login``,
-        ``<user>/login``, or ``login`` alone."""
-        if self.named is not None:
-            return f"{self.named}/login"
-        if self.block is not None:
-            return f"{block_prefix(self.block)}/login"
-        return login_prefix(self.cell) if self.cell.leg else "login"
+        """The parts' name prefix: ``login`` for a login naming no user, ``block/login`` inside
+        ``as_user()``, else ``<role>/login`` (:func:`~tests.conformance._identity.role_of`)."""
+        role = role_of(self.cell, self.named, block=self.block is not None)
+        return role if self.named is None and self.block is None else f"{role}/login"
 
     @property
     def switched_from(self) -> "str | None":
@@ -258,44 +243,9 @@ def part_kinds(login: LibraryLogin) -> "list[str]":
     return [IS_USER, *path, *([LEFT] if login.by_exit else [])]
 
 
-def broken_kind(login: LibraryLogin) -> "str | None":
-    """The kind of *login*'s part a filed defect fails today: a leg's way out, who a login
-    inside ``as_user()`` is, and the denial of a login the server refuses."""
-    if login.block is not None:
-        return IS_USER
-    if login.named is not None:
-        return REFUSED
-    return LEFT if login.by_exit else None
-
-
-_BROKEN = {
-    LEFT: (
-        "leaving a login reached through a proxy with exit drops to the shell the last switch was "
-        f"typed from (#{LEFT_LOGIN_ISSUE})"
-    ),
-    IS_USER: (
-        f"a login inside as_user() opens as the host's login, not the block's user "
-        f"(#{AS_USER_LOGIN_ISSUE})"
-    ),
-    REFUSED: (
-        "a login naming one the server refuses is refused by otto before it dials, so the server "
-        f"is not asked (#{LOGIN_USER_ISSUE})"
-    ),
-}
-"""The filed defect each broken kind of part (:func:`broken_kind`) fails by."""
-
-
 def parts_of(login: LibraryLogin) -> "list[str]":
     """Every part *login* is judged in, in order."""
     return [part_name(login, kind) for kind in part_kinds(login)]
-
-
-def known_break(login: LibraryLogin) -> "KnownFailure | None":
-    """The part of *login* its filed defect breaks (:func:`broken_kind`), as a known failure."""
-    kind = broken_kind(login)
-    if kind is None:
-        return None
-    return KnownFailure(reason=_BROKEN[kind], raises=parts_failed(part_name(login, kind)))
 
 
 def asked_parts(resolved: ResolvedCell, test_name: str) -> "list[str]":
@@ -304,26 +254,26 @@ def asked_parts(resolved: ResolvedCell, test_name: str) -> "list[str]":
     return [] if login is None else parts_of(login)
 
 
-def expected_item_failure(resolved: ResolvedCell, test_name: str) -> "KnownFailure | None":
-    """The part of the item's login its filed defect breaks (:func:`known_break`)."""
-    if test_name != _ITEM or not applicable_cell(resolved):
-        return None
-    login = login_of(resolved)
-    return None if login is None else known_break(login)
-
-
 def is_known_break(login: LibraryLogin, kind: str, seen: LoginSeen) -> bool:
-    """Whether a failure of *login*'s part of *kind* has its filed defect's measured shape.
+    """Whether a failure of *login*'s part of *kind* is its filed defect's: it has the measured
+    shape (:func:`has_known_shape`), or no defect is filed, so the failure is its own."""
+    row = "identity-login-library" if login.block is None else "identity-login-library-as-user"
+    filed = breaks(login.cell, row, part_name(login, kind)) is not None
+    return not filed or has_known_shape(login, kind, seen)
+
+
+def has_known_shape(login: LibraryLogin, kind: str, seen: LoginSeen) -> bool:
+    """Whether *seen* is what a defect was measured to do to *login*'s part of *kind*.
 
     A leg's way out: the drop to the account the last switch was typed from, left by otto's
     escape with status 0 (:func:`~tests.conformance._login_seen.known_drop`). A login inside
     ``as_user()``: a login that opened and ended as owed, whose who-am-I answers exactly the
     host's login. A login the server refuses: otto's refusal before it dials
-    (:func:`refused_undialled`). Any other part has no defect to be bounded to, so its failure
-    is its own.
+    (:func:`refused_undialled`).
+
+    Raises:
+        ExpectedError: no defect of that part was measured.
     """
-    if kind != broken_kind(login):
-        return True
     if kind == LEFT:
         return known_drop(login.cell, login.switched_from, seen)
     if kind == REFUSED:
@@ -331,7 +281,8 @@ def is_known_break(login: LibraryLogin, kind: str, seen: LoginSeen) -> bool:
         message = direct_login_refusal(user, direct=user, login=connected)
         return refused_undialled(seen, message, by=Printer.PYTHON)
     host_login = login.cell.login
-    assert host_login is not None
+    if kind != IS_USER or login.block is None or host_login is None:
+        raise ExpectedError(f"{part_name(login, kind)}: no shape of a defect; write it here")
     return passes(lambda: judge_entered_as(seen, host_login, "", ""))
 
 
@@ -471,7 +422,7 @@ def _whoami(seen: LoginSeen, user: str) -> LoginSeen:
 
 def _refuse_unless_known(login: LibraryLogin, kind: str, seen: LoginSeen) -> None:
     """Raise where *seen* is not what *login*'s filed defect does to its part of *kind*."""
-    assert is_known_break(login, kind, seen), f"{part_name(login, kind)}: not the known break"
+    assert has_known_shape(login, kind, seen), f"{part_name(login, kind)}: not the known break"
 
 
 def control_offers(login: LibraryLogin, seen: LoginSeen) -> "dict[str, Callable[[], None]]":

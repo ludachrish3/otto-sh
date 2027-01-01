@@ -31,11 +31,11 @@ import pytest
 
 from otto.result import CommandNotRunError, CommandResult
 from otto.utils import Status
+from tests._fixtures.active_context import active_context
 from tests.conformance._entry import issue, opened
 from tests.conformance._marks import mark_answer, mark_for, mark_is_there, mark_removed
 from tests.conformance._resolved import ResolvedCell
 from tests.conformance._sample import cell_label
-from tests.conftest import active_context
 
 pytestmark = [pytest.mark.asyncio, pytest.mark.conformance]
 

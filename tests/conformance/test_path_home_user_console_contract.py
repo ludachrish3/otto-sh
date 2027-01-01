@@ -2,8 +2,8 @@
 
 A row of its own beside ``test_path_home_user_contract.py``, whose searches and judges it uses.
 Such a console carries every transfer as its login, so one inside the ``as_user()`` block of a
-user with a login of their own is refused, naming them (``as-user/<user>/put/refused``,
-``as-user/<user>/get/refused``): nothing is placed in any home, nor fetched, and nothing is
+user with a login of their own is refused, naming them (``block/put/refused``,
+``block/get/refused``): nothing is placed in any home, nor fetched, and nothing is
 left (``left-clean``).
 
 KNOWN BREAK: over ``scp``, ``sftp`` and ``ftp`` the call is made as the login, in its home, and
@@ -18,8 +18,8 @@ from pathlib import Path
 import pytest
 
 from tests.conformance import test_path_home_user_contract as _home
-from tests.conformance._known_failure import KnownFailure
 from tests.conformance._path_domain import path_draw
+from tests.conformance._promise import known_failure
 from tests.conformance._resolved import ResolvedCell
 
 pytestmark = [pytest.mark.asyncio, pytest.mark.conformance]
@@ -30,21 +30,12 @@ applies = _home.owes_a_block_refusal
 drawn = path_draw
 """The cells the draw keeps of a space, of those :func:`applicable_cell` takes."""
 
-_ITEM = "test_a_console_refuses_a_relative_path_inside_a_users_block"
-
 applicable_cell = _home.refused_in_a_block
 
 
 def asked_parts(resolved: ResolvedCell, test_name: str) -> "list[str]":
     """Every part *test_name* asks on *resolved*."""
     return _home.part_names(_home.console_refused(resolved))
-
-
-def expected_item_failure(resolved: ResolvedCell, test_name: str) -> "KnownFailure | None":
-    """The known break of a transfer inside ``as_user()``, where the refusal is owed."""
-    if test_name != _ITEM or not applies(resolved):
-        return None
-    return _home.known_block_failure(resolved, _home.console_refused(resolved))
 
 
 @pytest.mark.observable(
@@ -62,7 +53,7 @@ async def test_a_console_refuses_a_relative_path_inside_a_users_block(
     await _home.ask_item(
         resolved_cell,
         _home.console_refused(resolved_cell),
-        expected_item_failure(resolved_cell, _ITEM),
+        known_failure(resolved_cell, "transfer-path-relative-user-console-refused"),
         remote_scratch,
         transfer_work,
         worker_id,

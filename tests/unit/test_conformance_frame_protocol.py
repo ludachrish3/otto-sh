@@ -20,7 +20,7 @@ from types import SimpleNamespace
 import pytest
 
 from tests._fixtures.root_conftest_pytester import INNER_ARGS, isolate_inner_session
-from tests.conformance import _entry, _spaces
+from tests.conformance import _entry, _promise, _spaces
 from tests.conformance import conftest as _conformance_conftest
 from tests.conformance._bed import bed_space
 from tests.conformance._cells import hermetic_space
@@ -122,6 +122,7 @@ from otto.host.command_frame import SessionMarkers
 from otto.result import CommandResult
 from otto.utils import Status
 from tests.conformance import _framing
+from tests.conformance import conftest as _conftest
 from tests.conformance._cells import hermetic_space
 from tests.conformance._framing import PERSON_PLACES, Finding
 from tests.conformance._login_capture import LOGIN_PLACES
@@ -159,7 +160,7 @@ class CleanupHost:
         return value_of(SessionMarkers.for_session(session_id="d9d8d7d6d5d4").begin)
 
 
-def expected_frame_leak(resolved, test_name):
+def known_leak(resolved, test_name, item):
     if test_name == "test_hook_bound_to_records":
         return KnownLeak(reason="known leak by hook", places=("record",), text="_BEGIN__")
     if test_name.startswith("test_hook_"):
@@ -167,6 +168,11 @@ def expected_frame_leak(resolved, test_name):
             reason="known leak by hook", places=(*PERSON_PLACES, "record"), text="_BEGIN__"
         )
     return None
+
+
+# These tests are no row of the matrix: each is its own behaviour, with the leak above.
+_conftest.behaviour_of = lambda node: (getattr(node, "originalname", node.name), "contract")
+_conftest._promise.known_leak = known_leak
 
 
 @pytest.fixture
@@ -1019,39 +1025,24 @@ def test_a_body_expectation_and_a_leak_expectation_stand_apart(pytester, monkeyp
 
 
 def test_the_traced_contracts_expect_only_their_own_leak():
-    """Each traced module's known leak covers its marker in the logs, never one in a value."""
-    from tests.conformance import test_answer_contract as follow_up_module
-    from tests.conformance import test_answer_traced_at_open_contract as at_open_module
-    from tests.conformance import test_answer_traced_contract as prior_module
+    """Each traced contract's known leak covers its marker in the logs, never one in a value."""
+    cell = with_entry(hermetic_space()[0], RUN)
 
-    cell = hermetic_space()[0]
-    prior = prior_module.expected_frame_leak(cell, "test_a_prior_set_x_leaves_each_answer_its_own")
-    assert prior.covers(
-        Finding(place="console", marker="__OTTO_ab12_", quote="__OTTO_ab12_BEGIN__", kind="BEGIN")
-    )
-    assert not prior.covers(
-        Finding(place="value", marker="__OTTO_ab12_", quote="__OTTO_ab12_BEGIN__", kind="BEGIN")
-    )
-    assert not prior.covers(
-        Finding(place="console", marker="__OTTO_ab12_", quote="__OTTO_ab12_READY__", kind="READY")
-    )
-    control = "test_control_a_wrong_code_a_missing_token_or_a_frame_line_is_refused"
-    assert prior_module.expected_frame_leak(cell, control) is None
-    for name in (
-        "test_a_shell_traced_at_open_leaves_each_answer_its_own",
-        "test_control_a_shell_traced_through_the_hook_is_seen",
-    ):
-        at_open = at_open_module.expected_frame_leak(cell, name)
-        assert at_open.covers(
-            Finding(
-                place="verbose.log", marker="__OTTO_ab_", quote="__OTTO_ab_READY__", kind="READY"
-            )
-        )
-        assert not at_open.covers(
-            Finding(place="value", marker="__OTTO_ab_", quote="__OTTO_ab_BEGIN__", kind="BEGIN")
-        )
-    name = "test_a_follow_up_returns_only_its_own_answer"
-    assert follow_up_module.expected_frame_leak(cell, name) is None
+    def found(place, kind):
+        return Finding(place=place, marker="__OTTO_ab12_", quote=f"__OTTO_ab12_{kind}__", kind=kind)
+
+    prior = _promise.known_leak(cell, "answer-traced-prior")
+    assert prior is not None
+    assert prior.covers(found("console", "BEGIN"))
+    assert not prior.covers(found("value", "BEGIN"))
+    assert not prior.covers(found("console", "READY"))
+    assert _promise.known_leak(cell, "answer-traced-prior", "control") is None
+    for item in ("contract", "control"):
+        at_open = _promise.known_leak(cell, "answer-traced-at-open", item)
+        assert at_open is not None
+        assert at_open.covers(found("verbose.log", "READY"))
+        assert not at_open.covers(found("value", "BEGIN"))
+    assert _promise.known_leak(cell, "answer-follow-up") is None
 
 
 def test_a_command_contract_naming_the_own_credential_leg_is_refused(monkeypatch):

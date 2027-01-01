@@ -1,12 +1,11 @@
 """The arms of ``exec-options``: each option of ``run`` and ``exec``, as one call and its answer.
 
 An arm (:class:`OptionArm`) is one call: the options it passes, the command it
-issues, and what the call must give back. What it must give back is read off
-the opened host's declaration
-(:attr:`~otto.host.host.BaseHost.capabilities`): an option the family
-honours owes an :class:`Answer` (the value ends with a word the option
-decides), and one it declares refused owes
-:exc:`~otto.host.errors.UnsupportedOptionError` with nothing typed.
+issues, and what the call must give back. What it must give back is read from the
+expected results (``tests/conformance/expected.toml``, ``exec-options``), never from otto:
+an option owes an :class:`Answer` (the value ends with a word the option decides), and one
+the file says is refused owes :exc:`~otto.host.errors.UnsupportedOptionError` with nothing
+typed.
 
 The stimulus is the cell's vocabulary
 (:attr:`~tests.conformance._vocabulary.Vocabulary.prompting_command`,
@@ -38,6 +37,7 @@ from otto.result import CommandResult
 from otto.utils import Status
 from tests.conformance._cells import RUNNER_LOCAL_KINDS
 from tests.conformance._entry import EXEC, RUN, issue
+from tests.conformance._expected_at import refusal
 from tests.conformance._file_results import entry_said, only_failed_saying
 from tests.conformance._log import logged_output, records_containing
 from tests.conformance._resolved import (
@@ -532,35 +532,41 @@ class Outcome:
     :attr:`OptionArm.token` during the call: a refusal that typed its command."""
 
 
-def honours_sudo(host: BaseHost) -> bool:
-    """Whether *host*'s family honours ``sudo=True``; where not, the call owes
+OPTIONS_ROW = "exec-options"
+OPTION_PARTS = (
+    "expects",
+    "ShellCommand",
+    "sudo",
+    "expects+sudo",
+    "user",
+    "as_user",
+    "as_user+user",
+    "after as_user",
+    "sudo+user",
+)
+"""The parts of the options item, one per arm of :func:`arms`, in the order they run."""
+
+
+def honours(resolved: ResolvedCell, option: str) -> bool:
+    """Whether *resolved*'s host honours *option* (``expects``, ``sudo`` or ``user``, which
+    stands for ``as_user()`` too), as the expected results say; where not, the call owes
     :exc:`~otto.host.errors.UnsupportedOptionError` and types nothing."""
-    return host.capabilities.sudo.limitation is None
-
-
-def honours_user(host: BaseHost) -> bool:
-    """Whether *host*'s family honours ``user=`` and ``as_user()``; where not, ``user=``
-    owes :exc:`~otto.host.errors.UnsupportedOptionError` and types nothing."""
-    return host.capabilities.user_refusal is None
+    return refusal(resolved, OPTIONS_ROW, option) is None
 
 
 def _expects(prompt: str, answer: str) -> "list[tuple[str, str]]":
     return [(re.escape(prompt), f"{answer}\n")]
 
 
-def _refusal(
-    name: str, kwargs: "dict[str, Any]", resolved: ResolvedCell, host: BaseHost
-) -> OptionArm:
-    """The arm a host declaring an option of *kwargs* refused owes a refusal by name."""
+def _refused_arm(name: str, kwargs: "dict[str, Any]", resolved: ResolvedCell) -> OptionArm:
+    """The arm that owes a refusal naming each option of *kwargs* the host does not honour."""
     token = fresh_token()
     return OptionArm(
         name,
         kwargs,
         resolved.vocabulary.distinct_answer_template.format(token=token),
         UnsupportedOptionError,
-        refused_options=[
-            o for o in kwargs if host.capabilities.option_limitation(option=o) is not None
-        ],
+        refused_options=[option for option in kwargs if not honours(resolved, option)],
         token=token,
     )
 
@@ -776,7 +782,7 @@ def user_arms(other: str, whoami: str, *, named: bool = False) -> "tuple[OptionA
     return first, second
 
 
-def identity_roads(resolved: ResolvedCell, host: BaseHost) -> "list[OptionArm]":
+def identity_roads(resolved: ResolvedCell) -> "list[OptionArm]":
     """The honoured roads to another user on *resolved*, built by this table's own builders.
 
     ``user=`` and ``as_user()`` each user the cell can reach by name
@@ -790,31 +796,30 @@ def identity_roads(resolved: ResolvedCell, host: BaseHost) -> "list[OptionArm]":
     if whoami is None:
         return []
     roads: "list[OptionArm]" = []
-    if honours_user(host):
+    if honours(resolved, "user"):
         for target in named_targets(resolved):
             roads += user_arms(target.user, whoami, named=target.reached_by == PROXY)
-    if honours_sudo(host):
+    if honours(resolved, "sudo"):
         roads.append(sudo_arm(resolved, whoami))
     return roads
 
 
-def arms(resolved: ResolvedCell, host: BaseHost, *, login: "str | None") -> "list[OptionArm]":
-    """Every arm *resolved*'s opened *host* gives a stimulus for, in the order they run.
+def arms(resolved: ResolvedCell, *, login: "str | None") -> "list[OptionArm]":
+    """Every arm *resolved*'s route gives a stimulus for, in the order they run.
 
     *login* is the user a plain whoami answered on this host before any arm,
     or ``None`` where the vocabulary has no whoami. An honoured option whose
     stimulus the userland lacks has no arm (:func:`unrun_notes` says so); a
     refused option always has one, since its refusal needs no stimulus.
     """
-    words, caps = resolved.vocabulary, host.capabilities
+    words = resolved.vocabulary
     prompting, prompt, whoami = words.prompting_command, words.prompt_text, words.whoami_command
-    expects_ok, sudo_ok = caps.expects.limitation is None, honours_sudo(host)
-    user_ok = honours_user(host)
+    expects_ok, sudo_ok, user_ok = (honours(resolved, one) for one in ("expects", "sudo", "user"))
     other = resolved.switch_user
     built: "list[OptionArm]" = []
 
     if not expects_ok:
-        built.append(_refusal("expects", {"expects": _expects("x", "y")}, resolved, host))
+        built.append(_refused_arm("expects", {"expects": _expects("x", "y")}, resolved))
     elif prompting is not None and prompt is not None:
         token = fresh_token()
         built.append(
@@ -830,7 +835,7 @@ def arms(resolved: ResolvedCell, host: BaseHost, *, login: "str | None") -> "lis
             )
         )
     if not sudo_ok:
-        built.append(_refusal("sudo", {"sudo": True}, resolved, host))
+        built.append(_refused_arm("sudo", {"sudo": True}, resolved))
     elif whoami is not None:
         built.append(sudo_arm(resolved, whoami))
         prompting_whoami = words.prompting_whoami_command
@@ -847,7 +852,7 @@ def arms(resolved: ResolvedCell, host: BaseHost, *, login: "str | None") -> "lis
                 )
             )
     if not user_ok:
-        built.append(_refusal("user", {"user": REFUSED_USER}, resolved, host))
+        built.append(_refused_arm("user", {"user": REFUSED_USER}, resolved))
     elif whoami is not None and other is not None:
         user, as_user = user_arms(other, whoami)
         built.append(user)
@@ -866,35 +871,35 @@ def arms(resolved: ResolvedCell, host: BaseHost, *, login: "str | None") -> "lis
                 ),
             ]
     if not (sudo_ok and user_ok):
-        built.append(_refusal("sudo+user", {"sudo": True, "user": REFUSED_USER}, resolved, host))
+        built.append(_refused_arm("sudo+user", {"sudo": True, "user": REFUSED_USER}, resolved))
     elif whoami is not None and (sudo_user := sudo_user_arm(resolved, whoami)) is not None:
         built.append(sudo_user)
     return built
 
 
-def unrun_notes(resolved: ResolvedCell, host: BaseHost, *, login: "str | None") -> "list[str]":
+def unrun_notes(resolved: ResolvedCell, *, login: "str | None") -> "list[str]":
     """Why this cell skips an arm, or runs one that cannot discriminate; in a reader's words."""
-    words, caps = resolved.vocabulary, host.capabilities
+    words = resolved.vocabulary
     notes: "list[str]" = []
-    if caps.expects.limitation is None and words.prompting_command is None:
+    if honours(resolved, "expects") and words.prompting_command is None:
         notes.append(
             "expects= is honoured but this userland has no command that prompts and reads a "
             "line, so it is asserted by the unit tests, not here"
         )
-    honoured_users = honours_user(host) and words.whoami_command is not None
+    honoured_users = honours(resolved, "user") and words.whoami_command is not None
     if honoured_users and resolved.switch_user is None:
         notes.append("the login has no second user, so user= and as_user() are not run")
     if (
         honoured_users
         and resolved.switch_user is not None
-        and honours_sudo(host)
+        and honours(resolved, "sudo")
         and second_user_target(resolved) is None
     ):
         notes.append("what sudo does for the second user is unknown here, so sudo+user is not run")
     if (
         honoured_users
         and resolved.switch_user is not None
-        and honours_sudo(host)
+        and honours(resolved, "sudo")
         and not resolved.switch_user_may_sudo
         and second_user_target(resolved) is not None
     ):
@@ -902,7 +907,7 @@ def unrun_notes(resolved: ResolvedCell, host: BaseHost, *, login: "str | None") 
     if (
         honoured_users
         and resolved.switch_user is not None
-        and honours_sudo(host)
+        and honours(resolved, "sudo")
         and resolved.switch_user_may_sudo
         and resolved.switch_user_stand_in
     ):
@@ -912,7 +917,7 @@ def unrun_notes(resolved: ResolvedCell, host: BaseHost, *, login: "str | None") 
             f"the second user {resolved.switch_user!r} is a stand-in: `su - USER` sets the "
             "identity `id` reports, with no login, rc or profile of theirs"
         )
-    if login == ROOT_LOGIN and honours_sudo(host):
+    if login == ROOT_LOGIN and honours(resolved, "sudo"):
         notes.append(
             "the login is root, so the sudo and expects+sudo arms cannot tell an elevation "
             "from none"

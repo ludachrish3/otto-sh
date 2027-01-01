@@ -11,18 +11,18 @@ the transfer signs in as another; a get's other file is in that account's home. 
 an item of its own beside the cell's, and an item asks of each :class:`Named` two parts
 (:class:`~tests.conformance._parts.Parts`):
 
-- ``<user>/put``, ``<user>/get``: with ``user=``, each user the login can reach
+- ``<role>/put``, ``<role>/get``: with ``user=``, each user the login can reach
   (:attr:`~tests.conformance._resolved.ResolvedCell.targets`), root by elevation included;
-- ``as-user/<user>/put``, ``as-user/<user>/get``: inside ``as_user()``, naming no user, each
+- ``block/put``, ``block/get``: inside ``as_user()``, naming no user, each
   user with a login of their own. On a console that serves one client a transfer inside
   their block is refused as one naming them is
   (:func:`~tests.conformance._identity.owed_console_refusal`): that is a row of its own
   (``test_path_home_user_console_contract.py``, by the functions here), whose parts are
-  ``as-user/<user>/put/refused`` and ``as-user/<user>/get/refused``: the call raises that
+  ``block/put/refused`` and ``block/get/refused``: the call raises that
   refusal, and nothing is placed or fetched;
-- ``<leg>/login/put``, ``<leg>/login/get``: on a leg (``proxied``,
+- ``login/put``, ``login/get``: on a leg (``proxied``,
   ``chained``, ``own-credential``), through the leg's own host, naming no user;
-- ``<leg>/login/put-tilde``, ``<leg>/login/get-tilde``: the same with the home spelled
+- ``login/put-tilde``, ``login/get-tilde``: the same with the home spelled
   ``~``, a put by ``~`` and a get of ``~/<name>``: the home meant is the leg's login's, and a
   ``~`` that no shell expanded names no home at all;
 - ``left-clean``: nothing is left at the name of any transfer that was made, in any place
@@ -62,17 +62,10 @@ Not asked here:
   asks it naming no user, on a login that is the account connected as;
 - a login the lab declares and the server refuses, though the home of each is read and searched.
 
-KNOWN BREAKS, each the wrong account's home for the right one's. Over a transfer that opens
-a connection of its own (``scp``, ``sftp``, ``ftp``) a call inside ``as_user()`` runs as the
-login, in the login's home (on a console too, where it owes the refusal), and one naming no
-user on a proxied or chained leg as the account the leg connected as, in that account's. On
-the own-credential leg it runs as the account the transfer signs in as, in that one's.
-Each is absorbed only in that shape (:func:`in_other_home`, :func:`from_other_home`, of the
-account :attr:`Named.instead`): the transfer answered success, the file is in that account's
-home alone, that account's, byte for byte, or that account's bytes came back. A path under
-``~`` breaks on a leg in the same way where the transfer expands it, and else, sent as written,
-as a path that is not there: the call fails saying so (:func:`sent_unexpanded`), and nothing is
-placed or fetched. Any other failure of those parts fails them under another name.
+KNOWN BREAKS are in ``tests/conformance/expected.toml``. Each is absorbed only where the
+transfer took the home of the account :attr:`Named.instead` (:func:`in_other_home`,
+:func:`from_other_home`), or sent ``~`` as written (:func:`sent_unexpanded`). Any other failure
+of those parts fails them under another name.
 
 The host must have no ``default_dest_dir`` (unset, or ``.``, the home itself): with one, a
 relative destination is owed under it, so the item refuses to start.
@@ -128,25 +121,15 @@ from tests.conformance._entry import (
 from tests.conformance._file_results import Got, failed_saying, only_failed_saying, shape_pattern
 from tests.conformance._halves import fresh_dir, login_home
 from tests.conformance._identity import (
-    WRONG_ACCOUNT_SAID,
-    block_prefix,
     broken_road,
     judge_transfer_refused,
-    login_prefix,
-    on_the_logins,
     opened_leg,
     owed_console_refusal,
     passing_directions,
     prove_accounts,
     refused_on_console,
+    role_of,
     root_target,
-    wrong_account_issue,
-)
-from tests.conformance._known_failure import (
-    AS_USER_HOME_ISSUE,
-    AS_USER_HOME_TRANSFERS,
-    TILDE_ISSUE,
-    KnownFailure,
 )
 from tests.conformance._options import (
     AS_USER_ROAD,
@@ -177,7 +160,10 @@ from tests.conformance._owned_files import (
     remove_found,
     setup_host,
 )
-from tests.conformance._parts import Parts, parts_failed
+from tests.conformance._parts import (
+    KnownFailure,
+    Parts,
+)
 from tests.conformance._path_domain import (
     in_path_domain,
     path_applies,
@@ -185,6 +171,7 @@ from tests.conformance._path_domain import (
     path_name,
     run_token,
 )
+from tests.conformance._promise import known_failure
 from tests.conformance._resolved import ELEVATION, OWN_LOGIN, PROXY, ResolvedCell
 from tests.conformance._sample import cell_label
 from tests.conformance._transfer import signs_in_for_itself
@@ -261,19 +248,28 @@ def asked(resolved: ResolvedCell) -> "list[Named]":
         if resolved.setup_login is None:
             return []
         leg = resolved.leg or ""
-        named = Named(login, LOGIN_ROAD, leg, broken_road(resolved), login_prefix(resolved))
+        named = Named(login, LOGIN_ROAD, leg, broken_road(resolved), role_of(resolved, None))
         return [named, dataclasses.replace(named, tilde=True)]
     targets = [target for target in named_targets(resolved) if proves_files(resolved, target)]
     root = root_target(resolved)
     by_user = [] if signs_in_for_itself(resolved.cell.transfer) else [*targets, root]
     return [
         *(
-            Named(target.user, USER_ROAD, target.reached_by, login, target.user)
+            Named(
+                target.user, USER_ROAD, target.reached_by, login, _named_role(resolved, target.user)
+            )
             for target in by_user
             if target is not None and not refused_on_console(resolved, target)
         ),
         *(one for one in _in_blocks(resolved) if one.refusal is None),
     ]
+
+
+def _named_role(resolved: ResolvedCell, user: str) -> str:
+    """The role of *user*, named with ``user=`` (:func:`~tests.conformance._identity.role_of`).
+    Root is always the second elevated user here: one reached through a proxy is asked the same
+    parts."""
+    return role_of(resolved, user, second=user == ROOT_LOGIN)
 
 
 def _in_blocks(resolved: ResolvedCell) -> "list[Named]":
@@ -286,7 +282,7 @@ def _in_blocks(resolved: ResolvedCell) -> "list[Named]":
             AS_USER_ROAD,
             target.reached_by,
             resolved.login,
-            block_prefix(target.user),
+            role_of(resolved, target.user, block=True),
             owed_console_refusal(resolved, target),
         )
         for target in as_user_targets(resolved)
@@ -342,65 +338,9 @@ def refused_in_a_block(resolved: ResolvedCell) -> bool:
     return in_path_domain(resolved) and owes_a_block_refusal(resolved)
 
 
-_ITEM = "test_a_relative_path_is_taken_from_the_named_user_s_home"
-
-
-def known_block_failure(resolved: ResolvedCell, users: "Sequence[Named]") -> "KnownFailure | None":
-    """The known break of a transfer inside ``as_user()`` over *resolved*'s backend: the parts of
-    those of *users*, whom the item asks, that are asked in a block; ``None`` where none is."""
-    transfer = resolved.cell.transfer
-    parts = [part for one in users if one.road == AS_USER_ROAD for part in subject_parts(one)]
-    if not parts or transfer not in AS_USER_HOME_TRANSFERS:
-        return None
-    return KnownFailure(
-        reason=(
-            f"inside as_user(), {transfer} takes a relative remote path from the login's home, "
-            f"and moves the file as the login (#{AS_USER_HOME_ISSUE})"
-        ),
-        raises=parts_failed(*parts),
-    )
-
-
 def asked_parts(resolved: ResolvedCell, test_name: str) -> "list[str]":
     """Every part *test_name* asks on *resolved*."""
     return part_names(asked(resolved))
-
-
-def expected_item_failure(resolved: ResolvedCell, test_name: str) -> "KnownFailure | None":
-    """The known breaks of *test_name* on *resolved*: on a cell that of its transfer backend
-    (:func:`known_block_failure`); on a leg, as one failure of the union of the parts each
-    fails, that of a transfer that runs as another account than the login
-    (:func:`~tests.conformance._identity.wrong_account_issue`), and the parts by ``~`` its
-    transfer sends as written (:data:`UNEXPANDED`)."""
-    if test_name != _ITEM or not applies(resolved):
-        return None
-    if not is_leg(resolved):
-        return known_block_failure(resolved, asked(resolved))
-    transfer, on = resolved.cell.transfer, on_the_logins([resolved])
-    verbs = [verb for verb in ("put", "get") if (transfer, verb) in UNEXPANDED]
-    by_tilde = [
-        f"{one.prefix}/{verb}-tilde" for one in asked(resolved) if one.tilde for verb in verbs
-    ]
-    said: "list[str]" = []
-    failing: "list[str]" = []
-    issue = wrong_account_issue(resolved)
-    if issue is not None:
-        said.append(
-            f"{on}, {transfer} naming no user takes a relative "
-            f"remote path from the home of {WRONG_ACCOUNT_SAID[issue]}, and moves the file as "
-            f"that account (#{issue})"
-        )
-        every = [part for named in asked(resolved) for part in subject_parts(named)]
-        failing += [part for part in every if part not in by_tilde]
-    if by_tilde:
-        said.append(
-            f"{on}, {transfer}'s {' and '.join(verbs)} by a path "
-            f"under ~ sends the ~ as written, and fails (#{TILDE_ISSUE})"
-        )
-        failing += by_tilde
-    if not failing:
-        return None
-    return KnownFailure(reason="; ".join(said), raises=parts_failed(*failing))
 
 
 UNEXPANDED: "dict[tuple[str, str], str]" = {
@@ -1061,7 +1001,7 @@ async def test_a_relative_path_is_taken_from_the_named_user_s_home(
     await ask_item(
         resolved_cell,
         asked(resolved_cell),
-        expected_item_failure(resolved_cell, _ITEM),
+        known_failure(resolved_cell, "transfer-path-relative-user"),
         remote_scratch,
         transfer_work,
         worker_id,

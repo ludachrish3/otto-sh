@@ -43,12 +43,11 @@ from tests.conformance._answer import (
 from tests.conformance._cells import RUNNER_LOCAL_KINDS
 from tests.conformance._entry import EXEC, issue, opened
 from tests.conformance._halves import refuses
-from tests.conformance._known_failure import KnownFailure
 from tests.conformance._options import completed, fresh_token
-from tests.conformance._parts import Parts, parts_failed
+from tests.conformance._parts import Parts
+from tests.conformance._promise import known_failure
 from tests.conformance._resolved import ResolvedCell
 from tests.conformance._sample import cell_label
-from tests.conformance._sinks import KnownLeak
 
 pytestmark = [pytest.mark.asyncio, pytest.mark.conformance]
 
@@ -66,6 +65,8 @@ LINE_CUT = "run-command-line-length"
 
 OTHER_RECORD = "daemon-launch"
 """Another record otto refuses with: its refusal is never the line-cut one."""
+
+_ROW = "failure-long-exec"
 
 _ITEM = "test_a_4000_character_exec_gives_its_own_result"
 
@@ -99,24 +100,6 @@ def applicable_cell(resolved: ResolvedCell) -> bool:
 def asked_parts(resolved: ResolvedCell, test_name: str) -> "list[str]":
     """Every part *test_name* asks on *resolved*."""
     return [RETURNED, TIMEOUT, VALUE, CODE, FOLLOW_UP]
-
-
-def expected_item_failure(resolved: ResolvedCell, test_name: str) -> "KnownFailure | None":
-    """On BusyBox over ``ssh`` the long command is refused before it is sent."""
-    if on_busybox_ssh(resolved) and test_name == _ITEM:
-        return KnownFailure(
-            reason=(
-                "a 4000-character exec is refused before it is sent, "
-                "UnsupportedOnUserlandError over the terminal's 4095-character line (#1223)"
-            ),
-            raises=parts_failed(RETURNED),
-        )
-    return None
-
-
-def expected_frame_leak(resolved: ResolvedCell, test_name: str) -> "KnownLeak | None":
-    """No item here is known to leak otto's frame."""
-    return None
 
 
 def long_case(resolved: ResolvedCell, token: str) -> OutputCase:
@@ -202,7 +185,7 @@ def judge_long(
 async def test_a_4000_character_exec_gives_its_own_result(resolved_cell: ResolvedCell) -> None:
     """The long command's own result, then a follow-up's; a part each."""
     label = cell_label(resolved_cell)
-    parts = Parts(label, asked_parts(resolved_cell, _ITEM))
+    parts = Parts(label, asked_parts(resolved_cell, _ITEM), known_failure(resolved_cell, _ROW))
     case = long_case(resolved_cell, fresh_token())
     async with opened(resolved_cell) as host:
         judge_long(await asked(host, resolved_cell, case.command), case, parts, label)
@@ -257,7 +240,7 @@ async def test_control_a_lost_connection_is_refused(resolved_cell: ResolvedCell)
     label = cell_label(resolved_cell)
     words = resolved_cell.vocabulary
     assert words.long_running_command is not None
-    known_broken = expected_item_failure(resolved_cell, _ITEM) is not None
+    known_broken = known_failure(resolved_cell, _ROW) is not None
     token = fresh_token()
     case = traced_case(resolved_cell, token, 0) if known_broken else long_case(resolved_cell, token)
     other = follow_up(resolved_cell, fresh_token())

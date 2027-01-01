@@ -9,12 +9,9 @@ of the kind, which still reaches every host.
 
 import functools
 import uuid
-from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass
+from collections.abc import Mapping, Sequence
 
 from tests._fixtures.remote_names import remote_name
-from tests.conformance._known_failure import KnownFailure
-from tests.conformance._parts import parts_failed
 from tests.conformance._resolved import ResolvedCell
 from tests.conformance._sample import base_label, cell_label
 from tests.conformance._spaces import venue_space
@@ -84,41 +81,3 @@ def path_name(worker_id: str, token: str, suffix: str) -> str:
 def use_name(suffixes: "Mapping[str, str]", worker_id: str, token: str, use: str) -> str:
     """The name a path contract lands for *use*, by its module's *suffixes*."""
     return path_name(worker_id, token, suffixes[use])
-
-
-@dataclass(frozen=True)
-class Known:
-    """A known product break of one item on one transfer backend or one kind of cell."""
-
-    issue: str
-    """The issue that tracks it, as ``#NNNN``."""
-
-    what: str
-    """What breaks, in a reader's words."""
-
-    parts: "tuple[str, ...] | Callable[[ResolvedCell], tuple[str, ...]]"
-    """The exact parts of the item the break fails, or how to read them off the cell where
-    they depend on it (the forms an answer contract runs there)."""
-
-
-EVERY = "*"
-"""The key of a :func:`known_item_failure` row that holds on every cell."""
-
-
-def known_item_failure(
-    table: "Mapping[tuple[str, str], Known | None]", resolved: ResolvedCell, test_name: str
-) -> "KnownFailure | None":
-    """The known break *table* names for *test_name* on *resolved*'s kind or transfer backend.
-
-    A row keyed by the cell's kind is the cell's own and wins over its
-    transfer's; a kind's row of ``None`` says the item has no known break
-    there. A row keyed by :data:`EVERY` holds on every cell no other row
-    names. The expected failure is bounded by the break's exact set of
-    failed parts.
-    """
-    rows = ((test_name, resolved.kind), (test_name, resolved.cell.transfer), (test_name, EVERY))
-    known = next((table[row] for row in rows if row in table), None)
-    if known is None:
-        return None
-    parts = known.parts(resolved) if callable(known.parts) else known.parts
-    return KnownFailure(reason=f"{known.what} ({known.issue})", raises=parts_failed(*parts))

@@ -1,0 +1,403 @@
+# What otto does on each conformance route, where that is not "it works". Written by hand and
+# reviewed: no tool writes it, and an entry is never the way to make a red lane green.
+#
+# [[<behaviour>.<kind>]]   the behaviour is a row's id in tests/_fixtures/support_matrix.py
+#   expects                it works, with an `answer` that differs by route
+#   refuses                otto refuses `parts` on purpose, with an error of `class`
+#   not_covered            no test can ask `parts`
+#   known_failure          a filed defect: the parts it `fails`, those it `hides` (not asked once
+#                          it has failed), the frame text it `leaks`. It is about the contract's
+#                          own test; with item = "control", about what the control beside it leaks
+# says    one sentence for a reader, from lower case on and with no full stop
+# where   the routes: every axis named has one of its values; {} is every route of the behaviour.
+#         `leg` is "proxied", "chained" or "own-credential"; most routes have none
+# parts   part names; `*` is any text, `/` included. Most are only what is asked ("put"). Where an
+#         item asks for several users, a part begins with a role: `login` (no user named), `named`
+#         (has a login of their own), `elevated` (reached by switching, and root), `refused` (the
+#         server refuses their login), `block` (inside as_user()); in put-placement `root` is root,
+#         signed in as itself or reached by switching
+# `uv run python scripts/check_conformance_losses.py --dump` lists every route, its axes (without
+# `leg`) and its parts.
+#
+# Order: behaviours as in the table of rows, then the kinds as above, then by issue. A promise
+# that gets weaker needs a line in the commit message: docs/contributing.md.
+
+[[exec-output-exact.expects]]
+says   = "the BusyBox device's console server sends a byte 0xFF unescaped, so output that holds one arrives changed"
+where  = { specimen = ["bb1350"], connection = ["console"] }
+answer = { unescaped = "0xFF" }
+
+[[frame-output.refuses]]
+says  = "a container's entry has one way to run, so the other `terminal` value is refused"
+where = { host_class = ["container"], terminal = ["on", "off"] }
+parts = ["item"]
+class = "UnsupportedOptionError"
+
+[[frame-session.refuses]]
+says  = "a named session has a terminal, so `terminal=False` is refused"
+where = { terminal = ["off"] }
+parts = ["item"]
+class = "UnsupportedOptionError"
+
+[[exec-options.refuses]]
+says  = "a Zephyr shell has no users, so `sudo=True` and `user=` are refused"
+where = { host_class = ["zephyr"] }
+parts = ["sudo", "user", "sudo+user"]
+class = "UnsupportedOptionError"
+[[exec-options.not_covered]]
+says  = "the BusyBox devices have no user but root, so there is nobody else to name"
+where = { login = ["root"] }
+parts = ["user", "as_user", "as_user+user", "after as_user", "sudo+user"]
+[[exec-options.not_covered]]
+says  = "a Zephyr shell has no command that prompts, and nobody to enter `as_user()` for"
+where = { host_class = ["zephyr"] }
+parts = ["expects", "ShellCommand", "expects+sudo", "as_user", "as_user+user", "after as_user"]
+
+[[identity-command.known_failure]]
+issue = 1823
+says  = "inside `as_user()` for a user whose login the server refuses, otto types `su` instead of denying the call"
+where = {}
+fails = ["refused/as_user/refused"]
+[[identity-command.known_failure]]
+issue = 1823
+says  = "a `run` with `user=` for a user whose login the server refuses types `su` instead of being denied"
+where = { entry = ["run"] }
+fails = ["refused/user/refused"]
+[[identity-command.known_failure]]
+issue = 1823
+says  = "over `telnet` or a serial console, an `exec` with `user=` for a user whose login the server refuses types `su` instead of being denied"
+where = { entry = ["exec"], connection = ["telnet", "console"] }
+fails = ["refused/user/refused"]
+[[identity-command.known_failure]]
+issue = 2211
+says  = "after a `run` for a user whose login the server refuses, its session is left at `su`'s password prompt, so the next command times out or is reported as never run"
+where = { entry = ["run"] }
+fails = ["refused/*/then-answers"]
+[[identity-command.known_failure]]
+issue = 2211
+says  = "over a serial console, an `exec` for a user whose login the server refuses leaves the one session at `su`'s password prompt, so the next command times out or is reported as never run"
+where = { entry = ["exec"], connection = ["console"] }
+fails = ["refused/*/then-answers"]
+
+[[identity-command-root-refused.refuses]]
+says  = "the host declares no password for root, so `user=\"root\"` is refused by name"
+where = {}
+parts = ["elevated/user/refused"]
+class = "LoginProxyError"
+[[identity-command-root-refused.known_failure]]
+issue = 2211
+says  = "after otto refuses `user=\"root\"`, the session of a `run` is left at `su`'s password prompt, so the next command times out or is reported as never run"
+where = { entry = ["run"] }
+fails = ["elevated/user/then-answers"]
+[[identity-command-root-refused.known_failure]]
+issue = 2211
+says  = "over a serial console, otto's refusal of an `exec` with `user=\"root\"` leaves the one session at `su`'s password prompt, and the console stays logged in until it is logged out"
+where = { entry = ["exec"], connection = ["console"] }
+fails = ["elevated/user/then-answers"]
+
+[[identity-login.known_failure]]
+issue = 1823
+says  = "`--user` works only for the account you connected as and for a user otto reaches by switching from it: otto refuses it, before it connects, for an account with a credential of its own, for one whose login the server would refuse, and for root where the host declares no credential for it (you should get `su`'s password prompt)"
+where = {}
+fails = ["named/login/*", "refused/login/refused", "elevated/login/prompted"]
+[[identity-login.known_failure]]
+issue = 1995
+says  = "typing `exit` in a login reached through a login proxy drops you to the shell of the account you connected as instead of ending the login"
+where = {}
+fails = ["elevated/login/left"]
+
+[[identity-login-library.known_failure]]
+issue = 1823
+says  = "`host.login(user=)` naming a user whose login the server refuses is refused by otto before it connects, so the server is not asked"
+where = {}
+fails = ["refused/login/refused"]
+[[identity-login-library.known_failure]]
+issue = 1995
+says  = "where the host's own login is reached through a login proxy, typing `exit` drops you to the shell of the account the last switch was made from instead of ending the login"
+where = { leg = ["proxied", "chained"] }
+fails = ["login/left"]
+
+[[identity-login-library-as-user.known_failure]]
+issue = 2320
+says  = "inside `as_user()`, `host.login()` opens a shell that is the host's login, not the user the block names"
+where = {}
+fails = ["block/login/is-user"]
+
+[[identity-transfer.known_failure]]
+issue = 1823
+says  = "through a login proxy, a put or get as root or as a user reached by switching is refused"
+where = { leg = ["proxied"], transfer = ["nc", "scp", "sftp"] }
+fails = ["elevated/*"]
+[[identity-transfer.known_failure]]
+issue = 1823
+says  = "over `nc` on a `telnet` login, a put or get as a user whose login the server refuses types `su` instead of being denied"
+where = { connection = ["telnet"], transfer = ["nc"] }
+fails = ["refused/*/refused"]
+[[identity-transfer.known_failure]]
+issue = 2275
+says  = "through a login proxy, a put or get that names no user over `scp`, `sftp` or `ftp` runs as the account you connected as, not the proxied login"
+where = { leg = ["proxied", "chained"], transfer = ["scp", "sftp", "ftp"] }
+fails = ["login/put/lands", "login/put/denied-*", "login/get/fetched", "login/get/denied"]
+[[identity-transfer.known_failure]]
+issue = 2283
+says  = "where the host gives `ftp` a credential of another account, a put or get that names no user runs as that account, not the login"
+where = { leg = ["own-credential"] }
+fails = ["login/put/lands", "login/put/denied-*", "login/get/fetched", "login/get/denied"]
+[[identity-transfer.known_failure]]
+issue = 2284
+says  = "over `ftp`, a put or get that names any user is refused with `NotImplementedError`, which does not name the user"
+where = { transfer = ["ftp"] }
+fails = ["named/*", "elevated/*", "refused/*/refused"]
+[[identity-transfer.known_failure]]
+issue = 2306
+says  = "inside `as_user()`, a put or get over `scp`, `sftp` or `ftp` moves every file as the login, not as the user the block names"
+where = { transfer = ["scp", "sftp", "ftp"] }
+fails = ["block/*"]
+
+[[identity-transfer-console-refused.refuses]]
+says  = "a serial console has one session, so a put or get as a user with a credential of their own is refused"
+where = {}
+parts = ["*/refused"]
+class = "ConsoleError"
+[[identity-transfer-console-refused.known_failure]]
+issue = 2284
+says  = "over `ftp`, a put or get that names any user is refused with `NotImplementedError`, which does not name the user"
+where = { transfer = ["ftp"] }
+fails = ["named/*"]
+[[identity-transfer-console-refused.known_failure]]
+issue = 2306
+says  = "inside `as_user()` on a serial console, a put or get over `scp`, `sftp` or `ftp` is not refused: it moves every file as the login"
+where = { transfer = ["scp", "sftp", "ftp"] }
+fails = ["block/*"]
+
+[[typed-input-bel.refuses]]
+says  = "a BEL cannot be typed on a terminal, so a command that holds one is refused before anything is sent"
+where = { connection = ["ssh", "telnet", "console"] }
+parts = ["item"]
+class = "UntypableCommandError"
+
+[[terminal-switch.refuses]]
+says  = "the local host runs a command in no terminal, so `terminal=True` is refused"
+where = { terminal = ["on"], host_class = ["local"] }
+parts = ["item"]
+class = "UnsupportedOptionError"
+[[terminal-switch.refuses]]
+says  = "over `telnet` and a serial console every command has the login's terminal, so `terminal=False` is refused"
+where = { terminal = ["off"], connection = ["telnet", "console"] }
+parts = ["item"]
+class = "UnsupportedOptionError"
+[[terminal-switch.refuses]]
+says  = "a session setup hook needs a terminal, so an `exec` with `terminal=False` is refused where one is set"
+where = { terminal = ["off"], entry = ["exec"], landing = ["bash+conformance-hooked-ssh-mark", "ash+conformance-hooked-ssh-mark"] }
+parts = ["item"]
+class = "UnsupportedOptionError"
+
+[[transfer-mode.refuses]]
+says  = "a Zephyr filesystem keeps no file mode, so a put that asks for one is refused"
+where = { host_class = ["zephyr"] }
+parts = ["item"]
+class = "unclassified"
+
+[[put-placement.known_failure]]
+issue = 2290
+says  = "over `nc`, a put onto a symbolic link by the login writes the link's target, then reports a failure: the bytes sent are not the link's own length"
+where = { transfer = ["nc"] }
+fails = ["login/link/reported"]
+[[put-placement.known_failure]]
+issue = 2290
+says  = "over `nc`, a put onto a symbolic link by root signed in as itself writes the link's target, then reports a failure: the bytes sent are not the link's own length"
+where = { transfer = ["nc"], login = ["root"] }
+fails = ["root/link/reported"]
+
+[[transfer-progress.expects]]
+says   = "over `scp` and `sftp`, a progress bar moves every 16 KiB"
+where  = { transfer = ["scp", "sftp"] }
+answer = { put = 16384, get = 16384 }
+[[transfer-progress.expects]]
+says   = "over `ftp` and `nc`, a progress bar moves every 8 KiB"
+where  = { transfer = ["ftp", "nc"] }
+answer = { put = 8192, get = 8192 }
+[[transfer-progress.expects]]
+says   = "over the `shell` transfer, a progress bar moves every 4 KiB"
+where  = { transfer = ["shell"] }
+answer = { put = 4096, get = 4096 }
+[[transfer-progress.expects]]
+says   = "over a Zephyr console, a put's progress bar moves every 32 bytes and a get's only at the end"
+where  = { transfer = ["console"] }
+answer = { put = 32 }
+[[transfer-progress.expects]]
+says   = "on the local host, a progress bar moves only at the end"
+where  = { transfer = ["local"] }
+answer = {}
+
+[[transfer-recursive.refuses]]
+says  = "a directory cannot be moved to or from a Zephyr device"
+where = { host_class = ["zephyr"] }
+parts = ["item"]
+class = "NotImplementedError"
+
+[[transfer-path-checksum.known_failure]]
+issue = 2062
+says  = "where the ftp server keeps its clients in a directory of their own, a put or get by an absolute path fails"
+where = { specimen = ["test3-ftpjail"] }
+fails = ["put", "get"]
+
+[[transfer-path-space.known_failure]]
+issue = 1671
+says  = "a get over `scp` splits a remote name with a space into two names"
+where = { transfer = ["scp"] }
+fails = ["get"]
+[[transfer-path-space.known_failure]]
+issue = 1907
+says  = "over a Zephyr console, a put or get of a name with a space reports success and moves the first half of the name"
+where = { transfer = ["console"] }
+fails = ["put", "get"]
+[[transfer-path-space.known_failure]]
+issue = 2062
+says  = "where the ftp server keeps its clients in a directory of their own, a put or get by an absolute path fails"
+where = { specimen = ["test3-ftpjail"] }
+fails = ["put", "get"]
+
+[[transfer-path-duplicate.known_failure]]
+issue = 1670
+says  = "of two sources with one name, put or got in one call, both report success and one replaces the other"
+where = { transfer = ["scp", "sftp", "nc", "shell", "console", "local"] }
+fails = ["*-concurrent", "*-serial-earlier-kept", "*-serial-later-refused"]
+[[transfer-path-duplicate.known_failure]]
+issue = 1670
+says  = "over `ftp` too, of two sources with one name both report success and one replaces the other"
+where = { transfer = ["ftp"], profile = ["gnu"] }
+fails = ["*-concurrent", "*-serial-earlier-kept", "*-serial-later-refused"]
+
+[[transfer-path-relative-user.known_failure]]
+issue = 1722
+says  = "through a login proxy, a put to `~` over `scp` sends the `~` as written, and fails"
+where = { leg = ["proxied", "chained"], transfer = ["scp"] }
+fails = ["login/put-tilde"]
+[[transfer-path-relative-user.known_failure]]
+issue = 1722
+says  = "through a login proxy, a put or get by a path under `~` over `sftp` or `nc` sends the `~` as written, and fails"
+where = { leg = ["proxied", "chained"], transfer = ["sftp", "nc"] }
+fails = ["login/*-tilde"]
+[[transfer-path-relative-user.known_failure]]
+issue = 2275
+says  = "through a login proxy, a put or get that names no user over `scp`, `sftp` or `ftp` takes a relative path from the home of the account you connected as, and moves the file as that account"
+where = { leg = ["proxied", "chained"], transfer = ["scp", "sftp", "ftp"] }
+fails = ["login/put", "login/get"]
+[[transfer-path-relative-user.known_failure]]
+issue = 2275
+says  = "through a login proxy, a get over `scp` of a path under `~` takes it from the home of the account you connected as"
+where = { leg = ["proxied", "chained"], transfer = ["scp"] }
+fails = ["login/get-tilde"]
+[[transfer-path-relative-user.known_failure]]
+issue = 2275
+says  = "through a login proxy, a put or get over `ftp` by a path under `~` takes it from the home of the account you connected as"
+where = { leg = ["proxied", "chained"], transfer = ["ftp"] }
+fails = ["login/*-tilde"]
+[[transfer-path-relative-user.known_failure]]
+issue = 2283
+says  = "where the host gives `ftp` a credential of another account, a put or get that names no user takes a relative path, or one under `~`, from that account's home, and moves the file as that account"
+where = { leg = ["own-credential"] }
+fails = ["login/*"]
+[[transfer-path-relative-user.known_failure]]
+issue = 2306
+says  = "inside `as_user()`, a put or get over `scp`, `sftp` or `ftp` takes a relative path from the login's home, and moves the file as the login"
+where = { transfer = ["scp", "sftp", "ftp"] }
+fails = ["block/*"]
+
+[[transfer-path-relative-user-console-refused.refuses]]
+says  = "a serial console has one session, so a put or get inside `as_user()` for a user with a credential of their own is refused"
+where = {}
+parts = ["*/refused"]
+class = "ConsoleError"
+[[transfer-path-relative-user-console-refused.known_failure]]
+issue = 2306
+says  = "inside `as_user()` on a serial console, a put or get over `scp`, `sftp` or `ftp` is not refused: it takes a relative path from the login's home, and moves the file as the login"
+where = { transfer = ["scp", "sftp", "ftp"] }
+fails = ["block/*"]
+
+[[transfer-path-tilde.known_failure]]
+issue = 1722
+says  = "over `sftp`, `nc` and `shell`, a put or get by a path under `~` takes the `~` as a directory of that name"
+where = { transfer = ["sftp", "nc", "shell"] }
+fails = ["put", "get", "put-default-dir", "get-default-dir"]
+[[transfer-path-tilde.known_failure]]
+issue = 1722
+says  = "over `scp`, a put to a path under `~` takes the `~` as a directory of that name"
+where = { transfer = ["scp"] }
+fails = ["put", "put-default-dir"]
+[[transfer-path-tilde.known_failure]]
+issue = 1722
+says  = "over `ftp` with `default_dest_dir` set, a put to a path under `~` takes the `~` as a directory of that name"
+where = { transfer = ["ftp"] }
+fails = ["put-default-dir"]
+
+[[transfer-path-named-home.refuses]]
+says  = "a remote path that starts with `~name` names a home otto does not look up, so it is refused"
+where = {}
+parts = ["name-put", "name-get"]
+class = "unclassified"
+[[transfer-path-named-home.known_failure]]
+issue = 1722
+says  = "`~name` is taken as a directory of that name, over every transfer"
+where = {}
+fails = ["name-put", "name-get"]
+
+[[transfer-path-semicolon.known_failure]]
+issue = 1671
+says  = "a get over `scp` passes a remote name to the remote shell, which runs what follows a `;`"
+where = { transfer = ["scp"] }
+fails = ["get", "get-canary"]
+
+[[failure-long-exec.known_failure]]
+issue = 1223
+says  = "a 4,000-character `exec` to a BusyBox device over `ssh` is refused before it is sent, with `UnsupportedOnUserlandError`"
+where = { specimen = ["bb1350"], connection = ["ssh"], entry = ["exec"] }
+fails = ["returned"]
+hides = ["timeout", "value", "code"]
+
+[[failure-container-stop.known_failure]]
+issue = 1200
+says  = "a timed-out or cancelled `exec` in a container leaves its command running inside the container"
+where = {}
+fails = ["timed-out", "cancelled"]
+
+[[answer-traced-prior.known_failure]]
+issue = 1906
+says  = "after `set -x`, every other command reads as never run, each answer arrives with a later command's, and otto's own markers show in the logs"
+where = {}
+fails = ["*-codes", "*-answers"]
+leaks = { places = ["console", "console.log", "verbose.log", "record", "output record"], text = '_BEGIN__' }
+
+[[answer-traced-at-open.known_failure]]
+issue = 1986
+says  = "on a shell a setup hook set to trace, every other command reads as never run, its answer arrives with the next one's, and otto's own markers show in the logs"
+where = {}
+fails = ["*-codes", "*-answers"]
+leaks = { places = ["console", "console.log", "verbose.log", "record", "output record"], text = '_(BEGIN|READY)__' }
+[[answer-traced-at-open.known_failure]]
+issue = 1986
+item  = "control"
+says  = "a shell traced from its setup shows otto's own markers in the logs, whatever is asked of it"
+where = {}
+leaks = { places = ["console", "console.log", "verbose.log", "record", "output record"], text = '_(BEGIN|READY)__' }
+
+[[answer-first-expect.known_failure]]
+issue = 1890
+says  = "the first `expect` after a `send` returns the prompt that was already waiting"
+where = { host_class = ["unix"] }
+fails = ["round-1"]
+hides = ["round-2*", "round-3*"]
+[[answer-first-expect.known_failure]]
+issue = 1890
+says  = "the first `expect` after a `send` returns the end of the handshake's own answer"
+where = { host_class = ["zephyr"] }
+fails = ["round-1"]
+hides = ["round-2*", "round-3*"]
+
+[[answer-backreference.known_failure]]
+issue = 1683
+says  = "a pattern of `expects` that names one of its own groups again by number, as in `(a)\\1`, is refused with `re.error`"
+where = {}
+fails = ["*-compiles"]
+hides = ["*-answered-once"]

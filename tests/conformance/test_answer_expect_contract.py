@@ -42,10 +42,9 @@ from tests.conformance._answer import (
 )
 from tests.conformance._entry import has_terminal, opened
 from tests.conformance._halves import refuses
-from tests.conformance._known_failure import KnownFailure
 from tests.conformance._options import fresh_token
 from tests.conformance._parts import Parts
-from tests.conformance._path_domain import Known, known_item_failure
+from tests.conformance._promise import known_failure
 from tests.conformance._resolved import ResolvedCell
 from tests.conformance._sample import cell_label
 
@@ -64,23 +63,6 @@ PROMPT_AND_ANSWER_IN_ROUND_ONE = frozenset(
 answer together: kept beside the projection."""
 
 _ITEM = "test_each_expect_returns_its_own_round"
-
-_BEHIND = Known(
-    issue="#1890",
-    what="the first expect after a send returns the prompt that was already waiting",
-    parts=("round-1",),
-)
-
-_HANDSHAKE_TAIL = Known(
-    issue="#1890",
-    what="the first expect after a send returns the end of the handshake's own answer",
-    parts=("round-1",),
-)
-
-_KNOWN: "dict[tuple[str, str], Known | None]" = {
-    **{(_ITEM, kind): _BEHIND for kind in ("bed-unix", "bed-busybox", "loopback-ssh")},
-    (_ITEM, "bed-zephyr"): _HANDSHAKE_TAIL,
-}
 
 
 def applies(resolved: ResolvedCell) -> bool:
@@ -107,11 +89,6 @@ def asked_parts(resolved: ResolvedCell, test_name: str) -> "list[str]":
 def _round_parts(number: int) -> "list[str]":
     """The parts of round *number*, in order."""
     return [f"round-{number}{of}" for of in ("-prompt", "-frame", "")]
-
-
-def expected_item_failure(resolved: ResolvedCell, test_name: str) -> "KnownFailure | None":
-    """The first round returns what the handshake left: a prompt, or its answer's end."""
-    return known_item_failure(_KNOWN, resolved, test_name)
 
 
 def _prompt(resolved: ResolvedCell) -> "re.Pattern[str]":
@@ -142,7 +119,8 @@ async def test_each_expect_returns_its_own_round(
     """Three rounds; a round after a failed one is not judged."""
     label = cell_label(resolved_cell)
     pattern = _prompt(resolved_cell)
-    parts = Parts(label, asked_parts(resolved_cell, _ITEM))
+    known = known_failure(resolved_cell, "answer-first-expect")
+    parts = Parts(label, asked_parts(resolved_cell, _ITEM), known)
     earlier: "list[str]" = []
     judged = 0
     async with opened(resolved_cell) as host:

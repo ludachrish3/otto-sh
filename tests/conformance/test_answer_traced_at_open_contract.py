@@ -18,7 +18,6 @@ import pytest
 
 from tests.conformance._answer import (
     CALLS,
-    LEAK_PLACES,
     answer_domain,
     ask_follow_ups,
     assert_each_fault_fails_its_own_part,
@@ -30,33 +29,18 @@ from tests.conformance._answer import (
     offers_the_form,
     traced_case,
     traced_opener,
-    traced_parts,
 )
 from tests.conformance._framing import clean
-from tests.conformance._known_failure import TRACED_AT_OPEN_ISSUE, KnownFailure
 from tests.conformance._mints import ids_since, mint_mark
 from tests.conformance._options import fresh_token
 from tests.conformance._parts import Parts
-from tests.conformance._path_domain import EVERY, Known, known_item_failure
 from tests.conformance._resolved import ResolvedCell
 from tests.conformance._sample import cell_label
-from tests.conformance._sinks import KnownLeak
 from tests.conformance._venue import HERMETIC
 
 pytestmark = [pytest.mark.asyncio, pytest.mark.conformance]
 
 _ITEM = "test_a_shell_traced_at_open_leaves_each_answer_its_own"
-
-_KNOWN: "dict[tuple[str, str], Known | None]" = {
-    (_ITEM, EVERY): Known(
-        issue=f"#{TRACED_AT_OPEN_ISSUE}",
-        what=(
-            "on a shell traced from its setup every other call reads as never run and its "
-            "answer arrives with the next call"
-        ),
-        parts=traced_parts,
-    )
-}
 
 
 def takes_the_hook(resolved: ResolvedCell) -> bool:
@@ -91,23 +75,6 @@ def applicable_cell(resolved: ResolvedCell) -> bool:
 def asked_parts(resolved: ResolvedCell, test_name: str) -> "list[str]":
     """Every part *test_name* asks on *resolved*."""
     return judged_parts(resolved.entry)
-
-
-def expected_item_failure(resolved: ResolvedCell, test_name: str) -> "KnownFailure | None":
-    """The item fails its form's codes and answers on every cell."""
-    return known_item_failure(_KNOWN, resolved, test_name)
-
-
-def expected_frame_leak(resolved: ResolvedCell, test_name: str) -> "KnownLeak | None":
-    """Every item here opens a traced shell, the control too, and leaks BEGIN and READY."""
-    return KnownLeak(
-        reason=(
-            "otto's frame leaks to the logs under a shell traced from its setup "
-            f"(#{TRACED_AT_OPEN_ISSUE})"
-        ),
-        places=LEAK_PLACES,
-        text=r"_(BEGIN|READY)__",
-    )
 
 
 # --------------------------------------------------------------------------

@@ -110,6 +110,7 @@ TRAILER_TOKENS = [
     "Fixes",
     "Resolves",
     CORRECTS,
+    "Conformance-loss",
 ]
 """The footers that are bookkeeping, not prose: a published commit message omits them."""
 

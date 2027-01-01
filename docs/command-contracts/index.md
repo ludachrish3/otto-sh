@@ -86,15 +86,15 @@ exec
 
 Known gaps (not device limitations):
 
-- `identity-login`: `--user` is refused by otto, before it connects, for a different account with a credential of its own (so where the server would refuse that login, the server is not asked), for a user otto would reach by switching from an account other than the one you connected as, and for root where the host declares no credential for it (you should get `su`'s password prompt instead). `--user` works for the account you connected as and for a user otto reaches by switching from it (issue #1823).
+- `identity-login`: `--user` works only for the account you connected as and for a user otto reaches by switching from it: otto refuses it, before it connects, for an account with a credential of its own, for one whose login the server would refuse, and for root where the host declares no credential for it (you should get `su`'s password prompt) (issue #1823).
 - `identity-login`: Typing `exit` in a login reached through a login proxy drops you to the shell of the account you connected as instead of ending the login (issue #1995).
 
 `identity-login-library`: you can open a login from Python with `host.login()` and land in a shell that is the user it is for. Where the host's own login is reached through a login proxy, by one switch or two, that is the proxied login: asking who you are answers it, the shell was reached through each account the host declares on the way, and the login ends when you type `exit`. `host.login(user=)` naming a user whose own login the server refuses is denied by name, with no `su`. An embedded board has no accounts: there a login naming no user opens the board's shell, and a command typed at its prompt is answered. Checked on a GNU/Linux machine and a Zephyr board over `telnet`, and on a GNU/Linux machine over `ssh`, and on a Zephyr board over `console`. A login as another user through a login proxy (`--user`) is checked only on hosts that declare such a user: a GNU/Linux machine over `ssh` and `telnet`. Not checked on a GNU/Linux machine over a console, which serves one client, nor on a BusyBox device, which logs in as root and declares no other user.
 
 Known gaps (not device limitations):
 
+- `identity-login-library`: `host.login(user=)` naming a user whose login the server refuses is refused by otto before it connects, so the server is not asked (issue #1823).
 - `identity-login-library`: Where the host's own login is reached through a login proxy, typing `exit` drops you to the shell of the account the last switch was made from instead of ending the login (issue #1995).
-- `identity-login-library`: `host.login(user=)` naming a different account with a credential of its own is refused by otto before it connects, so where the server would refuse that login, the server is not asked (issue #1823).
 
 `identity-login-library-as-user`: you can open a login from Python with `host.login()` inside `as_user()`, and land in a shell that is the user the block names. Checked on a GNU/Linux machine over `ssh` and `telnet`. Inside `as_user()` it is checked for one user on each GNU/Linux machine, one with a login of their own, from a login that is not itself reached through a proxy.
 
@@ -125,7 +125,8 @@ On the lab's test bed:
 - **A Zephyr board**: a small board running the Zephyr operating system, driven through its own shell. Reached over `console` and `telnet`.
 
 Whether a promise held, device by device, is in the
-{doc}`support matrix </architecture/support-matrix>`.
+{doc}`support matrix </architecture/support-matrix>`, and what is known to fail on
+each kind of host is under {ref}`Known failures <known-failures>` there.
 
 (command-contracts-promise-id)=
 
@@ -246,9 +247,7 @@ promises there:
 `frame-output`, `frame-session`, `login-frame` and `failure-container-stop`.
 There `login-frame` is checked for a login from Python, with
 {meth}`~otto.host.BaseHost.login`, and not for `otto host <id> login`.
-`failure-container-stop` is broken: a timed-out or cancelled `exec` leaves
-its command running inside the container today (issue #1200). Nothing else
-on these pages is promised for a container.
+Nothing else on these pages is promised for a container.
 
 ## Declared exceptions
 

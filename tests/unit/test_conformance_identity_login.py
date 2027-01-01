@@ -10,6 +10,7 @@ scripted terminal, each in the direction that passes and the one that must not.
 import ast
 import contextlib
 import dataclasses
+import functools
 import importlib.util
 import inspect
 import re
@@ -30,12 +31,12 @@ from tests.conformance import test_answer_expect_contract as answer_expect
 from tests.conformance import test_identity_login_contract as login_contract
 from tests.conformance._entry import PROXIED, asked_logins
 from tests.conformance._identity import passing_directions, telnet_denial
-from tests.conformance._known_failure import LEFT_LOGIN_ISSUE, LOGIN_USER_ISSUE
 from tests.conformance._login_seen import Printer
 from tests.conformance._mints import watch_mints
 from tests.conformance._obligations import row_of, selection_for
 from tests.conformance._owned_files import OwnedFile, OwnedFileError, read_refusal
 from tests.conformance._parts import PartsFailed
+from tests.conformance._promise import known_failure
 from tests.conformance._resolved import ProxyUser, ResolvedCell, SudoFact
 from tests.conformance._vocabulary import BUSYBOX, POSIX, vocabulary_for
 
@@ -113,13 +114,13 @@ def test_the_table_asks_the_login_each_named_user_and_root_s_prompt_in_order():
     names = [name for a in asked for name in login_contract.part_names(a)]
     assert names == [
         "login/is-user",
-        f"{_OTHER}/login/is-user",
-        f"{_OTHER}/login/denied",
-        f"{_OTHER}/login/left",
-        f"{_PROXY}/login/is-user",
-        f"{_PROXY}/login/denied",
-        f"{_PROXY}/login/left",
-        "root/login/prompted",
+        "named/login/is-user",
+        "named/login/denied",
+        "named/login/left",
+        "elevated/login/is-user",
+        "elevated/login/denied",
+        "elevated/login/left",
+        "elevated/login/prompted",
     ]
 
 
@@ -178,11 +179,11 @@ def test_a_user_the_server_refuses_is_owed_a_refusal_whatever_the_login_may_sudo
     bare = _bare_asked(resolved)
     assert bare.owed == _login_seen.RefusedLogin()
     assert (bare.by_exit, bare.denied) == (False, False)
-    assert login_contract.part_names(bare) == [f"{_BARE}/login/refused"]
-    known = login_contract.expected_item_failure(_asking(resolved, _BARE), _ITEM)
+    assert login_contract.part_names(bare) == ["refused/login/refused"]
+    known = known_failure(_asking(resolved, _BARE), "identity-login")
     assert known is not None
-    assert known.raises.parts == {f"{_BARE}/login/refused"}
-    assert f"#{LOGIN_USER_ISSUE}" in known.reason
+    assert known.raises.parts == {"refused/login/refused"}
+    assert "#1823" in known.reason
 
 
 def _bare_judged(seen: "_login_seen.LoginSeen", term: str = "ssh") -> "tuple[bool, bool]":
@@ -560,14 +561,14 @@ async def test_an_item_naming_no_refused_user_opens_no_host_to_check(user):
 def test_root_with_a_declared_password_is_asked_by_name():
     asked = _logins_asked(_cell(root_by_name=True))
     assert (asked[-1].user, asked[-1].owed) == (ROOT_LOGIN, login_contract.Answer(ROOT_LOGIN))
-    assert login_contract.part_names(asked[-1]) == ["root/login/is-user", "root/login/left"]
+    assert login_contract.part_names(asked[-1]) == ["elevated/login/is-user", "elevated/login/left"]
 
 
 def test_a_root_login_with_no_one_to_reach_makes_one_login():
     resolved = _root_login_cell()
     assert login_contract.applicable_cell(resolved)
     assert [a.user for a in _logins_asked(resolved)] == [None]
-    assert login_contract.expected_item_failure(resolved, _ITEM) is None
+    assert known_failure(resolved, "identity-login") is None
 
 
 def test_a_proxy_typed_from_root_is_not_left_by_exit():
@@ -588,25 +589,20 @@ def test_a_hooked_cell_and_a_cell_with_nowhere_to_put_a_file_are_outside_the_dom
     [
         (
             _OTHER,
-            {f"{_OTHER}/login/is-user", f"{_OTHER}/login/denied", f"{_OTHER}/login/left"},
-            LOGIN_USER_ISSUE,
+            {"named/login/is-user", "named/login/denied", "named/login/left"},
+            1823,
         ),
-        (ROOT_LOGIN, {"root/login/prompted"}, LOGIN_USER_ISSUE),
-        (_PROXY, {f"{_PROXY}/login/left"}, LEFT_LOGIN_ISSUE),
+        (ROOT_LOGIN, {"elevated/login/prompted"}, 1823),
+        (_PROXY, {"elevated/login/left"}, 1995),
     ],
 )
 def test_the_known_failure_of_an_item_is_its_own_login_s_alone(user, parts, issue):
     """Every part of a refused login, and a proxied one's way out."""
     resolved = _asking(_cell(), user)
-    known = login_contract.expected_item_failure(resolved, _ITEM)
+    known = known_failure(resolved, "identity-login")
     assert known is not None
     assert known.raises.parts == parts
     assert re.findall(r"#\d+", known.reason) == [f"#{issue}"]
-    assert login_contract.expected_item_failure(resolved, "test_control") is None
-
-
-def test_a_login_naming_no_user_is_expected_to_pass():
-    assert login_contract.expected_item_failure(_cell(), _ITEM) is None
 
 
 def test_a_cell_is_asked_the_logins_of_its_table_and_no_other():
@@ -621,13 +617,25 @@ def test_a_cell_is_asked_the_logins_of_its_table_and_no_other():
     assert [u for u in asked if login_contract.applicable_cell(_asking(root, u))] == [None]
 
 
-def test_a_proxy_typed_from_another_account_is_refused():
+_PROXY_REFUSED = """
+[[identity-login.known_failure]]
+issue = 1823
+says  = "a user whose chain starts from another account is refused"
+where = {}
+fails = ["elevated/login/*"]
+"""
+"""What a host no lab entry has is owed: a proxy user typed from an account that is not the
+login's."""
+
+
+def test_a_proxy_typed_from_another_account_does_not_land(own_entries):
+    """Read off the first part of its login: the way out alone broken, it lands."""
     resolved = _cell(proxy_users=(ProxyUser(login=_PROXY, proxy="su", via=_OTHER),))
-    assert not login_contract.reached_from_the_login(resolved, _PROXY)
-    known = login_contract.expected_item_failure(_asking(resolved, _PROXY), _ITEM)
-    assert known is not None
-    assert {f"{_PROXY}/login/is-user", f"{_PROXY}/login/left"} <= known.raises.parts
-    assert login_contract.reached_from_the_login(resolved, None)
+    lands = functools.partial(login_contract.reached_from_the_login, resolved)
+    assert lands(_item_of(resolved, _PROXY))
+    own_entries(_PROXY_REFUSED)
+    assert not lands(_item_of(resolved, _PROXY))
+    assert lands(_item_of(resolved, None))
 
 
 # --------------------------------------------------------------------------
@@ -995,11 +1003,13 @@ def test_a_cell_with_no_measured_shape_keeps_the_generic_prompt():
 # --------------------------------------------------------------------------
 
 _SECOND = login_contract.Asked(
-    _OTHER, login_contract.Answer(_OTHER), denied=True, switched_from=_LOGIN
+    _OTHER, login_contract.Answer(_OTHER), denied=True, switched_from=_LOGIN, role="named"
 )
-_ROOT = login_contract.Asked(ROOT_LOGIN, login_contract.Prompted(), switched_from=_LOGIN)
+_ROOT = login_contract.Asked(
+    ROOT_LOGIN, login_contract.Prompted(), switched_from=_LOGIN, role="elevated"
+)
 _PROXIED = login_contract.Asked(
-    _PROXY, login_contract.Answer(_PROXY), denied=True, switched_from=_LOGIN
+    _PROXY, login_contract.Answer(_PROXY), denied=True, switched_from=_LOGIN, role="elevated"
 )
 
 
@@ -1298,7 +1308,7 @@ def test_the_prompt_is_judged_once_the_terminal_is_quiet(reads, settled, monkeyp
 
 def test_a_login_that_never_opens_is_seen_ended_with_its_status():
     terminal = _Scripted([b"Error: refused\r\n"], code=1)
-    asked = login_contract.Asked(_OTHER, login_contract.Answer(_OTHER))
+    asked = login_contract.Asked(_OTHER, login_contract.Answer(_OTHER), role="named")
     seen = login_contract.log_in(terminal, _cell(), asked, None)  # type: ignore[arg-type]
     assert (seen.entered, seen.code, seen.whoami, seen.escaped) == (False, 1, None, False)
     assert "refused" in seen.terminal
@@ -1602,9 +1612,9 @@ async def test_the_cell_with_no_sudo_runs_the_item_end_to_end(monkeypatch, tmp_p
         await login_contract.test_a_login_lands_as_the_user_it_names(
             resolved, tmp_path, tmp_path, noted.append
         )
-    known = login_contract.expected_item_failure(resolved, _ITEM)
+    known = known_failure(resolved, "identity-login")
     assert known is not None
-    assert known.raises.parts == {"root/login/prompted"}
+    assert known.raises.parts == {"elevated/login/prompted"}
     assert noted == [login_contract.NAMING_NO_USER, login_contract.IS_PROMPTED]
     assert recovered == []
 
@@ -1709,8 +1719,9 @@ def test_a_proxy_user_reached_through_another_proxy_user_from_the_login_is_reach
     )
     resolved = _cell(proxy_users=two_hops)
     assert login_contract.direct_account(resolved, "scripted-far") == _LOGIN
-    assert login_contract.reached_from_the_login(resolved, "scripted-far")
-    assert not login_contract.reached_from_the_login(resolved, _OTHER)
+    lands = functools.partial(login_contract.reached_from_the_login, resolved)
+    assert lands(_item_of(resolved, "scripted-far"))
+    assert not lands(_item_of(resolved, _OTHER))
 
 
 def test_a_way_out_with_no_exit_echoed_fails_left():
@@ -1916,7 +1927,7 @@ def test_root_through_a_proxy_is_asked_once_with_no_file_denial_and_no_prompt():
         (ROOT_LOGIN, login_contract.Answer(ROOT_LOGIN), False, True),
         ("scripted-test", login_contract.Answer("scripted-test"), True, False),
     ]
-    assert [login_contract.reached_from_the_login(resolved, a.user) for a in asked] == [True] * 3
+    assert [login_contract.reached_from_the_login(resolved, a) for a in asked] == [True] * 3
 
 
 def test_the_proxied_leg_is_outside_the_login_contract():
@@ -1958,14 +1969,14 @@ async def test_a_reset_failing_after_the_body_fails_the_item_as_itself(monkeypat
     monkeypatch.setattr(login_contract, "see_login", see)
     resolved = _asking(resolved, _OTHER)
     monkeypatch.setattr(login_contract, "cli_login_cell", lambda _resolved: True)
-    assert login_contract.expected_item_failure(resolved, _ITEM) is not None
+    assert known_failure(resolved, "identity-login") is not None
     with pytest.raises(AssertionError) as raised:
         await login_contract.test_a_login_lands_as_the_user_it_names(
             resolved, tmp_path, tmp_path, lambda _note: None
         )
     assert not isinstance(raised.value, PartsFailed)
     assert "the console line was not reset" in str(raised.value)
-    assert f"{_OTHER}/login/is-user" in str(raised.value)
+    assert "named/login/is-user" in str(raised.value)
     assert line.order[-1] == "reset"
 
 
@@ -2018,7 +2029,8 @@ def test_a_cursor_query_after_the_prompt_is_read_as_the_drop():
     assert re.search(BUSYBOX.shell_prompt_pattern or "", left.after) is None
 
 
-def test_root_through_a_proxy_from_another_account_is_refused_as_a_direct_login():
+def test_root_through_a_proxy_from_another_account_is_refused_as_a_direct_login(own_entries):
+    own_entries(_PROXY_REFUSED)
     resolved = _cell(
         switch_user=_OTHER,
         proxy_users=(ProxyUser(login=ROOT_LOGIN, proxy="sudo-su-shell", via=_OTHER),),
@@ -2137,7 +2149,7 @@ async def test_a_failed_removal_stays_primary_with_what_was_gathered_logged(
             resolved, tmp_path, tmp_path, lambda _note: None
         )
     assert "gathered before the failure" in caplog.text
-    assert f"{_OTHER}/login/is-user" in caplog.text
+    assert "named/login/is-user" in caplog.text
     assert "is neither otto's known refusal" in caplog.text
     assert "Traceback: something else" in caplog.text
     assert f"after login --user {_OTHER}, the console line was not reset" in caplog.text

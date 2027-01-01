@@ -9,6 +9,7 @@ which the mark does not absorb.
 
 from collections.abc import Awaitable, Callable, Iterable, Iterator
 from contextlib import AbstractContextManager, contextmanager
+from dataclasses import dataclass
 from typing import ClassVar
 
 
@@ -42,6 +43,25 @@ NOT_THE_KNOWN = " (failed, but not with the known refusal)"
 defect does: a name no expected failure holds. THE ONE WORDING."""
 
 
+@dataclass(frozen=True)
+class KnownFailure:
+    """A known product defect that fails one item on one cell, and how: any other failure of that
+    item stays a failure.
+
+    Never declared on a whole cell: a defect that breaks one item leaves the control beside it
+    passing, so marking every item drawn there would mark the control too.
+    """
+
+    reason: str
+    """The defect, naming its issue, as the expected failure is reported."""
+
+    raises: "type[PartsFailed]"
+    """The failure of exactly the parts the defect fails."""
+
+    hides: "frozenset[str]" = frozenset()
+    """The parts that cannot be asked once it has failed."""
+
+
 class Parts:
     """Runs named parts of one item, keeps going after an AssertionError, raises once at the end.
 
@@ -49,10 +69,19 @@ class Parts:
     failure is declared from: a part that is not listed is refused, and so is an item that ends
     with a listed one not asked, but for those a failed part left nothing to ask
     (:meth:`leave`).
+
+    *known* is the failure the item is expected to end with, for an item that leaves parts
+    unasked: where that failure happens, exactly the parts it hides were left.
     """
 
-    def __init__(self, label: str, owed: "Iterable[str] | None" = None) -> None:
+    def __init__(
+        self,
+        label: str,
+        owed: "Iterable[str] | None" = None,
+        known: "KnownFailure | None" = None,
+    ) -> None:
         self._label = label
+        self._known = known
         self._failures: "dict[str, str]" = {}
         self._owed = None if owed is None else tuple(owed)
         self.asked: "list[str]" = []
@@ -98,12 +127,20 @@ class Parts:
     def finish(self) -> None:
         """Returns when no part failed and every listed one was asked; else raises the failed
         set's class with every message, or, where a listed part was neither asked nor left
-        (:meth:`leave`), a plain failure, which no expected failure absorbs."""
+        (:meth:`leave`), or the known failure left others unasked than it hides, a plain
+        failure, which no expected failure absorbs."""
         lines = [f"[{name}] {text}" for name, text in self._failures.items()]
         unasked = [n for n in self._owed or () if n not in self.asked and n not in self._left]
         if unasked:
             raise AssertionError(
                 "\n".join([f"{self._label}: ended without asking {unasked}", *lines])
+            )
+        known = self._known
+        as_known = known is not None and self._failures.keys() == known.raises.parts
+        if as_known and self._left != known.hides:
+            raise AssertionError(
+                f"{self._label}: the known failure left {sorted(self._left)} unasked, and is "
+                f"said to hide {sorted(known.hides)}"
             )
         if self._failures:
             head = f"{self._label}: {len(self._failures)} part(s) failed"

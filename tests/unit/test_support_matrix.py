@@ -40,7 +40,6 @@ import uuid
 from collections.abc import Callable
 from pathlib import Path
 from types import SimpleNamespace
-from typing import cast
 
 import pytest
 from jsonschema import Draft202012Validator
@@ -53,10 +52,8 @@ from otto.host.limitation import Limitation
 from otto.host.session import _SESSION_ID_LEN, ShellSession
 from otto.host.transfer import (
     TRANSFER_BACKENDS,
-    ProgressGranularity,
     aggregate_transfer,
 )
-from otto.host.unix_host import UnixHost
 from otto.logger.mode import LogMode
 from otto.logger.relay import log_lines
 from otto.result import CommandResult, Result, Results
@@ -106,9 +103,8 @@ from scripts.render_support_matrix import (
     collected_cells,
     contract_rows,
     declared_limitations,
-    defect_mark,
     entry_capability,
-    has_command_pages,
+    known_failure_lines,
     meaning,
     narrowing_mismatch,
     not_checked,
@@ -165,7 +161,6 @@ from tests.conformance import test_frame_contract as _frame_contract
 from tests.conformance import test_frame_identity_contract as _frame_identity_contract
 from tests.conformance import test_frame_session_contract as _frame_session_contract
 from tests.conformance import test_identity_command_contract as _identity_command_contract
-from tests.conformance import test_identity_root_refused_contract as _identity_root_refused_contract
 from tests.conformance import test_input_contract as _input_contract
 from tests.conformance import test_log_contract as _log_contract
 from tests.conformance import test_options_contract as _options_contract
@@ -242,10 +237,17 @@ from tests.conformance._observation import (
     write_record,
 )
 from tests.conformance._parts import parts_failed
-from tests.conformance._resolved import ResolvedCell
+from tests.conformance._resolved import (
+    ResolvedCell,
+    RouteFacts,
+)
 from tests.conformance._sample import cell_label, kind_of_label
 from tests.conformance._spaces import space_of
-from tests.conformance._venue import BED_ONLY_MODULES, part_of_element
+from tests.conformance._venue import (
+    BED_ONLY_MODULES,
+    HERMETIC,
+    part_of_element,
+)
 from tests.conformance._vocabulary import POSIX, vocabulary_for
 from tests.conformance._witness import fake_witnesses
 from tests.conformance.test_transfer_contract import _MODE as _TRANSFER_MODE
@@ -2691,20 +2693,38 @@ def _from_octal(octal: str) -> bytes:
     return bytes(int(digits, 8) for digits in re.findall(r"\\(\d{3})", octal))
 
 
-#: The stride ``_FakeHost`` promises the progress bar. Small on purpose: the
+#: How often ``_FakeHost``'s progress bar moves (:data:`_FAKE_EXPECTED`). Small on purpose: the
 #: progress contract sizes its payload as ``3 * stride + 17``, so 16 keeps this
 #: harness's files at 65 bytes.
 _FAKE_STRIDE = 16
+
+#: What is expected of the fake host, which is on no route of the committed file.
+_FAKE_EXPECTED = f"""
+[[transfer-progress.expects]]
+says = "the fake host's bar moves as often as it is told to"
+where = {{}}
+answer = {{ put = {_FAKE_STRIDE}, get = {_FAKE_STRIDE} }}
+
+[[typed-input-bel.refuses]]
+says = "a BEL cannot be typed on a terminal"
+where = {{ connection = ["ssh"] }}
+parts = ["item"]
+class = "UntypableCommandError"
+"""
+
+_FAKE_REFUSED_MODE = """
+[[transfer-mode.refuses]]
+says = "a fake host without modes refuses one"
+where = {}
+parts = ["item"]
+class = "unclassified"
+"""
 
 
 class _FakeTransfer:
     """Just enough of a transfer backend for the contracts' readers to ask.
 
-    Answers ``effective_progress_granularity`` as a real backend does -- from
-    the INSTANCE, which is what ``test_progress_contract`` asks and what
-    ``ScpFileTransfer`` overrides.
-
-    AND IT ANSWERS A CAP, AND OWNS THE PER-FILE DISPATCHER. The batch control
+    IT ANSWERS A CAP, AND OWNS THE PER-FILE DISPATCHER. The batch control
     reads ``concurrency_limit`` to size its batch and WRAPS
     ``dispatch_per_file`` to count what is in flight, so a fake that carried
     neither would make that control watch nothing at all -- its peak would
@@ -2720,9 +2740,6 @@ class _FakeTransfer:
     def __init__(self, supports_mode: bool) -> None:
         self.supports_mode = supports_mode
         self.concurrency_limit = 1
-
-    def effective_progress_granularity(self) -> ProgressGranularity:
-        return ProgressGranularity(put=_FAKE_STRIDE, get=_FAKE_STRIDE)
 
     async def dispatch_per_file(self, src_files, transfer_one, *, concurrent):
         """Run *transfer_one* per source, keyed by source exactly as passed."""
@@ -2817,9 +2834,6 @@ class _FakeHost:
         """A named session whose commands this host answers as its own ``run`` does."""
         self._refuse(terminal)
         yield _FakeSession(self)
-
-    #: What the options contract reads to pick its arms: a unix host's, which honours all three.
-    capabilities = UnixHost.capabilities
 
     async def run(
         self,
@@ -3765,6 +3779,15 @@ def _fake_cell(host: _FakeHost, entry: str = "") -> ResolvedCell:
         entry=entry,
         family="unix",
         open_shell_host=opener,
+        route_facts=RouteFacts(
+            venue=HERMETIC,
+            host_id="fake",
+            host_class="unix",
+            path=(),
+            command_frame="bash",
+            landing_frame="bash",
+            login_chain=("fake",),
+        ),
     )
 
 
@@ -4309,17 +4332,12 @@ def test_every_output_arm_holds_a_case_with_a_blank_line_for_the_log_control():
     carries it) and every recorded Zephyr guest's cases (``help`` on each, and
     ``devmem`` too on the 3.7 guests).
     """
-    from otto.host.options import UNESCAPED_IAC
     from tests.conformance._vocabulary import ZEPHYR_SHELLS, OutputArm
 
-    class _UnescapingConsole:
-        term = "console"
-        console_options = type("O", (), {"exact_output": UNESCAPED_IAC})()
-
     selections = {
-        "posix": _output_cases.arm_cases(POSIX, object()),
-        "posix-unescaped-iac": _output_cases.arm_cases(POSIX, _UnescapingConsole()),
-        **{el: _output_cases.arm_cases(ZEPHYR_SHELLS[el], object()) for el in ZEPHYR_SHELLS},
+        "posix": _output_cases.arm_cases(POSIX, None),
+        "posix-unescaped-iac": _output_cases.arm_cases(POSIX, {"unescaped": "0xFF"}),
+        **{el: _output_cases.arm_cases(ZEPHYR_SHELLS[el], None) for el in ZEPHYR_SHELLS},
     }
     assert len(selections) > 2
     assert selections["posix-unescaped-iac"].arm is OutputArm.UNESCAPED_IAC
@@ -4455,7 +4473,7 @@ def test_the_harness_drives_every_control_the_tree_declares():
     ids=[case for case, _, _, _, _ in HOST_CASES],
 )
 async def test_a_control_passes_when_its_observable_moves_and_fails_when_it_cannot(
-    case, surface, twists, mode_support, must_pass, tmp_path, monkeypatch
+    case, surface, twists, mode_support, must_pass, tmp_path, monkeypatch, own_entries
 ):
     """Each control, driven both ways. THE VACUOUS-CONTROL CATCHER.
 
@@ -4467,6 +4485,7 @@ async def test_a_control_passes_when_its_observable_moves_and_fails_when_it_cann
     remote = tmp_path / "remote"
     remote.mkdir()
     control = CONTROLS[surface]
+    own_entries(_FAKE_EXPECTED + ("" if mode_support else _FAKE_REFUSED_MODE))
     # A command control runs once per entry its own marker declares, as it does
     # in a real run; a transfer control is entry-less.
     for entry in entries_declared(positive_control_for(surface)) or [""]:
@@ -4511,7 +4530,7 @@ _REFUSED_VALUES = [
     "judge", ["honest", "takes-any-answer", "takes-any-error", "takes-any-refusal"]
 )
 async def test_the_control_of_a_refused_value_fails_when_the_refusals_judge_is_lax(
-    surface, entry, value, judge, monkeypatch
+    surface, entry, value, judge, monkeypatch, own_entries
 ):
     """Where a value is owed a refusal, the control proves the refusal's judge, not a mode's.
 
@@ -4534,6 +4553,10 @@ async def test_the_control_of_a_refused_value_fails_when_the_refusals_judge_is_l
         monkeypatch.setattr(_terminals, "assert_refused_by_name", lax)
     host = _FakeHost()
     host.refuses = value
+    own_entries(
+        f"[[{surface}.refuses]]\nsays = 'the value is refused'\nwhere = {{}}\n"
+        "parts = ['item']\nclass = 'UnsupportedOptionError'"
+    )
     resolved = dataclasses.replace(
         _fake_cell(host, entry), family=CONTAINER, terminal=value, open_shell_host=None
     )
@@ -4578,12 +4601,15 @@ async def test_the_terminal_control_proves_each_explicit_value(entry, value):
     ],
 )
 async def test_a_bel_is_refused_whole_on_a_terminal_and_arrives_without_one(
-    entry, twists, terminal, seen
+    entry, twists, terminal, seen, own_entries
 ):
     """The contract on each kind of session, on an honest host and on each wrong one."""
+    own_entries(_FAKE_EXPECTED)
     resolved = _fake_cell(_FakeHost(*twists), entry)
     if not terminal:
-        resolved = dataclasses.replace(resolved, family=LOCAL_FAMILY)
+        resolved = dataclasses.replace(
+            resolved, family=LOCAL_FAMILY, cell=Cell("fake", "local", "transfer")
+        )
     contract = (
         _input_contract.test_a_command_holding_a_control_character_arrives_or_is_refused_whole
     )
@@ -4661,6 +4687,16 @@ async def test_the_missing_dir_contract_fails_on_the_scp_defect_and_passes_a_ref
         await contract(**kwargs)
 
 
+_DUPLICATE_PARTS = (
+    "put-concurrent",
+    "put-serial-earlier-kept",
+    "put-serial-later-refused",
+    "get-concurrent",
+    "get-serial-earlier-kept",
+    "get-serial-later-refused",
+)
+"""The six parts a later source that replaces an earlier one breaks, by the contract's judges."""
+
 _PATH_CONTRACTS = {
     "checksum": _path_contract.test_each_half_of_a_transfer_is_the_source,
     "space": _path_contract.test_a_name_with_a_space_is_one_file,
@@ -4676,7 +4712,7 @@ _PATH_CONTRACTS = {
         ("space", (), None),
         ("duplicate", (), None),
         ("space", ("a-spaced-get-fails",), ("get",)),
-        ("duplicate", ("a-later-source-replaces-the-earlier",), _path_contract._DUPLICATE_PARTS),
+        ("duplicate", ("a-later-source-replaces-the-earlier",), _DUPLICATE_PARTS),
         (
             "duplicate",
             ("a-transfer-answers-no-entries",),
@@ -4738,11 +4774,11 @@ async def test_a_path_contract_fails_as_exactly_the_parts_a_break_reaches(
             await _PATH_CONTRACTS[contract](**kwargs)
         assert type(caught.value) is parts_failed(*failed), caught.value
         if set(twists) & {"a-transfer-answers-no-entries", "rmdir-succeeds-and-removes-nothing"}:
-            assert not set(failed) & set(_path_contract._DUPLICATE_PARTS), (
+            assert not set(failed) & set(_DUPLICATE_PARTS), (
                 f"{twists} fails a part of the known break"
             )
         if "the-earlier-is-refused-and-the-later-lands" in twists:
-            assert type(caught.value) is not parts_failed(*_path_contract._DUPLICATE_PARTS)
+            assert type(caught.value) is not parts_failed(*_DUPLICATE_PARTS)
     assert host._files == {}, sorted(host._files)
     if "rmdir-succeeds-and-removes-nothing" not in twists:
         assert host._dirs == set(), sorted(host._dirs)
@@ -4818,6 +4854,9 @@ async def test_a_backreference_fails_as_exactly_its_forms_compiles_part(entry, t
     assert type(caught.value) is parts_failed(f"{entry}-{failed}"), caught.value
 
 
+_JAIL_PARTS = {"checksum": ("put", "get"), "space": ("put", "get"), "duplicate": ()}
+"""The parts each path contract fails where the server refuses every host path."""
+
 _MISLANDED_PARTS = {
     "checksum": ("put", "get"),
     "space": ("put", "get"),
@@ -4847,7 +4886,7 @@ async def test_a_path_contract_fails_on_a_server_whose_root_is_not_the_host_s(
     local.mkdir()
     host = _FakeHost(twist)
     failed = (
-        _path_contract._JAIL_PARTS[_PATH_CONTRACTS[contract].__name__]
+        _JAIL_PARTS[contract]
         if twist == "the-server-refuses-every-host-path"
         else _MISLANDED_PARTS[contract]
     )
@@ -7625,7 +7664,7 @@ def test_an_unexpected_failure_is_not_rendered_as_a_registered_gap(committed):
     made from :func:`_with_the_nc_split`'s split and differ by exactly one outcome,
     whatever the committed artifact holds. The predicted row carries the
     attribution its surface really has (:func:`_predicted_words`; `transfer-roundtrip`
-    names no registry gap and no defect, so the words claiming neither), and the
+    names no registry gap and no defect, so only the link to the lists), and the
     registry's own wording and pointer are pinned on a surface that names a gap in
     `test_a_predicted_failure_is_attributed_to_what_the_surface_really_carries`.
     """
@@ -7638,7 +7677,7 @@ def test_an_unexpected_failure_is_not_rendered_as_a_registered_gap(committed):
     predicted_row = _row(_page(predicted), "transfer-roundtrip", "busybox-1.16.1")
     surprise_row = _row(_page(surprise), "transfer-roundtrip", "busybox-1.16.1")
 
-    assert _predicted_words(VOICE["transfer-roundtrip"]) in predicted_row, predicted_row
+    assert _predicted_words("transfer-roundtrip") in predicted_row, predicted_row
     assert "registered gap" not in predicted_row, (
         f"a surface naming no registry gap must not claim one: {predicted_row}"
     )
@@ -7813,10 +7852,16 @@ def test_the_page_still_names_the_registry_and_the_division_of_labour(committed)
         )
         section = page[page.index(heading) : page.index("## Conformance table")]
         broken = [cell for _, _, cell, _ in _cells(matrix) if cell["status"] == "measured-broken"]
+        # A container has no column, so no claim of every contract; and the lists are here.
+        said = " ".join(section.split())
+        for claim in ("Every contract held", "on the command pages", "either a gap"):
+            assert claim not in said
+        assert said.count("A predicted failure is a filed defect, which the lists below name") == 1
         if broken:
             assert f"{len(broken)} of these cells read `measured-broken`" in section, section
         else:
             assert "None of these cells reads `measured-broken`" in section, section
+            assert "every published cell passed" in " ".join(section.split())
             assert "failed in a way the suite predicted**" not in section, (
                 "the zero-state still counts, so the page announces how many of no cells "
                 f"failed as predicted: {section}"
@@ -9690,8 +9735,10 @@ def test_login_is_the_one_entry_without_a_command_page_and_the_overview_lists_it
         identity = login.split(f"`{surface}`: you can ", 1)[1]
         assert identity.startswith(f"{VOICE[surface].capability}.")
         gaps = identity.split(f"{KNOWN_GAPS_HEADING}:", 1)[1]
-        for defect in VOICE[surface].defects:
-            assert f"- `{surface}`: {defect.text} (issue #{defect.issue})." in gaps
+        failing = known_failure_lines([surface], entry="login")
+        assert failing
+        for line in failing:
+            assert f"- {line}" in gaps
 
 
 def test_the_login_paragraph_names_hosts_only_the_bed_reaches():
@@ -10029,10 +10076,9 @@ def _roads_of_the_options_table(cell: ResolvedCell) -> "set[str]":
     """The roads of an item that takes them from ``_options``' tables, a session's its handle."""
     if cell.entry == _entry.SESSION:
         return {_identity_command_contract.HANDLE}
-    host = SimpleNamespace(capabilities=UnixHost.capabilities)
     return {
         _identity_command_contract.SUDO if arm.kwargs.get("sudo") else arm.name.partition("=")[0]
-        for arm in _options.identity_roads(cell, cast("BaseHost", host))
+        for arm in _options.identity_roads(cell)
     }
 
 
@@ -10291,7 +10337,7 @@ def test_the_timeout_promise_is_said_where_it_is_checked_and_nowhere_narrower():
     row = next(row for row in contract_rows() if row.surface_id == "timeout")
     collected = collected_cells(row.contract, _suite_cells(), applies=_domain_of(row.contract))
     kinds = {cell.kind for cell in collected}
-    assert kinds == set(HOST_KIND_VOICE) - {"bed-zephyr"}, kinds
+    assert kinds == set(HOST_KIND_VOICE) - {"bed-zephyr", "bed-container", "bed-ftp-jail"}, kinds
     assert any(c.kind == "bed-busybox" and c.cell.term == "console" for c in collected)
     assert "The timeout promise is checked on" not in _overview()
     domain = [note for note in row.notes if note.entry is None]
@@ -10404,7 +10450,6 @@ def test_the_overview_names_the_containers_it_covers_and_their_break():
         assert distro in text.lower(), f"the overview does not name the {cell.image} container"
     assert "reach two containers" in text
     assert len(CONTAINER_CELLS) == 2
-    assert "leaves its command running inside the container today (issue #1200)" in text
 
 
 def test_an_exception_section_does_not_repeat_its_table_summary():
@@ -10560,13 +10605,12 @@ def test_every_broken_command_cell_is_a_known_gap_on_its_commands_page(committed
 
     The command pages are DECLARED (:func:`render_command_contracts`), never read
     off a verdict, so a broken cell reaches them only through the row's
-    :attr:`Voice.gaps`. Every entry that did not pass on a ``measured-broken``
-    cell of a command row must find that row's promise id in the known gaps of
-    the page its entry is on; else the page's promise is untrue on that device
-    and nothing says so. A break that is a filed defect of otto's, and no limit
-    of the device's userland, reaches the page through :attr:`Voice.defects`.
+    known failures (``tests/conformance/expected.toml``). Every entry that did not pass on a
+    ``measured-broken`` cell of a command row must find that row's promise id in the known gaps
+    of the page its entry is on; else the page's promise is untrue on that device
+    and nothing says so.
     """
-    from scripts.render_support_matrix import UNPAGED_ENTRY_VOICE, defect_mark
+    from scripts.render_support_matrix import UNPAGED_ENTRY_VOICE
     from tests._fixtures.paths import TESTS_ROOT
 
     pages = TESTS_ROOT.parent / "docs" / "command-contracts"
@@ -10586,38 +10630,122 @@ def test_every_broken_command_cell_is_a_known_gap_on_its_commands_page(committed
                 heading = UNPAGED_ENTRY_VOICE[entry["entry"]][0]
                 overview = (pages / "index.md").read_text()
                 known = overview.partition(f"\n### {heading}\n")[2].partition("\n(")[0]
-            # The row's line, linking a registered gap the row declares.
-            lines = [line for line in known.splitlines() if f"`{surface_id}`" in line]
-            anchors = [f"#{gap})" for gap in VOICE[surface_id].gaps]
-            anchors += [defect_mark(defect) for defect in VOICE[surface_id].defects]
-            if not any(anchor in line for line in lines for anchor in anchors):
+            lines = known_failure_lines([surface_id], entry=entry["entry"])
+            if not lines or not all(f"- {line}" in known for line in lines):
                 missing.append(f"{surface_id} x {profile_id} ({entry['cell_label']})")
     assert not missing, (
-        "measured-broken command cells no page names as a known gap; declare the "
-        "userland.GAPS record on the row's Voice.gaps, or the filed defect on its "
-        f"Voice.defects, and re-render: {sorted(set(missing))}"
+        "measured-broken command cells no page names as a known gap; write what is expected "
+        f"in tests/conformance/expected.toml, and re-render: {sorted(set(missing))}"
     )
 
 
-def test_a_declared_defect_is_a_known_gap_on_every_page_its_row_is_checked_through():
-    """A filed defect reaches each command page its row is on, naming its issue once."""
-    from scripts.render_support_matrix import Defect, _defect_lines, defect_mark
+def test_a_command_page_lists_what_fails_through_its_own_entries_alone():
+    """A defect of `exec` is not news to a reader of `run`, nor one of either to a session's."""
+    listed = {
+        entry: _rows_and_issues(known_failure_lines(list(VOICE), entry=entry))
+        for entry in ("run", "exec", "session")
+    }
+    assert ("identity-command", "1823") in listed["run"] & listed["exec"]
+    assert listed["session"] == {("answer-traced-prior", "1906"), ("answer-traced-at-open", "1986")}
+    pages = render_command_contracts()
+    for command in ("run", "exec"):
+        known = pages[f"{command}.md"].partition("### Known gaps")[2].partition("\n### ")[0]
+        assert ("failure-long-exec" in known) is (command == "exec")
+        assert ("failure-container-stop" in known) is (command == "exec")
+        for line in known_failure_lines([row.surface_id for row in contract_rows()], entry=command):
+            assert known.count(f"- {line}\n") == 1, line
 
-    declared = [
-        (row, defect)
-        for row in contract_rows()
-        if row.entries
-        for defect in VOICE[row.surface_id].defects
-    ]
-    assert declared, "no row declares a defect; this guard is vacuous"
-    for row, defect in declared:
-        for entry in row.entries:
-            lines = _defect_lines([entry], [row])
-            assert [line for line in lines if defect_mark(defect) in line] == [
-                f"`{row.surface_id}`: {defect.text} (issue #{defect.issue})."
-            ]
-        assert _defect_lines(["no-such-entry"], [row]) == []
-    assert defect_mark(Defect(issue=7, text="x")) == "(issue #7)"
+
+def _rows_and_issues(lines: "list[str]") -> "set[tuple[str, str]]":
+    """The row and the issue each known failure's line names."""
+    found = set()
+    for line in lines:
+        named = re.match(r"(?:- )?`([a-z-]+)`: .* \(issue #(\d+)(?:, \[.*\))?\)\.$", line)
+        assert named is not None, line
+        found.add((named[1], named[2]))
+    return found
+
+
+_EVERY_SHELL = {
+    ("answer-traced-prior", "1906"),
+    ("answer-traced-at-open", "1986"),
+    ("answer-first-expect", "1890"),
+    ("answer-backreference", "1683"),
+    ("put-placement", "2290"),
+    ("transfer-path-duplicate", "1670"),
+    ("transfer-path-tilde", "1722"),
+    ("transfer-path-named-home", "1722"),
+}
+_KNOWN_FAILURES = {
+    "bed-unix": {
+        *_EVERY_SHELL,
+        ("identity-command", "1823"),
+        ("identity-command", "2211"),
+        ("identity-command-root-refused", "2211"),
+        ("identity-login", "1823"),
+        ("identity-login", "1995"),
+        ("identity-login-library", "1823"),
+        ("identity-login-library", "1995"),
+        ("identity-login-library-as-user", "2320"),
+        ("identity-transfer", "1823"),
+        ("identity-transfer", "2275"),
+        ("identity-transfer", "2283"),
+        ("identity-transfer", "2284"),
+        ("identity-transfer", "2306"),
+        ("identity-transfer-console-refused", "2284"),
+        ("identity-transfer-console-refused", "2306"),
+        ("transfer-path-space", "1671"),
+        ("transfer-path-semicolon", "1671"),
+        ("transfer-path-relative-user", "1722"),
+        ("transfer-path-relative-user", "2275"),
+        ("transfer-path-relative-user", "2283"),
+        ("transfer-path-relative-user", "2306"),
+        ("transfer-path-relative-user-console-refused", "2306"),
+    },
+    "bed-busybox": {*_EVERY_SHELL, ("failure-long-exec", "1223")},
+    "bed-zephyr": {
+        ("transfer-path-space", "1907"),
+        ("transfer-path-duplicate", "1670"),
+        ("answer-first-expect", "1890"),
+    },
+    "bed-container": {("failure-container-stop", "1200")},
+    "bed-ftp-jail": {("transfer-path-checksum", "2062"), ("transfer-path-space", "2062")},
+}
+"""What is known to fail on each kind of host, by row and issue, written out: a reader asks for
+their own kind of host, so one of another's in its list is as wrong as one missing."""
+
+
+def _known_failures_by_kind(page: str) -> "dict[str, set[tuple[str, str]]]":
+    """The lists of *page*'s known failures, by the kind of host each is headed with."""
+    section = page.partition("\n(known-failures)=\n")[2].partition("\n## Conformance table")[0]
+    found: "dict[str, set[tuple[str, str]]]" = {}
+    for kind, words in HOST_KIND_VOICE.items():
+        head = f"\n### Known failures on {words}\n"
+        if head in section:
+            own = section.partition(head)[2].partition("\n#")[0]
+            found[kind] = _rows_and_issues(re.findall(r"^- .*", own, re.MULTILINE))
+    return found
+
+
+def test_the_page_lists_what_is_known_to_fail_on_each_kind_of_host(committed):
+    """Of every route that is asked, whatever a run measured: with every cell measured as passing
+    the lists are the same."""
+    for matrix in (committed, _with_no_broken_cell(committed)):
+        assert _known_failures_by_kind(_page(matrix)) == _KNOWN_FAILURES
+
+
+def test_the_known_failures_are_linked_from_the_top_of_the_page_and_from_the_contracts(committed):
+    page = _page(committed)
+    assert page.count("\n(known-failures)=\n\n## Known failures") == 1
+    link = "{ref}`Known failures <known-failures>`"
+    top = page.partition("\n(known-failures)=\n")[0].partition("\n\nNo verdict")[0]
+    assert link in top
+    for kind in _KNOWN_FAILURES:
+        words, label = HOST_KIND_VOICE[kind], f"known-failures-{kind}"
+        assert f"{{ref}}`{words} <{label}>`" in top
+        assert page.count(f"\n({label})=\n\n### Known failures on {words}\n") == 1
+    checked = _overview().partition("## How otto checks a contract")[2].partition("\n## ")[0]
+    assert link in checked
 
 
 def _defines(test: str) -> bool:
@@ -10857,67 +10985,16 @@ def test_control_a_mark_that_is_not_strict_is_refused(monkeypatch):
         double_check_pinned(DoubleCheck("x", "t::f", 9), set())
 
 
-def test_the_identity_defect_names_the_issue_its_expected_failure_names():
-    """Each contract's strict expected failure names the command pages' filed defects: both
-    read one constant for each, and the reason carries each defect's issue mark."""
-    for surface_id, module in (
-        ("identity-command", _identity_command_contract),
-        ("identity-command-root-refused", _identity_root_refused_contract),
-    ):
-        known = [
-            module.expected_item_failure(cell, module._ITEM)
-            for cell in (with_entry(rc, "run") for rc in bed_space() if rc.kind == "bed-unix")
-            if module.applicable_cell(cell)
-        ]
-        said = {
-            issue
-            for one in known
-            if one is not None
-            for issue in re.findall(r"#(\d+)\)", one.reason)
-        }
-        assert said, surface_id
-        assert said == {str(one.issue) for one in VOICE[surface_id].defects}, surface_id
-
-
 def test_a_predicted_failure_is_attributed_to_what_the_surface_really_carries():
-    """Three wordings, each on a real surface of its kind: a filed defect by its issue mark,
-    a registered userland gap, and, for a surface carrying neither, words claiming neither."""
-    identity = VOICE["identity-command"]
-    assert identity.defects
-    words = _predicted_words(identity)
-    for defect in identity.defects:
-        assert defect_mark(defect) in words, words
-    assert "filed defect of otto's" in words
+    """Two wordings: a registered userland gap, or the filed defects, each once and by its issue,
+    with a link to what they are."""
+    words = _predicted_words("identity-command")
+    assert "(issue #1823, issue #2211)" in words
+    assert "<known-failures>" in words
     assert "registered gap" not in words
-
-    long_exec = VOICE["failure-long-exec"]
-    assert long_exec.gaps
-    assert not long_exec.defects
-    gap = _predicted_words(long_exec)
+    gap = _predicted_words("failure-long-exec")
     assert "registered gap ({doc}`subsystems/busybox-support`)" in gap
-    assert "filed defect" not in gap
-
-    first = VOICE["answer-first-expect"]
-    assert not first.gaps
-    assert not first.defects
-    neither = _predicted_words(first)
-    assert "registered gap" not in neither
-    assert "filed defect" not in neither
-    assert "expected failure" in neither
-
-
-def test_a_surface_with_no_command_page_lists_its_defect_beside_the_predicted_failure():
-    """An entry-less surface's filed defect is named on this page, in its own words and by
-    its issue, because no command page would list it."""
-    transfer = VOICE["identity-transfer"]
-    assert not has_command_pages(transfer)
-    assert transfer.defects
-    expected = {"outcome": "xfailed", "transfer": "scp", "cell_label": "a"}
-    words = _failure_words(transfer, [expected], ["transfer"])
-    for defect in transfer.defects:
-        assert f"{defect.text} {defect_mark(defect)}" in words, words
-    assert "named on the command pages" not in words
-    assert "listed here because no command page lists them:" in words
+    assert "issue #" not in gap
 
 
 def test_the_transfer_rows_of_a_board_or_a_busybox_device_say_what_is_true_there():
@@ -10940,69 +11017,12 @@ def test_the_transfer_rows_of_a_board_or_a_busybox_device_say_what_is_true_there
         assert meaning("identity-transfer", cell, coverage, profile_id=profile_id) == sentence
 
 
-def test_an_entry_less_surface_s_defects_read_as_a_plural_and_one_as_a_singular(monkeypatch):
-    """The transfer surface's two defects: "because of these filed defects ... lists them",
-    never "it is filed defects"; a copy with one defect: "it is a filed defect ... lists
-    it"."""
-    transfer = VOICE["identity-transfer"]
-    assert len(transfer.defects) > 1
-    words = _predicted_words(transfer)
-    assert "predicted because of these filed defects of otto's" in words, words
-    assert "because no command page lists them:" in words, words
-    assert "it is filed defects" not in words
-    one = dataclasses.replace(transfer, defects=transfer.defects[:1])
-    monkeypatch.setitem(VOICE, "identity-transfer", one)
-    single = _predicted_words(one)
-    assert "because it is a filed defect of otto's" in single, single
-    assert "because no command page lists it:" in single, single
+def test_each_gap_a_surface_names_is_registered():
+    from otto.host.userland import GAPS
 
-
-def test_only_a_surface_with_command_pages_points_to_them_for_its_defect():
-    """The command-pages clause is true only of a surface checked through entries."""
-    command = VOICE["identity-command"]
-    assert has_command_pages(command)
-    assert "named on the command pages" in _predicted_words(command)
-    for defect in command.defects:
-        assert defect.text not in _predicted_words(command)
-
-
-def test_the_transfer_defect_is_the_one_its_contract_declares():
-    """The page's issues for the transfer are the contract's expected failure's: the proxied
-    transfer naming no user, a named user the leg reaches by elevation, the transfer naming
-    no user where ftp has a credential of another account, any user named over ftp, and
-    several files in one call inside ``as_user()``."""
-    from tests.conformance._known_failure import (
-        AS_USER_HOME_ISSUE,
-        NAMED_USER_TRANSFER_ISSUE,
-        OWN_CREDENTIAL_TRANSFER_ISSUE,
-        OWN_SIGN_IN_USER_ISSUE,
-        PROXIED_TRANSFER_ISSUE,
-    )
-
-    defects = VOICE["identity-transfer"].defects
-    assert [d.issue for d in defects] == [
-        PROXIED_TRANSFER_ISSUE,
-        NAMED_USER_TRANSFER_ISSUE,
-        OWN_CREDENTIAL_TRANSFER_ISSUE,
-        OWN_SIGN_IN_USER_ISSUE,
-        AS_USER_HOME_ISSUE,
-    ]
-    naming_none, naming_one, own_credential, own_sign_in, in_a_block = defects
-    assert "(`scp`, `sftp`, `ftp`) moves every file as the login" in in_a_block.text
-    assert "the account you connected as" in naming_none.text
-    assert "(`scp`, `sftp`, `ftp`)" in naming_none.text
-    assert "is refused" in naming_one.text
-    assert "naming no user runs as that account" in own_credential.text
-    assert "`NotImplementedError`" in own_sign_in.text
-    assert "types `su` instead of being denied" in naming_one.text
-    assert "the account you connected as" in VOICE["identity-transfer"].capability
-
-
-def test_no_surface_carries_both_a_filed_defect_and_a_registry_gap():
-    """A predicted failure is attributed by surface, so a surface with both would misattribute
-    every predicted cell to its defect (`_predicted_words`)."""
-    both = [sid for sid, voice in VOICE.items() if voice.defects and voice.gaps]
-    assert both == [], both
+    named = {gap for voice in VOICE.values() for gap in voice.gaps}
+    assert named
+    assert named <= {one.surface for one in GAPS}
 
 
 @pytest.mark.parametrize("surface_id", ["identity-command", "frame-identity"])
@@ -11036,14 +11056,14 @@ async def test_an_embedded_board_s_user_rows_name_the_exception_as_user_raises(s
 
 def test_a_failing_group_names_each_outcome_where_it_was_seen():
     """One surprise beside a predicted failure relabels neither: each group is worded apart."""
-    voice = VOICE["identity-command"]
+    surface = "identity-command"
     surprise = {"outcome": "failed", "transfer": "nc", "cell_label": "a"}
     expected = {"outcome": "xfailed", "transfer": "shell", "cell_label": "b"}
-    both = _failure_words(voice, [surprise, expected], ["transfer"])
+    both = _failure_words(surface, [surprise, expected], ["transfer"])
     assert "nothing predicted: no contract declares it expected over `nc`" in both.replace("**", "")
-    assert f"over `shell`, {_predicted_words(voice)}" in both
-    assert _failure_words(voice, [expected], ["transfer"]) == _predicted_words(voice)
-    assert "nothing predicted" in _failure_words(voice, [surprise], ["transfer"])
+    assert f"over `shell`, {_predicted_words(surface)}" in both
+    assert _failure_words(surface, [expected], ["transfer"]) == _predicted_words(surface)
+    assert "nothing predicted" in _failure_words(surface, [surprise], ["transfer"])
 
 
 def test_routes_the_varying_axis_cannot_tell_apart_are_named_by_their_cell_labels():

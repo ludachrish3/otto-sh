@@ -48,7 +48,12 @@ from pathlib import Path
 
 import pytest
 
-from tests.conformance import _container_cells, _controls, _entry
+from tests.conformance import (
+    _container_cells,
+    _controls,
+    _entry,
+    _promise,
+)
 from tests.conformance._console_safety import (
     SharedCpuLock,
     opens_a_single_client_console,
@@ -68,7 +73,6 @@ from tests.conformance._framing import (
     take_injections,
     take_value_findings,
 )
-from tests.conformance._known_failure import KnownFailure
 from tests.conformance._mints import ids_before, mint_mark, watch_mints
 from tests.conformance._obligations import excluded
 from tests.conformance._observable import note_observable as _note_observable
@@ -82,6 +86,7 @@ from tests.conformance._observation import (
     run_id,
 )
 from tests.conformance._recording import (
+    behaviour_of,
     domain_exclusion_records,
     note_domain_exclusions,
     phase_reports,
@@ -257,31 +262,6 @@ def pytest_sessionstart(session):
 #: module count and the contract count differ.
 _DOMAIN_HOOK = "applicable_cell"
 
-#: The name a contract module gives a function ``(resolved, test_name)`` to
-#: declare that ONE ITEM on a cell is expected to fail with one exception,
-#: returning a :class:`~tests.conformance._known_failure.KnownFailure` or None.
-#: Applied as ``xfail(strict=True, raises=...)`` on that item alone, so a
-#: control drawn on the same cell is not marked, and a failure with any other
-#: exception is still a failure. Read by :func:`_expected_item_failure_marks`.
-#: The hook is optional; a module without it is marked nowhere. It is the only
-#: expected-failure hook: a known failure is declared on the item and the
-#: exception it breaks, never on a whole cell. A declaration lives in the
-#: declaring module under its own banner, so that reversing it is a
-#: single-file change.
-_ITEM_XFAIL_HOOK = "expected_item_failure"
-
-#: The name a contract module gives a function ``(resolved, test_name)`` to
-#: declare that an item is expected to leak frame text, returning a
-#: :class:`~tests.conformance._sinks.KnownLeak` (the defect, the places and the
-#: kind of text it leaks) or None. Read by :func:`frame_expectation`, the one
-#: place the expectation is decided, and strict there: the known leak must be
-#: found, finding none fails the item, and any finding it does not cover fails
-#: the item as a leak. The two traced answer contracts define it
-#: (``test_answer_traced_contract.py`` and
-#: ``test_answer_traced_at_open_contract.py``); a product defect that leaks is
-#: declared there rather than by skipping the item.
-_FRAME_HOOK = "expected_frame_leak"
-
 #: What an item's sinks and values were found to carry, one finding per marker
 #: per place, set by :func:`_frame_capture` after the item and read by
 #: :func:`deliver_frame_verdict`.
@@ -325,16 +305,15 @@ def pytest_generate_tests(metafunc):
       answer, because otto describes no host as "can be made to block". Its
       docstring says so rather than letting the two narrowings look alike.
 
-    A CONTRACT MAY ALSO DECLARE AN ITEM ON A CELL A KNOWN FAILURE, by defining
-    a module-level :data:`_ITEM_XFAIL_HOOK` function returning a
-    :class:`~tests.conformance._known_failure.KnownFailure` or ``None``. That
+    AN ITEM ON A CELL MAY ALSO BE A KNOWN FAILURE, which the expected results say
+    (``tests/conformance/expected.toml``). That
     becomes ``xfail(strict=True, raises=...)`` on that one item -- see
     :func:`_expected_item_failure_marks` for why the strictness is not
-    optional. The two hooks say DIFFERENT things and
+    optional. The two say DIFFERENT things and
     must not be confused: a domain says the contract is not ABOUT this cell, so
     nothing is asserted and nothing is claimed; an expected failure says the
     contract IS about it and otto currently breaks it, so the failure is
-    asserted and the fix is what removes the declaration.
+    asserted and the fix is what removes the entry.
 
     Declaring a domain is NOT skipping and NOT shrinking the space. A skip
     inside a drawn cell reports success for a contract nobody ran, which is
@@ -347,7 +326,7 @@ def pytest_generate_tests(metafunc):
 
     A COMMAND CONTRACT, marked ``@pytest.mark.entries(...)``, is parametrized
     over its entries' projected draw instead (:func:`_drawn_for`), and the
-    domain and expected-failure hooks then receive each cell WITH its entry.
+    domain hook and its expected results then receive each cell WITH its entry.
 
     A module that sets a name of :data:`EXTRA_CELLS` True also draws that
     space's cells (:func:`_drawn_for`); any other module draws none.
@@ -403,45 +382,39 @@ def pytest_generate_tests(metafunc):
                 f"(OTTO_CONFORMANCE_CELLS), or fix the domain."
             )
         drawn = within
-    expected_item = getattr(metafunc.module, _ITEM_XFAIL_HOOK, None)
+    asked = behaviour_of(metafunc.definition)
     params = [
-        pytest.param(
-            resolved,
-            marks=_expected_item_failure_marks(expected_item, resolved, metafunc.definition.name),
-        )
+        pytest.param(resolved, marks=_expected_item_failure_marks(resolved, asked))
         for resolved in drawn
     ]
     metafunc.parametrize("resolved_cell", params, ids=cell_label, indirect=True)
 
 
 def _expected_item_failure_marks(
-    expected: "Callable[[ResolvedCell, str], KnownFailure | None] | None",
-    resolved: "ResolvedCell",
-    test_name: str,
+    resolved: "ResolvedCell", asked: "tuple[str, str] | None"
 ) -> "list[pytest.MarkDecorator]":
-    """``[xfail(strict=True, raises=...)]`` when the module declares this item on *resolved* a
-    known failure.
+    """``[xfail(strict=True, raises=...)]`` when the expected results say that the item *asked*
+    (:func:`~tests.conformance._recording.behaviour_of`) fails on *resolved*.
 
     STRICT, ALWAYS, and never parametrized on that. A non-strict xfail is a
     suppression -- it absorbs both outcomes, so the lane goes green whether
     the defect is present or fixed and nothing ever forces the marker's
     removal. Strict asserts the failure: the item must fail, and the day otto
     is fixed the run reports ``XPASS`` and the lane is RED until someone
-    deletes the declaration. That is the property that makes this an
+    deletes the entry. That is the property that makes this an
     assertion about a known product defect rather than a way to buy a green.
 
-    Bounded by the declared exception as well: pytest reports a failure with
+    Bounded by the exact parts that fail as well: pytest reports a failure with
     any other exception as a failure, not an expected one.
 
     Kept out of :func:`pytest_generate_tests` so the strictness is stated in
     one place and cannot be softened per module.
     """
-    if expected is None:
-        return []
-    known = expected(resolved, test_name)
+    known = None if asked is None else _promise.known_failure(resolved, *asked)
     if known is None:
         return []
-    return [pytest.mark.xfail(reason=known.reason, strict=True, raises=known.raises)]
+    reason = f"{known.reason} (tests/conformance/expected.toml)"
+    return [pytest.mark.xfail(reason=reason, strict=True, raises=known.raises)]
 
 
 def _part_of_run() -> "str | None":
@@ -808,34 +781,25 @@ def _frame_capture(request: pytest.FixtureRequest, tmp_path: Path):
 def frame_expectation(item: pytest.Item) -> "str | KnownLeak | None":
     """What *item* is expected to leak, or None when it is not.
 
-    Two declarations, one per kind of test: a contract module's
-    :data:`_FRAME_HOOK` function over the item's cell and test name, which
-    answers a :class:`~tests.conformance._sinks.KnownLeak`, and a control's
+    Two declarations: the expected results' known leak of the item
+    (:func:`~tests.conformance._promise.known_leak`), and a control's
     ``@pytest.mark.frame_leak_expected("<reason>")``, answered here by its
     reason; the control names its exact marker while it runs
     (``_framing.declare_injection``). The marker is honoured only on a control
     named in ``_controls.FRAME_LEAK_INJECTORS``, however it reached the item
     (decorator, class, module ``pytestmark`` or a parameter's marks). An item
-    carrying both declarations, a hook answering anything but a ``KnownLeak``
-    or None, a marker without exactly one non-empty reason, or a marker on an
+    carrying both declarations, a marker without exactly one non-empty reason, or a marker on an
     unlisted test raises.
     """
     marker = item.get_closest_marker(FRAME_LEAK_EXPECTED_MARK)
-    hook = getattr(getattr(item, "module", None), _FRAME_HOOK, None)
-    resolved = _cell_under_test(item)
-    name = getattr(item, "originalname", item.name)
-    declared = hook(resolved, name) if hook is not None and resolved is not None else None
-    if declared is not None and not isinstance(declared, KnownLeak):
-        raise ValueError(
-            f"{item.nodeid}: {_FRAME_HOOK} answers a KnownLeak (the defect, its places and "
-            f"its kind of text) or None; got {declared!r}"
-        )
+    resolved, asked = _cell_under_test(item), behaviour_of(item)
+    declared = None if resolved is None or asked is None else _promise.known_leak(resolved, *asked)
     if marker is None:
         return declared
     if declared:
         raise ValueError(
             f"{item.nodeid}: a frame leak is expected both by @pytest.mark."
-            f"{FRAME_LEAK_EXPECTED_MARK} and by its module's {_FRAME_HOOK}; declare it once"
+            f"{FRAME_LEAK_EXPECTED_MARK} and by tests/conformance/expected.toml; declare it once"
         )
     if contract_of(item.nodeid) not in _controls.FRAME_LEAK_INJECTORS:
         raise ValueError(
