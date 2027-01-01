@@ -338,7 +338,10 @@ beside it.
 
 The same delta runs on every pull request whose diff can move the budget,
 against the release tag nearest its merge base, so most growth is approved
-in the pull request that causes it (see
+in the pull request that causes it. A pull request measures the oldest and
+the newest Python, and the others only when one of those fails or the
+approvals file changes, so growth on one of the others alone can stay unseen
+until this stage (see
 [the CI job table](architecture/quality-gates.md#what-binds-each-gate)).
 
 (landing-import-budget-context)=
@@ -354,8 +357,8 @@ required status check (here `import-budget`), and updates
 `make release-preflight` runs that pin, so a ruleset and a file that
 disagree stop the next release at its first stage.
 
-The `import-budget-delta` legs' `timeout-minutes` in
-`.github/workflows/ci.yml` is a placeholder until a leg has run: the first
+The `import-budget-delta` legs' `timeout-minutes` (in both of their jobs in
+`.github/workflows/ci.yml`) is a placeholder until a leg has run: the first
 measured leg's time sets it, in a follow-up change.
 
 ## What the tag push triggers

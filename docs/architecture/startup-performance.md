@@ -364,9 +364,9 @@ a surface can grow by a few operations a release and never trip it; the
 release therefore also compares every surface, tracked ones included, with
 the previous tag and stops on growth the committed approvals file does not
 approve: per pull request in CI (the `import-budget` job) and in the release
-(`make budget-delta`). Every interpreter is judged before the one stop, which
-names the paths that moved and prints the complete approvals file to commit
-(the file is described in
+(`make budget-delta`). The release judges every interpreter before its one
+stop, which names the paths that moved and prints the complete approvals file
+to commit (the file is described in
 [the release process](../release_process.md#the-import-budget-delta); running
 the delta, in [Contributing](../contributing.md#the-import-budget)).
 

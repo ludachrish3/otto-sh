@@ -1039,11 +1039,14 @@ jobs:
   # The import-budget delta (docs/contributing.md, "Import budget"): the
   # merge-base's file operations against the head's, per Python minor, with the
   # base's records cached. `budget-scope` decides whether the diff can move the
-  # budget (scripts/gate_scope.py owns which paths do), whether it reaches the
-  # host record's inputs (`host_record`, read by `host-record`), and names the base tag
-  # through the delta script's own resolver; the legs run only then; the
-  # `import-budget` certificate is the one required context and accepts a leg
-  # that was skipped (a diff that cannot move the budget).
+  # budget (scripts/gate_scope.py owns which paths do), whether every Python has to
+  # be measured whatever the first two say (`every_python`: a push, or a change to
+  # the approvals file), whether it reaches the host record's inputs (`host_record`,
+  # read by `host-record`), and names the base tag through the delta script's own
+  # resolver. The oldest and the newest Python run first, those between them only
+  # when one of the two is red or every Python is asked for. The `import-budget`
+  # certificate is the one required context and holds the skipped jobs to these
+  # answers.
   budget-scope:
     needs: [gate-admission]
     if: needs.gate-admission.outputs.tested_by == ''
@@ -1051,6 +1054,7 @@ jobs:
     timeout-minutes: 10
     outputs:
       run: ${{ steps.scope.outputs.run }}
+      every_python: ${{ steps.scope.outputs.every_python }}
       host_record: ${{ steps.scope.outputs.host_record }}
       # Only the legs' cache key: the legs resolve the base themselves from
       # --base-rev, through the same resolver (import_budget_delta.base_ref).
@@ -1119,10 +1123,17 @@ jobs:
       - name: Ask gate_scope whether the diff can move the budget, and the delta which tag is the base
         id: scope
         env:
+          EVENT_NAME: ${{ github.event_name }}
           BASE: ${{ steps.range.outputs.base }}
           HEAD: ${{ steps.range.outputs.head }}
         run: |
           uv run --no-project --with tomli python scripts/gate_scope.py --budget-eligible --base "$BASE" --tip "$HEAD" >> "$GITHUB_OUTPUT"
+          if [ "$EVENT_NAME" = pull_request ]; then
+            EVERY="$(uv run --no-project --with tomli python scripts/gate_scope.py --budget-every-python --base "$BASE" --tip "$HEAD")"
+            echo "every_python=${EVERY#run=}" >> "$GITHUB_OUTPUT"
+          else
+            echo "every_python=true" >> "$GITHUB_OUTPUT"
+          fi
           REACH="$(uv run --no-project --with tomli python scripts/gate_scope.py --host-record-eligible --base "$BASE" --tip "$HEAD")"
           echo "host_record=${REACH#run=}" >> "$GITHUB_OUTPUT"
           TAG="$(uv run --no-project --with tomli python scripts/import_budget_delta.py base-tag --rev "$BASE")"
@@ -1131,7 +1142,8 @@ jobs:
   # One leg per minor, serial inside a leg (the delta measures every side in a
   # pristine worktree and venv). timeout-minutes is a placeholder: re-set it
   # from the first measured leg's elapsed time (reports/budget/run.log in the
-  # `budget-<minor>` artifact).
+  # `budget-<minor>` artifact). The oldest and the newest Python: in the failed runs
+  # measured for #2125 every growth showed on one of them.
   import-budget-delta:
     needs: [gate-admission, budget-scope]
     if: needs.budget-scope.outputs.run == 'true'
@@ -1141,8 +1153,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        python: ["3.10", "3.11", "3.12", "3.13", "3.14"]
-    steps:
+        python: ["3.10", "3.14"]
+    steps: &budget-steps
       - uses: actions/checkout@v7.0.1
         with:
           ref: ${{ needs.budget-scope.outputs.head }}
@@ -1183,16 +1195,50 @@ jobs:
           name: budget-${{ matrix.python }}
           path: reports/budget/
 
-  # The required context. A skipped required check counts as passing, so this
-  # runs always and turns red on anything but success, a skipped leg excepted
-  # (a diff that cannot move the budget skips them).
-  import-budget:
+  # The Pythons between the two, when one of those is red (the author then sees all
+  # five results in one run) or every Python is asked for. `!cancelled()`: a condition
+  # without a status function never starts a job after a red one, so this one also
+  # names everything `success()` would have asked for.
+  import-budget-delta-interior:
     needs: [gate-admission, budget-scope, import-budget-delta]
+    if: "!cancelled() && needs.gate-admission.result == 'success' && needs.gate-admission.outputs.tested_by == '' && needs.budget-scope.result == 'success' && needs.budget-scope.outputs.run == 'true' && (needs.import-budget-delta.result == 'failure' || needs.budget-scope.outputs.every_python == 'true')"
+    name: import-budget-delta (${{ matrix.python }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.11", "3.12", "3.13"]
+    steps: *budget-steps
+
+  # The required context. A skipped required check counts as passing, so this
+  # runs always and is green for four combinations only: a job may be skipped when
+  # `budget-scope` said so, and a missing answer is red.
+  import-budget:
+    needs: [gate-admission, budget-scope, import-budget-delta, import-budget-delta-interior]
     if: always() && needs.gate-admission.outputs.tested_by == ''
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - run: test "${{ needs.gate-admission.result }}" = success && test "${{ needs.budget-scope.result }}" = success && { test "${{ needs.import-budget-delta.result }}" = success || test "${{ needs.import-budget-delta.result }}" = skipped; }
+      - name: Judge the two budget jobs by what the change needed
+        env:
+          ADMISSION: ${{ needs.gate-admission.result }}
+          SCOPE: ${{ needs.budget-scope.result }}
+          NEEDED: ${{ needs.budget-scope.outputs.run }}
+          EVERY_PYTHON: ${{ needs.budget-scope.outputs.every_python }}
+          ENDS: ${{ needs.import-budget-delta.result }}
+          MIDDLE: ${{ needs.import-budget-delta-interior.result }}
+        run: |
+          case "$ADMISSION/$SCOPE needed=$NEEDED every=$EVERY_PYTHON $ENDS/$MIDDLE" in
+            "success/success needed=false every=false skipped/skipped") ;;
+            "success/success needed=false every=true skipped/skipped") ;;
+            "success/success needed=true every=false success/skipped") ;;
+            "success/success needed=true every=true success/success") ;;
+            *)
+              echo "admission '$ADMISSION', budget-scope '$SCOPE', budget needed '$NEEDED', every Python needed '$EVERY_PYTHON', 3.10 and 3.14 '$ENDS', the Pythons between them '$MIDDLE': not a combination that may land" >&2
+              exit 1
+              ;;
+          esac
 
   # The lab-bed lanes a change needs on GitHub (docs/contributing.md, "Hosted lanes"). A lane is
   # needed when `gate_scope.HOSTED_LANES` names it for a lane the diff reaches, and the list is the
@@ -1383,7 +1429,7 @@ jobs:
   # the checks UI.
   report-failure:
     name: Open issue on failure
-    needs: [gate-admission, playwright-version, lint-python, tests-primary, tests-canary, tests, repeat-primary, repeat-canary, repeat-interior, coverage-hostless, hostless-primary, hostless-canary, hostless-interior, host-record, dashboard, busybox, check-ts, typecheck-python, docs, wheel-smoke, api-dump-invariance, uv-floor, budget-scope, import-budget-delta, import-budget, bed-scope, bed-lanes, bed]
+    needs: [gate-admission, playwright-version, lint-python, tests-primary, tests-canary, tests, repeat-primary, repeat-canary, repeat-interior, coverage-hostless, hostless-primary, hostless-canary, hostless-interior, host-record, dashboard, busybox, check-ts, typecheck-python, docs, wheel-smoke, api-dump-invariance, uv-floor, budget-scope, import-budget-delta, import-budget-delta-interior, import-budget, bed-scope, bed-lanes, bed]
     if: failure() && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     permissions:

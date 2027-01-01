@@ -600,6 +600,7 @@ CONFIG_ROWS = {
     ],
     ".python-versions": [
         "tests/unit/test_ci_bed_workflow.py",
+        "tests/unit/test_ci_gate_admission.py",
         "tests/unit/test_python_matrix_tiering.py",
         "tests/unit/test_workflow_interpreter_selection.py",
     ],
@@ -2103,15 +2104,22 @@ def scope_between(
     )
 
 
+def approvals_changed(scope: Scope) -> bool:
+    """Whether *scope* adds, edits, renames or deletes the import budget's approvals file.
+
+    An approval can name one Python and the release judges all of them, so such a change is
+    measured on every Python before it lands (`--budget-every-python`).
+    """
+    return APPROVALS_PATH.as_posix() in scope.changed_paths
+
+
 def budget_eligible(scope: Scope) -> bool:
     """Whether the import-budget gate runs for *scope*.
 
-    True when its classes can move a count, or when it edits the approvals file
+    True when its classes can move a count, or when it changes the approvals file
     (which re-judges without measuring).
     """
-    return bool(set(scope.classes) & BUDGET_CLASSES) or (
-        APPROVALS_PATH.as_posix() in scope.changed_files
-    )
+    return bool(set(scope.classes) & BUDGET_CLASSES) or approvals_changed(scope)
 
 
 HOST_RECORD_INPUTS = (
@@ -2239,7 +2247,7 @@ def _eligible_verb(
 ) -> int:
     """Classify ``base..tip`` as `plan` does and print `run=<bool>`, *decide*'s answer.
 
-    The verb behind `--budget-eligible` and `--host-record-eligible`.
+    The verb behind `--budget-eligible`, `--budget-every-python` and `--host-record-eligible`.
     """
     if args.tip is None:
         print(f"gate-scope: {flag} needs --tip", file=sys.stderr)
@@ -2264,6 +2272,12 @@ def main(argv: "list[str] | None" = None, *, env: "dict[str, str] | None" = None
         help="print run=true or run=false: whether the import-budget gate runs for base..--tip",
     )
     parser.add_argument(
+        "--budget-every-python",
+        action="store_true",
+        help="print run=true or run=false: whether base..--tip changes the import budget's "
+        "approvals file, which the release judges on every Python",
+    )
+    parser.add_argument(
         "--host-record-eligible",
         action="store_true",
         help="print run=true or run=false: whether base..--tip reaches the host record's inputs",
@@ -2271,11 +2285,13 @@ def main(argv: "list[str] | None" = None, *, env: "dict[str, str] | None" = None
     parser.add_argument(
         "--tip",
         default=None,
-        help="the tip revision (with --budget-eligible or --host-record-eligible)",
+        help="the tip revision (with one of the three flags above)",
     )
     args = parser.parse_args(argv)
     if args.budget_eligible:
         return _eligible_verb(args, env, "--budget-eligible", budget_eligible)
+    if args.budget_every_python:
+        return _eligible_verb(args, env, "--budget-every-python", approvals_changed)
     if args.host_record_eligible:
         return _eligible_verb(args, env, "--host-record-eligible", host_record_reach)
     try:
