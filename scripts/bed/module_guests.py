@@ -416,7 +416,7 @@ def _lost(state: "dict[str, str]", noted: "str | None") -> bool:
     """
     if noted is None or noted == "":
         return False
-    return state.get("ActiveState") != "active" or state.get("InvocationID") != noted
+    return not ubuntu_ready.in_start(state, noted)
 
 
 def _stop(on: OnHop, guest: UbuntuGuest) -> str:

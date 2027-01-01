@@ -1364,13 +1364,21 @@ def run(
 ) -> int:
     """Run *command* (a lane) in a PID namespace of its own; return its exit status.
 
-    The output goes to the screen and, when *log* is given, to that file as well. When the bed is
-    up (:data:`BED_FILE` is there as the command starts), its guests are looked at after it
+    The output goes to the screen and, when *log* is given, to that file as well. The
+    BusyBox guests (:data:`BED_FILE` has their starts) are looked at after it
     (:func:`broken_guests`): one that is not intact is named, and the status is then not 0.
+
+    Raises:
+        BedError: There is no command, no bed is up, or its bed file cannot be read.
     """
     if not command:
         raise BedError("run needs a command: runner_bed run -- COMMAND...")
-    starts = bed_file.read(BED_FILE).starts if BED_FILE.is_file() else ()
+    if not BED_FILE.is_file():
+        raise BedError(f"no bed is up: {BED_FILE} is missing, which `up` writes last")
+    try:
+        starts = bed_file.read(BED_FILE).starts
+    except (OSError, ValueError) as exc:
+        raise BedError(f"the bed file cannot be read: {exc}") from exc
     wrapped = isolated_command(
         command,
         user=getpass.getuser(),

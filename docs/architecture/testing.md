@@ -622,7 +622,9 @@ writer-fair console lock EXCLUSIVELY around every item whose drawn cell
 opens one. The lock lives under `tests._fixtures.bed_locks.bed_lock_root()`,
 as `tests/integration/host/`'s does, so two pytest sessions of one user on
 this dev VM — a `make conformance-bed` beside a `make coverage-embedded`, or
-two agent sessions — take turns on a console. These do not take it:
+two agent sessions — take turns on a console. On a bed that a GitHub runner
+brings up for one run, each device's console has a lock of its own, so that
+two guests are driven at once. These do not take it:
 
 - a person on `telnet`, a `scripts/` tool, or a stale forward;
 - another user's sessions, since the root is per user;

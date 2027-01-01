@@ -6,8 +6,8 @@
 # Each guest has a real NIC: its own TAP on this host, its own /30 out of TEST-NET-2, and telnetd
 # on port 23. The TAP is made and removed by the guest's unit, because it needs root and the qemu
 # process runs as vagrant. No default route is configured inside a guest, so it reaches its /30
-# peer and nothing else. Guests run under TCG unless BED_ACCEL=kvm asks for KVM (_kvm.sh), so they
-# run the same on an x86_64 and an arm64 host. The guest kernel is Ubuntu's amd64 generic vmlinuz
+# peer and nothing else. Guests run under TCG, the same on an x86_64 and an arm64 host, unless
+# BED_ACCEL=kvm asks for KVM (_kvm.sh), which needs an x86_64 host. The guest kernel is Ubuntu's amd64 generic vmlinuz
 # (through foreign-arch apt on an arm64 host), with its e1000.ko decompressed here because BusyBox
 # insmod cannot read .ko.zst.
 #
