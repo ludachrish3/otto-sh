@@ -609,8 +609,8 @@ jobs:
           lscpu | grep "Model name" > reports/bed/cpu.txt
           cp reports/bed/run/bed.json "$RUNNER_TEMP/bed8.json"
           vmstat -n -t 2 > reports/bed/vmstat.txt & sampler=$!
-          series="1:8 4:8 8:8 1:12 4:12 8:16"
-          case "$LANE_COMMAND" in *TRIAL=b) series="8:16 4:12 1:12 8:8 4:8 1:8" ;; esac
+          series="1:8 4:8 8:8 1:10 4:10 1:12"
+          case "$LANE_COMMAND" in *TRIAL=b) series="1:12 4:10 1:10 8:8 4:8 1:8" ;; esac
           rc=0
           for one in $series; do
             n=${one%:*}; export PYTEST_XDIST_AUTO_NUM_WORKERS=${one#*:}

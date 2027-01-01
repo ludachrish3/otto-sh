@@ -48,9 +48,9 @@ class GuestScript:
 GUEST_SCRIPTS: "tuple[GuestScript, ...]" = (
     GuestScript("busybox", "busybox", unit="busybox-qemu-{key}.service", contends_under=("tcg",)),
     # zephyr.sh emulates whatever the run asks, and the reboot guest's group does not follow it.
-    GuestScript("zephyr", "embedded", contends_under=("kvm", "tcg")),
+    GuestScript("zephyr", "embedded", contends_under=("tcg",)),
     GuestScript("ubuntu_modules", "modules", cloud_init=True),
-    GuestScript("chaos", "chaos", cloud_init=True, contends_under=("kvm", "tcg")),
+    GuestScript("chaos", "chaos", cloud_init=True, contends_under=("tcg",)),
 )
 """Every guest script, in the order a host runs them. A script is run as ``install`` then ``start``
 with no argument: a host argument would be read as a group by ``zephyr.sh``. ``chaos`` is last,
