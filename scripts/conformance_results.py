@@ -10,9 +10,10 @@ Run as a module from the root of the checkout (``make conformance-bed`` and
 
 Every item leaves one record (``tests/conformance/_observation.py``), and this is their only
 reader. What is owed is known without a run: each item the bed is asked, as its contract and as
-its control (``tests/conformance/_promise.py``). So a run that lost an item is told from one that
-passed, and a green pytest is not enough: the records must be exactly those owed, and each must
-say what ``tests/conformance/expected.toml`` says of its route.
+its control, and each netcat check (``tests/conformance/_promise.py``). So a run that lost an item
+is told from one that passed, and a green pytest is not enough: the records must be exactly those
+owed, and each must say what ``tests/conformance/expected.toml``, or for netcat the table of
+``tests/conformance/_nc_rungs.py``, says of its route.
 
 A run writes its records into one directory, named by what it ran and its run id (``whole-<run>``,
 ``unix-<run>``): a record of another run is refused. ``--records`` holds what the jobs of both
@@ -30,7 +31,7 @@ import os
 import re
 import sys
 import zipfile
-from collections import Counter
+from collections import Counter, defaultdict
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -42,6 +43,7 @@ from scripts.local_gate_status import GhRunner, gh_api, gh_bytes, run_gh
 from scripts.release_bed import MATRIX_FILES, RESULTS_FILE
 from tests._fixtures.paths import CHECKOUT_ROOT
 from tests.conformance._expected import CONTRACT, CONTROL, Entry
+from tests.conformance._nc_rungs import NETCAT
 from tests.conformance._observation import (
     CLEAN,
     EXPECTED,
@@ -59,10 +61,12 @@ from tests.conformance._observation import (
 )
 from tests.conformance._parts import part_named
 from tests.conformance._promise import PromisedItem, promised_items
-from tests.conformance._sample import cell_label
 from tests.conformance._venue import BED, PARTS, part_of_cell
 
 WHOLE = "whole"
+
+_EXPECTED_FILE = "tests/conformance/expected.toml"
+_NETCAT_TABLE = "tests/conformance/_nc_rungs.py"
 
 SUMMARY_LINES = 300
 """How many lines the job's summary shows: GitHub drops one of more than 1 MiB. The log has all."""
@@ -73,7 +77,7 @@ WORKED, REFUSED, NOT_ASKED, NOT_COVERED = "worked", "refused", "not asked", "not
 """What was measured of a part, beside :data:`FAILED`."""
 
 Key = tuple[str, str, str]
-"""Behaviour, whole route, and contract or control."""
+"""Behaviour, route as the promise spells it, and contract or control."""
 
 
 def owed(venue: str, half: str = WHOLE) -> "dict[Key, PromisedItem]":
@@ -82,7 +86,7 @@ def owed(venue: str, half: str = WHOLE) -> "dict[Key, PromisedItem]":
         (one.promise.behaviour, one.promise.route, item): one
         for one in promised_items(venue)
         if one.promise.drawn and (half == WHOLE or part_of_cell(one.resolved) == half)
-        for item in (CONTRACT, CONTROL)
+        for item in one.items
     }
 
 
@@ -92,7 +96,7 @@ def _key(record: Record) -> Key:
 
 def _named(one: PromisedItem, item: str) -> str:
     """Name an item of *one* as its test id does."""
-    return f"{one.promise.behaviour} ({item}) on {cell_label(one.resolved)}"
+    return f"{one.promise.behaviour} ({item}) on {one.label}"
 
 
 def not_the_owed_items(
@@ -119,7 +123,8 @@ def not_the_owed_items(
 class Differences:
     """Where the records say something else than the expected results."""
 
-    wrong: "list[str]" = field(default_factory=list)
+    wrong: "dict[str, list[str]]" = field(default_factory=lambda: defaultdict(list))
+    """Each of them, by what to do about it (:func:`_what_to_do`)."""
     passes: "list[tuple[Entry, str]]" = field(default_factory=list)
     """Each entry of a known failure beside a route, with the part, where it did not happen."""
 
@@ -134,7 +139,7 @@ def compare(one: PromisedItem, record: Record, into: Differences) -> None:
     wrong: "list[str]" = []
 
     def passes(entry: Entry, what: str) -> None:
-        into.passes.append((entry, f"{cell_label(one.resolved)}: {what}"))
+        into.passes.append((entry, f"{one.label}: {what}"))
 
     if record.body == NOT_RUN:
         wrong.append("the body did not run")
@@ -169,7 +174,14 @@ def compare(one: PromisedItem, record: Record, into: Differences) -> None:
         wrong.append(f"{record.trouble} raised")
     if wrong:
         said = [_named(one, record.item), "; ".join(wrong), *record.why.splitlines()[:1]]
-        into.wrong.append(": ".join(said))
+        into.wrong[_what_to_do(one)].append(": ".join(said))
+
+
+def _what_to_do(one: PromisedItem) -> str:
+    """Say what to do where *one* is not as expected, by the file that says what is."""
+    if one.promise.behaviour == NETCAT:
+        return f"fix it, or correct the host's row in {_NETCAT_TABLE} if the host has changed"
+    return f"fix it, or file it and add an entry to {_EXPECTED_FILE}"
 
 
 def _beside(one: PromisedItem, record: Record) -> "list[str]":
@@ -189,13 +201,14 @@ def measured(
 ) -> "dict[str, Any]":
     """Say what was measured on *one*'s route: by part, and what failed beside the parts.
 
-    No parts where the body never said, or where no record of the control backs it.
+    No parts where the body never said, or where no record of a control it owes backs it.
     """
     made = {"behaviour": one.promise.behaviour, "route": one.promise.route}
     parts: "dict[str, str]" = {}
     failed = {part_named(name) for name in record.failed} if record else set()
     left = [found for found in (record, control) if found is not None]
-    if record is not None and control is not None and (record.failed or record.body == PASSED):
+    backed = control is not None or CONTROL not in one.items
+    if record is not None and backed and (record.failed or record.body == PASSED):
         for name, says in one.promise.parts.items():
             if "not_covered" in says:
                 parts[name] = NOT_COVERED
@@ -222,9 +235,6 @@ class Block:
         head = f"{self.title}: {len(self.cases)}" if self.cases else self.title
         said = [head, *(f"  {case}" for case in self.cases), f"  -> {self.to_do}"]
         return [line[:LINE_LIMIT] for line in said]
-
-
-_EXPECTED_FILE = "tests/conformance/expected.toml"
 
 
 def _rerun(half: str) -> str:
@@ -254,9 +264,7 @@ def judge(
                 compare(one, record, found)
             if key[2] == CONTRACT:
                 routes.append(measured(one, record, by_key.get((*key[:2], CONTROL))))
-    if found.wrong:
-        to_do = f"fix it, or file it and add an entry to {_EXPECTED_FILE}"
-        blocks.append(Block("not as expected", found.wrong, to_do))
+    blocks += [Block("not as expected", cases, to_do) for to_do, cases in found.wrong.items()]
     for entry in {id(entry): entry for entry, _ in found.passes}.values():
         title = f"a known failure did not happen: {entry.behaviour}: {entry.sentence}"
         cases = [line for about, line in found.passes if about is entry]

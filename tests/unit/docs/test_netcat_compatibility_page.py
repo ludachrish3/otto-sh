@@ -6,32 +6,23 @@ building the docs. These tests pin the committed page to the table and the
 renderer's cells to the table's rows.
 """
 
-import dataclasses
-
 import pytest
 
 from scripts.render_netcat_compatibility import (
-    ISSUE_URL,
     PAGE_PATH,
     main,
     render_netcat_compatibility,
 )
 from tests.conformance._nc_rungs import (
     BED_NETCAT,
-    DOES_NOT_WORK,
     LADDERS,
     LISTENER,
-    NC_IMPLEMENTATION_CELLS,
     PORT,
-    BedNetcat,
-    ListenerCheck,
-    NcImplementation,
     implementation,
+    implementations,
 )
 
 pytestmark = pytest.mark.interpreter_agnostic
-
-_STATE_WORD = {"works": "works", "tool-absent": "tool absent", "does-not-work": "does not work"}
 
 
 def _rows(page: str, heading: str) -> list[list[str]]:
@@ -39,20 +30,6 @@ def _rows(page: str, heading: str) -> list[list[str]]:
     section = page.split(f"## {heading}\n", 1)[1].split("\n## ", 1)[0]
     table = [line for line in section.splitlines() if line.startswith("|")]
     return [[c.strip() for c in line.strip("|").split(" | ")] for line in table[2:]]
-
-
-def _failing_table() -> dict[str, BedNetcat]:
-    """A table whose one netcat has a listener check that does not work."""
-    broken = ListenerCheck(
-        state=DOES_NOT_WORK,
-        reason="it counts two listeners | for one socket pair",
-        opens_with="shared",
-        issue="#1304",
-    )
-    ok = BED_NETCAT["ubu2404"].implementations[0]
-    listener = {**ok.listener, "netstat": broken}
-    impl = NcImplementation("ncat", "/usr/bin/ncat", "ncat (Nmap)", listener)
-    return {"ubu2404": dataclasses.replace(BED_NETCAT["ubu2404"], implementations=(impl,))}
 
 
 def test_every_bed_host_is_named_with_what_it_is():
@@ -87,7 +64,7 @@ def test_every_implementation_and_every_listener_check_has_a_cell():
         if line.startswith("| Netcat")
     )
     assert [c.strip(" `") for c in header.strip("|").split(" | ")[4:]] == list(LADDERS[LISTENER])
-    for element, exec_name in NC_IMPLEMENTATION_CELLS:
+    for element, exec_name, _ in implementations():
         impl = implementation(element, exec_name)
         matches = [
             row
@@ -97,10 +74,10 @@ def test_every_implementation_and_every_listener_check_has_a_cell():
             and f"`{element}`" in row[2].split(", ")
         ]
         assert len(matches) == 1, f"{element}:{exec_name} has {len(matches)} rows"
-        cells = matches[0][4:]
-        assert cells == [_STATE_WORD[impl.listener[rung].state] for rung in LADDERS[LISTENER]], (
-            f"{element}:{exec_name}"
-        )
+        tools = BED_NETCAT[element].tools
+        assert matches[0][4:] == [
+            "works" if rung in tools else "tool absent" for rung in LADDERS[LISTENER]
+        ], f"{element}:{exec_name}"
 
 
 def test_every_port_strategy_is_in_a_row_for_every_host():
@@ -110,16 +87,6 @@ def test_every_port_strategy_is_in_a_row_for_every_host():
         (row,) = [r for r in rows if f"`{element}`" in r[0].split(", ")]
         shown = [rung for rung, cell in zip(LADDERS[PORT], row[1:], strict=True) if cell == "works"]
         assert tuple(shown) == host.port, element
-
-
-def test_a_does_not_work_cell_shows_its_reason_and_issue():
-    page = render_netcat_compatibility(_failing_table())
-    (row,) = _rows(page, "Netcat implementations")
-    cell = row[4 + LADDERS[LISTENER].index("netstat")]
-    assert cell == (
-        f"does not work: it counts two listeners \\| for one socket pair ([#1304]({ISSUE_URL}1304))"
-    )
-    assert row[4] == "works"
 
 
 def test_the_page_states_each_rows_route_and_what_works_means():

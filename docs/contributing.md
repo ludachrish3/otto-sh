@@ -1817,10 +1817,15 @@ The unix part takes a `BED_LABS` view that holds `unix`; the guests part takes o
 holds `unix`, `busybox`, `embedded` and `chaos`. The two are disjoint and add up to the whole selection, in its order
 (`tests/unit/test_conformance_bed.py` holds that over real collections).
 
-**What a run leaves, and how it is judged.** Every item, the controls too, leaves one record: what
-happened in its body, in its frame check, and in its setup and clean-up. The judge
+**What a run leaves, and how it is judged.** Every item on a route, the controls too, leaves one
+record: what happened in its body, in its frame check, and in its setup and clean-up. The judge
 (`scripts/conformance_results.py`) knows without a run which items are owed, and what
-`tests/conformance/expected.toml` says of each. The results are green when:
+`tests/conformance/expected.toml` says of each. Each netcat check leaves a record too. What it
+should find is the host's row in `tests/conformance/_nc_rungs.py`, from which the
+{doc}`netcat compatibility page <cli/host/netcat-compatibility>` is made. The controls of the
+netcat checks leave none: a failed one turns its job red. No item may skip on the bed: a skipped
+one is an error there. A module that skips as a whole has no items, and the judge misses their
+records. The results are green when:
 
 - there is exactly one record of each owed item, all of one run per directory;
 - each part of an item did what the file says: a known failure failed, what is refused was
@@ -1837,8 +1842,11 @@ carries the artifact of the commit that it was made from ([the release process](
 committed.
 
 **Accepting a change.** A change of behaviour that is wanted is an edit of
-`tests/conformance/expected.toml` in the same pull request. What makes a promise weaker also needs
-a line in a commit message: {ref}`When a promise gets weaker <when-a-promise-gets-weaker>`.
+`tests/conformance/expected.toml` in the same pull request. Where a host of the bed has gained or
+lost a netcat or a tool, edit its row in `tests/conformance/_nc_rungs.py` and run
+`make netcat-compatibility`. A netcat check cannot be a known failure: where the tool is there and
+the check fails, fix the cause, or give the table a state for it. What makes a promise weaker also
+needs a line in a commit message: {ref}`When a promise gets weaker <when-a-promise-gets-weaker>`.
 
 **What no guard reads.** An item with no cell goes to the unix part. Nothing refuses a
 new one that reaches a guest and lacks `bed_guests`: the shared guard of the parts of
@@ -3836,9 +3844,13 @@ The reasons behind the pieces are in the command-execution conformance design
 `make check-breaking` and CI compare what every route promises with the merge base
 (`scripts/check_conformance_losses.py`). Each loss needs a line in a commit message. A loss is a
 route or a part that is no longer asked or drawn, a part that worked and is now expected to fail,
-hidden, refused or not covered, and another issue, refusal, answer or leak. A new route of a
-behaviour and a machine that were there before has to work, or it is a loss too. What a new
-behaviour, machine or profile does not do is only listed.
+hidden, refused or not covered, and another issue, refusal, answer or leak. For netcat, whose
+promises are the rows of `tests/conformance/_nc_rungs.py`, it is also a netcat or a tool that a
+host no longer has, and a host now reached directly that was reached through a hop, or the
+other way round. A new route of a behaviour and a machine that were there before has to work, or
+it is a loss too. So a new netcat, or a new netcat contract, on a host that lacks a tool is listed
+as a loss for each check that needs the tool; the line then says that it is an addition. What a
+new behaviour, machine or profile does not do is only listed.
 
 - **Add a known failure.** File the defect and write the entry. If its routes are on `main`
   already, it needs the line: commit, run `make check-breaking`, copy the line it prints into the

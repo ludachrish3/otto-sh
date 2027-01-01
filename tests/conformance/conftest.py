@@ -42,6 +42,7 @@ dependent while a ``pytestmark`` is attached at item construction and so is not
 NOT one about a stamp in this tree.
 """
 
+import copy
 from collections.abc import Iterator, Mapping, Sequence
 from pathlib import Path
 
@@ -403,7 +404,7 @@ def _part_of_run() -> "str | None":
 def _nc_element_of(node) -> "str | None":
     """The element a netcat contract item *node* names, or ``None`` for any other item.
 
-    The netcat contract (``test_nc_rung_contract.py``) parametrizes its own arguments rather
+    The netcat contract (``test_nc_rung_contract.py``) parametrizes its own argument rather
     than ``resolved_cell``, so its cell is read off the callspec by
     :func:`~tests.conformance._nc_rungs.nc_cell_element`. Imported here, not at module scope:
     the netcat cell reads the bed lab data, which no import of this tree may do. THE ONE
@@ -894,9 +895,26 @@ def deliver_frame_verdict(
         report.wasxfail = item.stash[_FRAME_REASON].reason  # type: ignore[attr-defined, union-attr]
 
 
+def without_a_skip(report: "pytest.TestReport") -> "pytest.TestReport":
+    """*report*, or the error that stands for it where an item skipped on the bed: a skip would
+    end green for an item that nobody ran.
+
+    The error is a copy, so what was kept of the item still says that it was skipped. A known
+    failure is no skip, though pytest reports it as one with a ``wasxfail``. Nor is this asked of
+    a module that skips as a whole: it has no items, and the judge misses their records.
+    """
+    if current_venue() != BED or not report.skipped or hasattr(report, "wasxfail"):
+        return report
+    refused = copy.copy(report)
+    refused.outcome = "failed"
+    refused.longrepr = f"skipped, and no item may skip on the bed: {report.longreprtext}"
+    return refused
+
+
 @pytest.hookimpl(wrapper=True)
 def pytest_runtest_makereport(item, call):
-    """Deliver the frame verdict, then keep the report and write the item's record.
+    """Deliver the frame verdict, keep the report and write the item's record, then refuse a skip
+    on the bed.
 
     Here and not in a contract's body, because only here the outcome is already decided. A
     wrapper in this conftest is registered after ``_pytest.skipping``'s, so it is the outer one:
@@ -907,7 +925,7 @@ def pytest_runtest_makereport(item, call):
     report = yield
     deliver_frame_verdict(item, report, call)
     record_phase(item, report, call, _cell_under_test(item))
-    return report
+    return without_a_skip(report)
 
 
 def pytest_sessionfinish(session, exitstatus):

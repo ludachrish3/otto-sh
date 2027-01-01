@@ -4929,61 +4929,22 @@ def test_build_bed_host_merges_an_nc_options_override_and_none_changes_nothing()
     assert same.nc_options == plain.nc_options
 
 
-def test_the_netcat_cells_are_every_port_rung_per_host_and_listener_rung_per_implementation():
-    """Every port rung per host, every listener rung per implementation (absent tools included)."""
-    from otto.host.transfer.nc_scripts import LISTENER_LADDER, PORT_LADDER
-    from tests.conformance._nc_rungs import (
-        BED_NETCAT,
-        NC_HOST_CELLS,
-        NC_IMPLEMENTATION_CELLS,
-        NC_LISTENER_CELLS,
-        NC_PORT_CELLS,
-        nc_listener_id,
-        nc_port_id,
-    )
-
-    assert list(BED_NETCAT) == NC_HOST_CELLS
-    assert len(NC_HOST_CELLS) == 10
-    assert [(e, r.name) for e in BED_NETCAT for r in PORT_LADDER] == NC_PORT_CELLS
-    assert len(set(NC_PORT_CELLS)) == 10 * len(PORT_LADDER)
-    implementations = [
-        (e, i.exec_name) for e, row in BED_NETCAT.items() for i in row.implementations
-    ]
-    assert implementations == NC_IMPLEMENTATION_CELLS
-    assert len(set(NC_IMPLEMENTATION_CELLS)) == 12
-    assert [
-        (e, x, r.name) for e, x in implementations for r in LISTENER_LADDER
-    ] == NC_LISTENER_CELLS
-    assert len(set(NC_LISTENER_CELLS)) == 12 * len(LISTENER_LADDER)
-    assert nc_port_id(("bb1161", "proc")) == "bb1161:proc"
-    assert nc_listener_id(("ubu2404", "ncat", "ss")) == "ubu2404:ncat:ss"
-
-
 def test_the_netcat_table_names_exactly_the_netcat_hosts_of_the_bed_and_the_netcat_only_ones():
-    """The bed topology's nc hosts plus NETCAT_ONLY_ELEMENTS; rows hold only rungs, in order."""
+    """The bed topology's nc hosts plus NETCAT_ONLY_ELEMENTS; rows hold only the ladders' tools."""
     from otto.host.transfer.nc_scripts import LISTENER_LADDER, PORT_LADDER
     from tests._fixtures.netcat_names import NETCAT_EXEC_NAMES
     from tests.conformance._bed import NETCAT_ONLY_ELEMENTS
-    from tests.conformance._nc_rungs import BED_NETCAT, TOOL_ABSENT, working_checks
+    from tests.conformance._nc_rungs import BED_NETCAT
 
     with_nc = {b.cell.element for b in _bed.bed_topology() if b.cell.transfer == "nc"}
-    assert len(with_nc) == 9
     assert set(BED_NETCAT) == with_nc | set(NETCAT_ONLY_ELEMENTS)
-    port_order = [r.name for r in PORT_LADDER]
-    listener_rungs = {r.name for r in LISTENER_LADDER}
+    tools = {rung.name for rung in (*PORT_LADDER, *LISTENER_LADDER)}
     for element, row in BED_NETCAT.items():
+        assert row.tools <= tools, element
         assert row.port, f"{element}: no port rung listed, so no companion can be pinned"
-        assert list(row.port) == [r for r in port_order if r in row.port], element
+        assert row.listener, f"{element}: no listener check listed, so no companion can be pinned"
         assert row.implementations, element
-        absent = None
-        for impl in row.implementations:
-            assert impl.exec_name in NETCAT_EXEC_NAMES, (element, impl.exec_name)
-            assert set(impl.listener) == listener_rungs, (element, impl.exec_name)
-            assert working_checks(impl), f"{element}:{impl.exec_name}: no listener check works"
-            tools = {r for r, c in impl.listener.items() if c.state == TOOL_ABSENT}
-            # A tool is the host's: every implementation agrees on which are absent.
-            assert absent in (None, tools), element
-            absent = tools
+        assert {impl.exec_name for impl in row.implementations} <= set(NETCAT_EXEC_NAMES), element
         names = [impl.exec_name for impl in row.implementations]
         assert len(names) == len(set(names)), element
 
@@ -4996,33 +4957,6 @@ def test_every_netcat_row_records_the_route_its_lab_entry_takes():
     for element, row in BED_NETCAT.items():
         hopped = host_data(element, BED_TECH).get("hop") is not None
         assert row.route == ("tunnelled" if hopped else "direct"), element
-
-
-def test_the_ubuntu_guest_has_three_implementations_through_a_tunnel():
-    """Three implementations by their own names; only bb1161 answers 1 for a missing program."""
-    from tests.conformance._nc_rungs import BED_NETCAT
-
-    row = BED_NETCAT["ubu2404"]
-    assert [i.exec_name for i in row.implementations] == ["nc.openbsd", "nc.traditional", "ncat"]
-    assert row.route == "tunnelled"
-    assert {e for e, r in BED_NETCAT.items() if r.missing_binary_status != 127} == {"bb1161"}
-    assert BED_NETCAT["bb1161"].missing_binary_status == 1
-
-
-def test_a_does_not_work_row_carries_its_reason_opening_and_issue():
-    """Every ``does-not-work`` check in the table explains itself; the rule is pinned too."""
-    from tests.conformance._nc_rungs import BED_NETCAT, DOES_NOT_WORK, ListenerCheck
-
-    def explained(check: ListenerCheck) -> bool:
-        return bool(check.reason and check.opens_with and check.issue.startswith("#"))
-
-    for element, row in BED_NETCAT.items():
-        for impl in row.implementations:
-            for rung, check in impl.listener.items():
-                if check.state == DOES_NOT_WORK:
-                    assert explained(check), (element, impl.exec_name, rung)
-    assert not explained(ListenerCheck(state=DOES_NOT_WORK, reason="x", opens_with="y"))
-    assert explained(ListenerCheck(state=DOES_NOT_WORK, reason="x", opens_with="y", issue="#1"))
 
 
 def test_the_bed_topology_is_unchanged_by_the_netcat_only_hosts():
@@ -5125,7 +5059,7 @@ def test_every_netcat_contract_item_takes_the_lock_the_selector_names():
         TEST4_GUESTS_LOCK,
         shared_cpu_lock,
     )
-    from tests.conformance._nc_rungs import nc_cell_element
+    from tests.conformance._nc_rungs import NcCell, nc_cell_element
 
     taken = set()
     items = _nc_contract_items()
@@ -5138,7 +5072,7 @@ def test_every_netcat_contract_item_takes_the_lock_the_selector_names():
         taken.add(lock)
     assert {BUSYBOX_FAMILY_LOCK, TEST4_GUESTS_LOCK, None} <= taken
     assert _conformance_conftest._shared_cpu_lock_of(_NcItem({})) is None
-    other = _NcItem({"element": "bb1161"})
+    other = _NcItem({"nc_cell": NcCell("bb1161")})
     other.path = Path("tests/conformance/test_exec_contract.py")
     assert _conformance_conftest._shared_cpu_lock_of(other) is None
 
@@ -5158,11 +5092,6 @@ def test_the_console_fixture_takes_the_shared_cpu_lock_first():
 
     params = inspect.signature(_conformance_conftest._single_client_console.__wrapped__).parameters
     assert "_shared_cpu_family" in params
-
-
-def test_no_nc_rung_cell_is_a_support_matrix_contract():
-    """The rung contract is not folded into the support matrix."""
-    assert not [n for n in discover_contracts() if "nc_rung" in n]
 
 
 @pytest.mark.parametrize(
@@ -8199,7 +8128,7 @@ def test_a_netcat_contract_item_is_owned_by_the_element_it_names():
         owner = _conformance_conftest.part_of_item(_NcItem(params))
         assert owner == part_of_element(element), (name, params)
         owners.add((element, owner))
-    assert {("test1", UNIX), ("test4", GUESTS), ("ubu2404", GUESTS), ("bb1161", GUESTS)} <= owners
+    assert {("test1", UNIX), ("bb1161", GUESTS)} <= owners
 
 
 def test_an_item_with_no_cell_is_unix_unless_it_is_marked_for_guests():
@@ -8317,6 +8246,10 @@ def test_a_part_in_the_hermetic_venue_is_a_usage_error(monkeypatch):
 
 # --- a real collection of each part and of the whole ----------------------------------------
 
+_ONE_COLLECTION = pytest.mark.xdist_group("bed_selections")
+"""Keeps the tests over :func:`selections` on one worker: it takes 12 s, and each worker makes
+its own."""
+
 
 @pytest.fixture(scope="module")
 def selections() -> SimpleNamespace:
@@ -8329,6 +8262,7 @@ def selections() -> SimpleNamespace:
     )
 
 
+@_ONE_COLLECTION
 def test_the_parts_are_disjoint_keep_the_order_and_merge_to_the_whole_selection(selections):
     """Ordered node ids: nothing lost, nothing run twice, nothing reordered.
 
@@ -8346,6 +8280,61 @@ def test_the_parts_are_disjoint_keep_the_order_and_merge_to_the_whole_selection(
     assert guests == [i for i in whole if i in set(guests)]
 
 
+_NC_CONTROLS = (
+    "test_control_the_availability_check_fires_on_a_wrong_table[test2]",
+    "test_control_the_availability_check_fires_on_a_wrong_table[bb1350]",
+    "test_control_the_identity_check_fires_on_a_wrong_path",
+    "test_control_the_witness_fires_on_a_wrong_rung",
+    "test_control_the_socket_shape_check_fires_on_one_family_or_none",
+    "test_control_the_missing_netcat_check_fires_on_the_wrong_report",
+)
+"""They leave no record, so this is what sees that one is gone."""
+
+
+@_ONE_COLLECTION
+def test_the_netcat_contract_collects_what_it_declares_and_its_controls(selections):
+    """A run owes what the contract declares, so what it declares is held to otto's own ladders."""
+    from otto.host.transfer.nc_scripts import LISTENER_LADDER, PORT_LADDER
+    from tests.conformance._nc_rungs import BED_NETCAT, NC_CONTRACT_MODULE, nc_listed
+
+    file = f"tests/conformance/{NC_CONTRACT_MODULE}::"
+    collected = [node.removeprefix(file) for node in selections.whole if node.startswith(file)]
+    assert sorted(collected) == sorted([*(name for _, name in nc_listed()), *_NC_CONTROLS])
+    port, listener = (
+        "test_each_port_strategy_runs_where_the_table_lists_it",
+        "test_each_listener_check_meets_each_implementation_as_the_table_records",
+    )
+    netcats = [(e, impl.exec_name) for e, row in BED_NETCAT.items() for impl in row.implementations]
+    # In order too: the first strategy a host has is the one pinned beside another.
+    assert [name for name in collected if name.startswith(port)] == [
+        f"{port}[{element}:{rung.name}]" for element in BED_NETCAT for rung in PORT_LADDER
+    ]
+    assert [name for name in collected if name.startswith(listener)] == [
+        f"{listener}[{element}:{netcat}:{rung.name}]"
+        for element, netcat in netcats
+        for rung in LISTENER_LADDER
+    ]
+
+
+@_ONE_COLLECTION
+def test_the_unix_half_owes_what_its_real_collection_asks(selections):
+    """The judge and pytest's selection each say which half runs an item. That the two halves owe
+    the whole, and share nothing, is held beside the judge, so one half is enough here."""
+    from scripts.conformance_results import owed
+    from tests.conformance._nc_rungs import NC_CONTRACT_MODULE, NC_CONTRACTS, NETCAT
+
+    netcat = f"tests/conformance/{NC_CONTRACT_MODULE}::"
+    test_of = {(row.id, CONTRACT): row.contract for row in SURFACES}
+    test_of |= {(one.surface, CONTROL): one.nodeid for one in discover_controls()}
+    owes = [
+        f"{netcat}{one.label}" if row == NETCAT else f"{test_of[row, item]}[{one.label}]"
+        for (row, _, item), one in owed(BED, UNIX).items()
+    ]
+    tests = {*test_of.values(), *(netcat + name for name in NC_CONTRACTS)}
+    assert sorted(owes) == sorted(n for n in selections.unix if n.partition("[")[0] in tests)
+
+
+@_ONE_COLLECTION
 def test_each_kind_of_item_lands_in_its_rules_part(selections):
     """The rules, read off the real node ids rather than off the function that applies them."""
     unix, guests = selections.unix, selections.guests
@@ -8373,10 +8362,7 @@ def test_each_kind_of_item_lands_in_its_rules_part(selections):
         # a netcat cell by its own element
         ("unix", unix, (nc, "test1"), True),
         ("unix", unix, (nc, "bb1161"), False),
-        ("unix", unix, (nc, "ubu2404"), False),
         ("guests", guests, (nc, "bb1161"), True),
-        ("guests", guests, (nc, "ubu2404"), True),
-        ("guests", guests, (nc, "test4"), True),
         # the opener witnesses: test2's with the unix part, BusyBox's with the guests
         ("unix", unix, ("opens_a_real_unix_host_over_ssh[scp]",), True),
         ("guests", guests, ("opens_a_real_hopped_busybox_guest_over_telnet",), True),

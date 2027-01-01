@@ -23,9 +23,9 @@ meet a real host. Each cell here selects what it is about through
 - ROUND TRIP, per implementation: three files (the transfer contract's
   tripwire payload, an empty file, one larger than a pipe buffer) put and got
   back byte for byte, and a ``put(mode=)`` read back with ``stat`` on the host.
-- EACH LISTENER CHECK, per implementation, pinned: ``works`` moves a file
-  and is the check that ran; ``tool-absent`` fails as the check's tool
-  failure; ``does-not-work`` fails as its row records. For ``ncat`` the
+- EACH LISTENER CHECK, per implementation, pinned: a listed one moves a file
+  and is the check that ran; an unlisted one fails as that check's tool
+  failure. For ``ncat`` the
   recorder also reads, while the listener is up, that the host lists the port
   on both address families (the socket shape #1304 was about).
 - THE ORPHAN-LISTENER PROBE, per implementation: a listener planted with
@@ -39,13 +39,12 @@ Which strategy ran is OBSERVED: ``run_port_rung`` and ``run_listener_rung``
 are wrapped with call-through recorders. A direct get runs neither ladder (the
 listener is local), so only a tunnelled host has get cells about a ladder.
 
-NOT ``resolved_cell`` cells and not in the support matrix: the module
-parametrizes its own arguments, and ``tests/conformance/conftest.py``'s
-``_shared_cpu_family`` fixture reads them to take the shared-CPU lock the
-selector (:func:`~tests.conformance._console_safety.shared_cpu_lock`) names,
-outside the timed body, as it does for every other cell. It is marked
-``conformance_bed`` so the hermetic ``make conformance`` lane never collects
-it; ``make conformance-bed`` runs it.
+NOT ``resolved_cell`` cells and no rows of the matrix: each item leaves its record as one check of
+the behaviour ``netcat``. The module parametrizes its own argument, and
+``tests/conformance/conftest.py``'s ``_shared_cpu_family`` fixture reads it to take the shared-CPU
+lock that :func:`~tests.conformance._console_safety.shared_cpu_lock` names, outside the timed
+body, as it does for every other cell. It is marked ``conformance_bed`` so the hermetic ``make
+conformance`` lane never collects it; ``make conformance-bed`` runs it.
 """
 
 import contextlib
@@ -53,13 +52,14 @@ import dataclasses
 import re
 from collections.abc import Awaitable, Callable, Iterator
 from pathlib import Path
+from types import FunctionType
+from typing import Any
 
 import pytest
 
 import otto.host.transfer.nc as nc_module
 from otto.host.host import BaseHost, exec_own
 from otto.host.transfer.nc import available_rungs
-from otto.host.transfer.nc_scripts import ListenerRung
 from otto.result import CommandResult, Result, Status
 from otto.utils import WaitTimeoutError, wait_for_async
 from tests._fixtures.bed_hygiene import (
@@ -80,28 +80,18 @@ from tests.conformance._framing import (
 from tests.conformance._nc_rungs import (
     BED_NETCAT,
     BUSYBOX_GUEST_VERSIONS,
-    DOES_NOT_WORK,
     LADDERS,
     LISTENER,
-    NC_HOST_CELLS,
-    NC_IMPLEMENTATION_CELLS,
-    NC_LISTENER_CELLS,
-    NC_PORT_CELLS,
+    NC_CONTRACTS,
     PIN_OPTION,
     PORT,
-    TOOL_ABSENT,
     BedNetcat,
-    ListenerCheck,
+    NcCell,
     NcImplementation,
-    assert_failed_as_recorded,
     assert_failed_as_the_pin,
-    available_rungs_of,
+    has_tool,
     implementation,
-    nc_host_id,
-    nc_implementation_id,
-    nc_listener_id,
-    nc_port_id,
-    working_checks,
+    nc_id,
 )
 from tests.conformance._roundtrip import MODE, PAYLOAD, assert_mode_landed, assert_roundtrip
 from tests.conformance._transfer import transfer_backend_of
@@ -111,6 +101,13 @@ pytestmark = [
     pytest.mark.conformance,
     pytest.mark.conformance_bed,
 ]
+
+
+def nc_contract(test: FunctionType) -> Callable[..., Any]:
+    """Parametrize *test* over the cells :data:`NC_CONTRACTS` gives it, as ``nc_cell``."""
+    cells = NC_CONTRACTS[test.__name__]()
+    return pytest.mark.parametrize("nc_cell", cells, ids=nc_id)(test)
+
 
 _PAYLOAD = "otto-nc-rung"
 
@@ -151,14 +148,13 @@ def _options(
 ) -> dict[str, dict[str, object]]:
     """``nc_options`` selecting *exec_name*, *ladder* pinned to *rung*, the other to its first.
 
-    The companion ladder is pinned to the first port strategy the host lists,
-    or the first listener check that works with *exec_name*, so a broken
+    The companion ladder is pinned to the first strategy the host lists, so a broken
     companion cannot fail a cell about the other ladder. With no *ladder*
     both are pinned to those firsts.
     """
     firsts = {
         PORT: BED_NETCAT[element].port[0],
-        LISTENER: _first_check(element, exec_name).name,
+        LISTENER: BED_NETCAT[element].first_listener,
     }
     pins: dict[str, object] = {PIN_OPTION[name]: first for name, first in firsts.items()}
     if ladder is not None:
@@ -240,7 +236,7 @@ def assert_listed_on_both_families(seen: dict[str, list[str]], label: str) -> No
 
 def assert_availability(table: dict[str, BedNetcat], element: str, available: frozenset[str]):
     """The host's available rungs are exactly the tools the table records for *element*."""
-    listed = available_rungs_of(table, element)
+    listed = table[element].tools
     assert available == listed, (
         f"{element}: the availability probe names rungs {sorted(available)} but the table "
         f"lists {sorted(listed)}; appeared: {sorted(available - listed)}, "
@@ -304,48 +300,44 @@ async def _pinned_transfer(
     label: str,
     ladder: str,
     rung: str,
-    expect: ListenerCheck | None,
+    listed: bool,
     source: Path,
     scratch: Path,
     retrieved_dir: Path,
     witness: tuple[Witness, dict[str, list[str]]] | None = None,
 ) -> None:
-    """Put (and, through a hop, get) with *ladder* pinned to *rung*, judged by *expect*.
+    """Put (and, through a hop, get) with *ladder* pinned to *rung*.
 
-    *expect* is None for a listed port strategy and for a working listener
-    check: the file moves and *rung* is what ran. A ``tool-absent`` state, or
-    an unlisted port strategy (*expect* with ``tool-absent``), fails as the
-    pin's tool failure; ``does-not-work`` fails as the row records.
+    Where the host's row lists it, the file moves and *rung* is what ran; else
+    both fail as the pin's tool failure.
     """
     remote = scratch / source.name
     tunnelled = host.hop is not None
     hook = witness[0] if witness is not None else None
 
     def judge(result, record, op: str) -> None:
-        if expect is None:
+        if listed:
             assert result.is_ok, f"{label}: {op} reported {result.status!r} -- {result.msg!r}"
             assert_ran_only(record, label, ladder, rung, op)
-        elif expect.state == DOES_NOT_WORK:
-            assert_failed_as_recorded(result, record[ladder], expect, label, rung, op)
         else:
             assert_failed_as_the_pin(result, record[ladder], label, ladder, rung, op)
 
     with recording_rungs(hook) as record:
         put = await host.put(source, scratch)
     judge(put, record, "put")
-    if expect is None:
+    if listed:
         landed = await _read_remote(host, remote, label)
         assert landed == _PAYLOAD, f"{label}: put landed {landed!r}"
     if not tunnelled:
         return
-    if expect is not None:
+    if not listed:
         seed = f"printf %s {_PAYLOAD} > {remote}"
         seeded = clean_labelled(await host.exec(seed), label, seed)
         assert seeded.retcode == 0, f"{label}: seeding {remote} failed: {seeded}"
     with recording_rungs(hook) as record:
         got = await host.get(remote, retrieved_dir)
     judge(got, record, "get")
-    if expect is None:
+    if listed:
         back = (retrieved_dir / source.name).read_text()
         assert back == _PAYLOAD, f"{label}: get brought back {back!r}"
 
@@ -362,9 +354,10 @@ def _local_files(tmp_path: Path, name: str) -> tuple[Path, Path]:
 # --- availability and identity ------------------------------------------------------
 
 
-@pytest.mark.parametrize("element", NC_HOST_CELLS, ids=nc_host_id)
-async def test_the_host_has_exactly_the_tools_the_table_records(element: str) -> None:
+@nc_contract
+async def test_the_host_has_exactly_the_tools_the_table_records(nc_cell: NcCell) -> None:
     """``available_rungs`` names exactly the port strategies and listener tools of the row."""
+    element = nc_cell.element
     bed_cell = nc_bed_cell(element)
     first = BED_NETCAT[element].implementations[0].exec_name
     async with bed_cell.open_host_with(_options(element, first)) as host:
@@ -372,16 +365,14 @@ async def test_the_host_has_exactly_the_tools_the_table_records(element: str) ->
     assert_availability(BED_NETCAT, element, available)
 
 
-@pytest.mark.parametrize("nc_impl", NC_IMPLEMENTATION_CELLS, ids=nc_implementation_id)
-async def test_each_netcat_name_resolves_to_the_recorded_implementation(
-    nc_impl: tuple[str, str],
-) -> None:
+@nc_contract
+async def test_each_netcat_name_resolves_to_the_recorded_implementation(nc_cell: NcCell) -> None:
     """``readlink -f "$(command -v <exec_name>)"`` prints the path the table records.
 
     On a BusyBox guest the applet's own banner must also report the version
     the image builder pins for it, which is the version the table shows.
     """
-    element, exec_name = nc_impl
+    element, exec_name = nc_cell.element, nc_cell.exec_name
     bed_cell = nc_bed_cell(element)
     version = BUSYBOX_GUEST_VERSIONS.get(element)
     async with bed_cell.open_host_with(_options(element, exec_name)) as host:
@@ -404,55 +395,53 @@ async def test_each_netcat_name_resolves_to_the_recorded_implementation(
 # --- each strategy, pinned --------------------------------------------------------
 
 
-@pytest.mark.parametrize("nc_port", NC_PORT_CELLS, ids=nc_port_id)
+@nc_contract
 async def test_each_port_strategy_runs_where_the_table_lists_it(
-    nc_port: tuple[str, str], tmp_path: Path, worker_id: str
+    nc_cell: NcCell, tmp_path: Path, worker_id: str
 ) -> None:
     """A listed port strategy moves a file and is the one that ran; an unlisted one fails, named."""
-    element, rung = nc_port
-    label = f"nc-port[{nc_port_id(nc_port)}]"
+    element, rung = nc_cell.element, nc_cell.tool
+    label = f"nc-port[{nc_id(nc_cell)}]"
     exec_name = BED_NETCAT[element].implementations[0].exec_name
     bed_cell = nc_bed_cell(element)
     scratch = _scratch(element, label)
     source, retrieved_dir = _local_files(tmp_path, remote_name(worker_id, f"ncport_{rung}"))
-    listed = rung in BED_NETCAT[element].port
-    expect = None if listed else ListenerCheck(state=TOOL_ABSENT)
+    listed = has_tool(nc_cell)
 
     async with bed_cell.open_host_with(_options(element, exec_name, PORT, rung)) as host:
         await _guard(host, bed_cell, element, exec_name)
         removals: list[tuple[CommandResult, str]] = []
         try:
-            await _pinned_transfer(host, label, PORT, rung, expect, source, scratch, retrieved_dir)
+            await _pinned_transfer(host, label, PORT, rung, listed, source, scratch, retrieved_dir)
         finally:
             await remove_keeping_value(host, f"rm -f {scratch / source.name}", removals)
     judge_removals(removals, label)
 
 
-@pytest.mark.parametrize("nc_listener", NC_LISTENER_CELLS, ids=nc_listener_id)
+@nc_contract
 async def test_each_listener_check_meets_each_implementation_as_the_table_records(
-    nc_listener: tuple[str, str, str], tmp_path: Path, worker_id: str
+    nc_cell: NcCell, tmp_path: Path, worker_id: str
 ) -> None:
-    """``works`` moves a file and is the check that ran; the other states fail as recorded.
+    """A listed check moves a file and is the one that ran; an unlisted one fails, named.
 
     For ``ncat`` the recorder also reads, once a check has counted the
     listener, that ``ss`` lists the port on both address families.
     """
-    element, exec_name, rung = nc_listener
-    label = f"nc-listener[{nc_listener_id(nc_listener)}]"
-    check = implementation(element, exec_name).listener[rung]
-    expect = None if check.state not in (TOOL_ABSENT, DOES_NOT_WORK) else check
+    element, exec_name, rung = nc_cell
+    label = f"nc-listener[{nc_id(nc_cell)}]"
+    listed = has_tool(nc_cell)
     bed_cell = nc_bed_cell(element)
     scratch = _scratch(element, label)
     tag = f"nclsn_{exec_name}_{rung}"
     source, retrieved_dir = _local_files(tmp_path, remote_name(worker_id, tag))
-    witness = _socket_shape_witness() if exec_name == "ncat" and expect is None else None
+    witness = _socket_shape_witness() if exec_name == "ncat" and listed else None
 
     async with bed_cell.open_host_with(_options(element, exec_name, LISTENER, rung)) as host:
         await _guard(host, bed_cell, element, exec_name)
         removals: list[tuple[CommandResult, str]] = []
         try:
             await _pinned_transfer(
-                host, label, LISTENER, rung, expect, source, scratch, retrieved_dir, witness
+                host, label, LISTENER, rung, listed, source, scratch, retrieved_dir, witness
             )
         finally:
             await remove_keeping_value(host, f"rm -f {scratch / source.name}", removals)
@@ -464,13 +453,13 @@ async def test_each_listener_check_meets_each_implementation_as_the_table_record
 # --- round trip per implementation ----------------------------------------------------
 
 
-@pytest.mark.parametrize("nc_impl", NC_IMPLEMENTATION_CELLS, ids=nc_implementation_id)
+@nc_contract
 async def test_each_implementation_round_trips_files_and_lands_the_mode(
-    nc_impl: tuple[str, str], tmp_path: Path, worker_id: str
+    nc_cell: NcCell, tmp_path: Path, worker_id: str
 ) -> None:
     """The tripwire payload, an empty file and one larger than a pipe come back byte for byte."""
-    element, exec_name = nc_impl
-    label = f"nc-roundtrip[{nc_implementation_id(nc_impl)}]"
+    element, exec_name = nc_cell.element, nc_cell.exec_name
+    label = f"nc-roundtrip[{nc_id(nc_cell)}]"
     bed_cell = nc_bed_cell(element)
     scratch = _scratch(element, label)
     files = {
@@ -506,10 +495,8 @@ def _lines_for_port(lines: list[str], port: int) -> list[str]:
     return [line for line in lines if re.search(rf" -l -p {port}( |$)", line)]
 
 
-@pytest.mark.parametrize("nc_impl", NC_IMPLEMENTATION_CELLS, ids=nc_implementation_id)
-async def test_the_orphan_probe_sees_a_listener_of_each_implementation(
-    nc_impl: tuple[str, str],
-) -> None:
+@nc_contract
+async def test_the_orphan_probe_sees_a_listener_of_each_implementation(nc_cell: NcCell) -> None:
     """A planted ``<exec_name> -l -p PORT`` is exactly one probe line, absent before and after.
 
     The bed hygiene check relies on this probe to find a listener a test left
@@ -530,8 +517,8 @@ async def test_the_orphan_probe_sees_a_listener_of_each_implementation(
     well as whatever the probe reports, so a probe that misses the listener
     does not leave it running.
     """
-    element, exec_name = nc_impl
-    label = f"nc-probe[{nc_implementation_id(nc_impl)}]"
+    element, exec_name = nc_cell.element, nc_cell.exec_name
+    label = f"nc-probe[{nc_id(nc_cell)}]"
     assert exec_name in NETCAT_EXEC_NAMES, f"{label}: the probe does not look for {exec_name!r}"
     bed_cell = nc_bed_cell(element)
 
@@ -561,9 +548,9 @@ async def test_the_orphan_probe_sees_a_listener_of_each_implementation(
             pid = lines[-1] if lines else ""
             assert planted.retcode == 0, f"{label}: planting the listener failed: {planted}"
             assert pid.isdigit(), f"{label}: planting the listener gave no pid: {planted}"
-            count = await _live_listener_count(backend, element, exec_name, port)
+            count = await _live_listener_count(backend, element, port)
             assert count == 1, (
-                f"{label}: the listener check '{_first_check(element, exec_name).name}' "
+                f"{label}: the listener check '{BED_NETCAT[element].first_listener}' "
                 f"counted {count} listener(s) on port {port}, not the one planted"
             )
             seen = _lines_for_port(await netcat_listeners(host, label), port)
@@ -587,22 +574,13 @@ async def test_the_orphan_probe_sees_a_listener_of_each_implementation(
         assert left == [], f"{label}: the killed listener on port {port} is still there: {left}"
 
 
-def _first_check(element: str, exec_name: str) -> ListenerRung:
-    """The first listener check the table says works with *exec_name* on *element*.
-
-    The one choice of it, for :func:`_options` and the probe cell; the rung is
-    the product's own (``_LISTENER_RUNGS``), not a second lookup of the ladder.
-    """
-    return nc_module._LISTENER_RUNGS[working_checks(implementation(element, exec_name))[0]]
-
-
-async def _live_listener_count(backend, element: str, exec_name: str, port: int) -> int | None:
+async def _live_listener_count(backend, element: str, port: int) -> int | None:
     """How many listeners the product's own listener check counts on *port*, once it sees one.
 
     Polled within the product's readiness bound, since a listener just
     spawned may not have bound yet; the last count read is returned.
     """
-    rung = _first_check(element, exec_name)
+    rung = nc_module._LISTENER_RUNGS[BED_NETCAT[element].first_listener]
     counted: list[int | None] = [None]
 
     async def bound() -> bool:
@@ -765,11 +743,12 @@ def assert_retried_as_measured(result, runs: int, label: str, op: str) -> None:
     )
 
 
-@pytest.mark.parametrize("element", NC_HOST_CELLS, ids=nc_host_id)
+@nc_contract
 async def test_a_netcat_that_does_not_exist_fails_put_and_get_with_its_status(
-    element: str, tmp_path: Path, worker_id: str
+    nc_cell: NcCell, tmp_path: Path, worker_id: str
 ) -> None:
     """Put and get name the missing netcat and its status, and run it as often as measured."""
+    element = nc_cell.element
     row = BED_NETCAT[element]
     status = row.missing_binary_status
     label = f"nc-missing[{element}]"
@@ -813,12 +792,11 @@ async def test_a_netcat_that_does_not_exist_fails_put_and_get_with_its_status(
 
 # --- positive controls: each assertion above can go red --------------------------
 
-_CONTROL_ELEMENTS = ["test2", "bb1350"]
 
-
-@pytest.mark.parametrize("element", _CONTROL_ELEMENTS)
-async def test_control_the_availability_check_fires_on_a_wrong_table(element: str) -> None:
+@pytest.mark.parametrize("nc_cell", [NcCell("test2"), NcCell("bb1350")], ids=nc_id)
+async def test_control_the_availability_check_fires_on_a_wrong_table(nc_cell: NcCell) -> None:
     """A table missing a rung the host has, or listing one it lacks, fails the check."""
+    element = nc_cell.element
     bed_cell = nc_bed_cell(element)
     first = BED_NETCAT[element].implementations[0].exec_name
     async with bed_cell.open_host_with(_options(element, first)) as host:
@@ -826,31 +804,15 @@ async def test_control_the_availability_check_fires_on_a_wrong_table(element: st
     assert_availability(BED_NETCAT, element, available)
 
     row = BED_NETCAT[element]
-    # The first port strategy is also a listener tool on both hosts, so it is
-    # dropped from both, as a host that lost the tool would be.
     gone = row.port[0]
-    without = tuple(
-        NcImplementation(
-            impl.exec_name,
-            impl.resolves_to,
-            impl.package,
-            {r: ListenerCheck(TOOL_ABSENT) if r == gone else c for r, c in impl.listener.items()},
-        )
-        for impl in row.implementations
-    )
-    removed = {
-        **BED_NETCAT,
-        element: dataclasses.replace(
-            row, port=tuple(r for r in row.port if r != gone), implementations=without
-        ),
-    }
+    removed = {**BED_NETCAT, element: dataclasses.replace(row, tools=row.tools - {gone})}
     with pytest.raises(AssertionError, match=f"appeared: \\['{gone}'\\]"):
         assert_availability(removed, element, available)
 
-    missing = [r for r in LADDERS[PORT] if r not in available_rungs_of(BED_NETCAT, element)]
+    missing = [rung for rung in LADDERS[PORT] if rung not in row.tools]
     # the GNU hosts have every rung, so the name added there is one no ladder holds
     unlisted = missing[0] if missing else "invented"
-    added = {**BED_NETCAT, element: dataclasses.replace(row, port=(*row.port, unlisted))}
+    added = {**BED_NETCAT, element: dataclasses.replace(row, tools=row.tools | {unlisted})}
     with pytest.raises(AssertionError, match=f"disappeared: \\['{unlisted}'\\]"):
         assert_availability(added, element, available)
 
@@ -863,7 +825,7 @@ async def test_control_the_identity_check_fires_on_a_wrong_path() -> None:
     async with bed_cell.open_host_with(_options(element, impl.exec_name)) as host:
         resolved = await _resolved_path(host, impl.exec_name, element)
     assert_identity(impl, element, resolved)
-    wrong = NcImplementation(impl.exec_name, "/usr/bin/nc.traditional", impl.package, impl.listener)
+    wrong = NcImplementation(impl.exec_name, "/usr/bin/nc.traditional", impl.package)
     with pytest.raises(AssertionError, match="measure the row again"):
         assert_identity(wrong, element, resolved)
 
@@ -928,21 +890,3 @@ async def test_control_the_missing_netcat_check_fires_on_the_wrong_report() -> N
     bare = f"'{_MISSING_NETCAT}' exited with status 127{tail}"
     with pytest.raises(AssertionError, match="lacks"):
         assert_missing_netcat_reported(Result(status=Status.Error, msg=bare), 127, "control", "put")
-
-
-async def test_control_the_does_not_work_check_fires_on_a_pass_or_another_failure() -> None:
-    """A pass, or a failure without the row's opening, fails the recorded-state check."""
-    check = ListenerCheck(
-        state=DOES_NOT_WORK,
-        reason="the check counts one socket per address family",
-        opens_with="Remote port",
-        issue="#1304",
-    )
-    shared = Result(status=Status.Error, msg="nc put to /tmp/f: Remote port 9001 is shared")
-    assert_failed_as_recorded(shared, ["ss"], check, "control", "ss", "put")
-    other = Result(status=Status.Error, msg="nc put to /tmp/f: remote readiness: not ready")
-    for result in (Result(status=Status.Success, msg=""), other):
-        with pytest.raises(AssertionError):
-            assert_failed_as_recorded(result, ["ss"], check, "control", "ss", "put")
-    with pytest.raises(AssertionError, match="but the rungs that ran were"):
-        assert_failed_as_recorded(shared, [], check, "control", "ss", "put")

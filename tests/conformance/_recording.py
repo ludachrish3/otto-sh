@@ -16,6 +16,7 @@ from tests._fixtures.support_matrix import SURFACES
 from tests.conformance._container_cells import BED_CONTAINER
 from tests.conformance._controls import control_surface_of_item, marks_a_positive_control
 from tests.conformance._expected import CONTRACT, CONTROL
+from tests.conformance._nc_rungs import NC_CONTRACTS, NETCAT
 from tests.conformance._observation import (
     FAILED,
     KNOWN,
@@ -70,6 +71,21 @@ def behaviour_of(node: pytest.Item) -> "tuple[str, str] | None":
     return None if row is None else (row.id, CONTRACT)
 
 
+def asked_of(node: pytest.Item, resolved: "ResolvedCell | None") -> "tuple[str, str, str] | None":
+    """The behaviour, the route and the item that *node*'s record names; ``None`` for a test that
+    leaves none.
+
+    A netcat check has no resolved cell: its own name is its route. The controls of that module
+    belong to no one check, so they leave none.
+    """
+    if contract_of(node.name) in NC_CONTRACTS:
+        return NETCAT, node.name, CONTRACT
+    asked = behaviour_of(node)
+    if resolved is None or asked is None:
+        return None
+    return asked[0], whole_key(route_taken(resolved)), asked[1]
+
+
 def _body_of(
     report: "pytest.TestReport", call: "pytest.CallInfo[None]"
 ) -> "tuple[str, list[str], dict[str, list[str]]]":
@@ -108,15 +124,17 @@ def record_phase(
 ) -> "Path | None":
     """Keep *report* and, at the call, what the body came to; at teardown write *item*'s record.
 
-    Nothing is written where the run names no directory, for an item with no cell, or for one that
-    no row names. Returns the path written.
+    Nothing is written where the run names no directory, or for an item that leaves no record
+    (:func:`asked_of`). Returns the path written.
     """
     reports = phase_reports(item)
     reports[report.when] = report
     if report.when == "call":
         item.stash[_BODY] = _body_of(report, call)
-    directory, asked = records_dir(), behaviour_of(item)
-    if report.when != "teardown" or directory is None or resolved is None or asked is None:
+    directory = records_dir()
+    if report.when != "teardown" or directory is None:
+        return None
+    if (asked := asked_of(item, resolved)) is None:
         return None
     setup = reports.get("setup")
     body, failed, left = item.stash.get(
@@ -131,8 +149,8 @@ def record_phase(
         Record(
             run=run_id(),
             behaviour=asked[0],
-            route=whole_key(route_taken(resolved)),
-            item=asked[1],
+            route=asked[1],
+            item=asked[2],
             body=body,
             failed=failed,
             left=left,

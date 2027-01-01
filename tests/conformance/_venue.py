@@ -19,6 +19,7 @@ from tests._ambient_env import ambient
 from tests._fixtures.bed_parts import unix_lab_elements
 
 if TYPE_CHECKING:
+    from tests.conformance._bed import BedCell
     from tests.conformance._resolved import ResolvedCell
 
 HERMETIC = "hermetic"
@@ -122,7 +123,7 @@ def part_of_element(element: str) -> str:
     return UNIX if element in unix_lab_elements() else GUESTS
 
 
-def part_of_cell(resolved: "ResolvedCell") -> str:
+def part_of_cell(resolved: "ResolvedCell | BedCell") -> str:
     """The part that owns a cell: the one that owns the element whose host it reaches.
 
     A container cell is its parent's (``ResolvedCell.host_element``), and so is the chrooted

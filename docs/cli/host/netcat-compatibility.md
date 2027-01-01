@@ -18,10 +18,8 @@ Everything below comes from the test bed.
 
 A listener check **works** with a netcat when otto moved a file with that
 check pinned, in the test bed's gate lane. **Tool absent** means the host
-does not have the tool the check runs, so pinning it fails. **Does not
-work** means the tool is there and the check fails with that netcat; the
-cell gives the reason and the issue that tracks it. A port strategy that a
-host can run was likewise used to find a port and move a file.
+does not have the tool the check runs, so pinning it fails. A port strategy
+that a host can run was likewise used to find a port and move a file.
 
 A direct get runs neither ladder. The host sends the file to otto, so there
 is no port to find and no listener to check. The listener columns therefore

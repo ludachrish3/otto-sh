@@ -3,8 +3,8 @@
 A record says what happened in the item's body, in its frame check and in its setup or
 clean-up, each apart, so that none can hide another. It is made from pytest's own reports once
 the item is over (``_recording.py``), never by a test, and it judges nothing: what the route
-promises is ``tests/conformance/expected.toml``'s, and ``scripts/conformance_results.py`` holds
-the one to the other.
+promises is in ``tests/conformance/expected.toml``, or for netcat in ``_nc_rungs.py``, and
+``scripts/conformance_results.py`` holds the one to the other.
 
 Records are written only where ``OTTO_CONFORMANCE_OBSERVATIONS`` names a directory. This module
 imports no pytest, so the code that only reads records needs none.
@@ -50,7 +50,7 @@ class Record:
 
     behaviour: str
     route: str
-    """The whole key (``otto.testing.route.whole_key``)."""
+    """The whole key (``otto.testing.route.whole_key``); of netcat, the name of the check."""
 
     item: str
     """``contract``, or ``control`` for the positive control beside it."""
