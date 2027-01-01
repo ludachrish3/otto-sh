@@ -1,0 +1,14 @@
+# Findability tasks whose first answer is an `architecture/` page.
+# The rules for a task are in README.md beside this file.
+
+[[task]]
+id = "tried-on-busybox"
+ask = "We run embedded gear with BusyBox 1.28. Has anybody actually tried otto's commands and file copies on something like that, and how did it go?"
+answers = ["architecture/support-matrix"]
+source = "#2516: the maintainer could not find the page, by search or in the navigation"
+
+[[task]]
+id = "conformance-outcome"
+ask = "I heard that otto has a conformance suite. Where do I see how each kind of machine did in it?"
+answers = ["architecture/support-matrix"]
+source = "#2516: the maintainer searched for the conformance table and found only kernel coverage and the reservation backends; the question keeps the searched word"

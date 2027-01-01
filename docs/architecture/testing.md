@@ -457,11 +457,14 @@ the guard has stopped discriminating instead of passing quietly.
 
 ## The host-contract conformance lane
 
+The results on the bed, per kind of host, are on
+{doc}`Host conformance results </architecture/support-matrix>`; this section is about
+the tests.
+
 `tests/conformance/` asserts otto's *host contracts* — the promises that
 hold for every host, whatever userland it runs and whatever terminal and
-transfer backend reaches it. Seven contracts today, across exec, transfer and
-timeout: an exit code reaches the caller unchanged, output carries nothing
-the shell added, a failing command in a sequence is not reported as success,
+transfer backend reaches it. Some of them: an exit code reaches the caller
+unchanged, output carries nothing the shell added, a failing command in a sequence is not reported as success,
 put/get round-trips bytes, `put` lands the documented mode on the host, a
 transfer's progress events track the bytes in both directions, and a command
 over its budget comes back the documented way (a `CommandResult` with
@@ -471,12 +474,9 @@ Each contract runs against a **resolved cell** — a `(host, term, transfer)`
 triple the suite can actually stand up, the same cell vocabulary
 `tests/_fixtures/profiles.py` uses above. Every contract also ships a
 positive control, parametrized over the same cells and inheriting the same
-domain, so a drawn cell carries **fourteen items**: seven contracts and seven
-controls. Fourteen times the cells a run draws is the lane's size, less
-whatever a contract's own applicable domain excludes — 112 tests in the
-hermetic venue at its default, and 654 on the bed with every cell selected,
-plus the three bed-opener witness items, which name their own cells rather
-than taking the draw.
+domain, so a drawn cell carries the contracts that apply to it and a control
+for each. The bed-opener witness items name their own cells rather than
+taking the draw.
 
 The otto_kmodcov toolchain proofs keep a sibling of the host support matrix with
 the same rules — only a run writes a verdict, every verdict carries provenance,
@@ -525,7 +525,7 @@ venue's cells:
   `bash --norc --noprofile` by name), so shell-*dialect* behaviour on a
   BusyBox userland is not measured here — that belongs to the bed venue's
   real guests. Its space is 8 cells and the default budget is 8, so the lane
-  is exhaustive by arithmetic: 112 tests. This is what `make conformance`
+  is exhaustive by arithmetic. This is what `make conformance`
   runs and what the nightly CI job runs.
 - **Bed (`OTTO_CONFORMANCE_BED=1`).** Real hardware, built from the bed's own
   lab data by `tests/conformance/_bed.py`: the Unix VMs across
