@@ -716,6 +716,7 @@ def _scratch(
     head_gate_scope: "str | None" = None,
     head_files: "dict[str, str] | None" = None,
     base_table: str = _HOSTED_TABLE,
+    base_gate_scope: str = _GATE_SCOPE,
     head_edits_src: bool = True,
 ) -> "tuple[Path, str, str]":
     """A checkout whose base holds the scripts and a table that hosts one lane, and a head on it.
@@ -731,7 +732,7 @@ def _scratch(
         ignore=shutil.ignore_patterns("__pycache__", "*.pyc"),
         dirs_exist_ok=True,
     )
-    _write(repo, "scripts/gate_scope.py", _with_table(_GATE_SCOPE, base_table))
+    _write(repo, "scripts/gate_scope.py", _with_table(base_gate_scope, base_table))
     if base_hosted is None:
         (repo / "scripts" / "bed" / "hosted.py").unlink()
     else:
@@ -1393,6 +1394,32 @@ def test_the_range_step_gives_the_main_commit_the_run_was_merged_with_as_trusted
     pushed = {"github.event_name": "push", "github.event.before": base, "github.sha": head}
     done, out = _run_steps("budget-scope", tmp_path, repo, pushed)
     assert (out["base"], out["trusted"]) == (base, base)
+
+
+def test_a_branch_older_than_an_option_the_workflow_passes_is_asked_through_the_merges_script(
+    tmp_path,
+):
+    """The workflow file is the merge commit's, so the script it passes options to must be too.
+
+    The head's own copy does not know ``--budget-every-python`` and would refuse it.
+    """
+    delta = (
+        "from pathlib import Path\n\nAPPROVALS_PATH = Path('approvals.json')\n"
+        "if __name__ == '__main__':\n    print('v0.1.0')\n"
+    )
+    option = '"--budget-every-python",\n        action'
+    assert _GATE_SCOPE.count(option) == 1
+    repo, base, head, trusted = _older_branch(
+        tmp_path,
+        base_gate_scope=_GATE_SCOPE.replace(option, '"--a-former-option",\n        action'),
+        head_files={"scripts/import_budget_delta.py": delta},
+    )
+    merged = _merged(repo, trusted, head)
+    _git(repo, "checkout", "-q", "--detach", merged)  # what actions/checkout leaves
+    done, out = _run_steps("budget-scope", tmp_path, repo, _pull_request(trusted, head, merged))
+    assert [step.returncode for step in done] == [0, 0], done[-1].stderr
+    assert (out["base"], out["head"]) == (base, head)
+    assert (out["run"], out["every_python"], out["tag"]) == ("true", "false", "v0.1.0")
 
 
 def test_main_moved_after_the_last_push_of_the_pull_request_needs_the_lane(tmp_path):
