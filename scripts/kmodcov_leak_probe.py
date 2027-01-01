@@ -8,7 +8,6 @@ import asyncio
 import json
 import re
 import sys
-import time
 from pathlib import Path
 
 sys.path[:0] = [str(Path(__file__).resolve().parents[1]), str(Path(__file__).parent)]
@@ -16,7 +15,6 @@ sys.path[:0] = [str(Path(__file__).resolve().parents[1]), str(Path(__file__).par
 import kmodcov_runner_probe as probe  # noqa: E402
 
 LEAKS = "/sys/kernel/debug/kmemleak"
-AT = [6, 12, 18, 30, 60, 90]
 FOUND = re.compile(r'unreferenced object (0x[0-9a-f]+) \(size (\d+)\):\s+comm "([^"]*)", pid (\d+), jiffies (\d+)')
 
 
@@ -24,21 +22,23 @@ async def _series(session, rows: list, tag: dict) -> None:
     async def sh(command: str) -> str:
         return await session.run(f"{command}; echo KL_$((40 + 2))_END", "KL_42_END", 600)
 
-    async def look(at: str) -> None:
-        text = await sh(f"echo scan > {LEAKS}; echo UP=$(cut -d' ' -f1 /proc/uptime); cat {LEAKS}")
-        up = re.search(r"^UP=([\d.]+)", text, re.MULTILINE)
-        rows.append({**tag, "at": at, "up": up and up.group(1), "objects": FOUND.findall(text)})
+    async def listed(at: str) -> None:
+        text = await sh(f"cat {LEAKS}; echo RC=$?")
+        rows.append({**tag, "at": at, "read": "RC=0" in text, "objects": FOUND.findall(text)})
 
+    # As the lane does it, except for who waits: a process of the guest, which ends just before
+    # the second scan, or nobody in the guest.
     await sh(probe.FORK)
-    began = time.monotonic()
-    await look("0")
-    for at in AT:
-        await asyncio.sleep(max(0.0, began + at - time.monotonic()))
-        await look(str(at))
-    # Work on both processors: whatever only waits for one of them to do something goes now.
-    await sh(f"({probe.CPU}) & ({probe.CPU}) & ({probe.CPU}) & wait; {probe.FORK}")
-    await look("after work 1")
-    await look("after work 2")
+    await sh(f"echo scan > {LEAKS}")
+    if tag["waits"] == "guest":
+        await sh("sleep 6")
+    else:
+        await asyncio.sleep(6)
+    await sh(f"echo scan > {LEAKS}")
+    await listed("second scan")
+    await asyncio.sleep(2)
+    await sh(f"echo scan > {LEAKS}")
+    await listed("third scan, 2 s later")
 
 
 def _watch(rows: list, boot: int, accel: str):
@@ -49,13 +49,15 @@ def _watch(rows: list, boot: int, accel: str):
         await session.open(60)
         try:
             await session.run(
-                "mount -t debugfs none /sys/kernel/debug; echo scan=off > "
-                f"{LEAKS}; echo MT_$((40 + 2))_END",
+                "mount -t debugfs none /sys/kernel/debug; "
+                "echo MT_$((40 + 2))_END",
                 "MT_42_END",
                 60,
             )
-            for n in range(1, 4):
-                await _series(session, rows, {"accel": accel, "boot": boot, "series": n})
+            for n in range(1, 9):
+                for waits in ("guest", "host"):
+                    tag = {"accel": accel, "boot": boot, "series": n, "waits": waits}
+                    await _series(session, rows, tag)
         finally:
             await session.close()
 
