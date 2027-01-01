@@ -1,0 +1,40 @@
+# THROWAWAY measurement for the kernel-coverage nightly job. Never merged.
+name: kmodcov measure
+on:
+  push:
+    branches: [kmodcov-measure-1972]
+permissions:
+  contents: read
+concurrency:
+  group: kmodcov-measure
+  cancel-in-progress: true
+jobs:
+  boots:
+    strategy:
+      fail-fast: false
+      max-parallel: 6
+      matrix:
+        accel: [kvm, tcg]
+        kernel: [kg2616-64, kg2616-32, kg2625-64, kg2625-32, kg2632-64, kg313-64, kg44-64, kg54-64, kg515-64, kg515-32, kg617-64]
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: astral-sh/setup-uv@v10.4.2
+        with:
+          enable-cache: false
+      - name: The machine
+        run: |
+          nproc; free -m; df -h /; lscpu | grep -iE 'model name|virtual|hypervisor'; uname -r
+          ls -l /dev/kvm || echo "no /dev/kvm"
+          sudo chmod 666 /dev/kvm || true
+      - run: scripts/ci_apt_install.sh --no-install-recommends qemu-system-x86
+      - run: qemu-system-x86_64 --version; uv sync --quiet
+      - name: Boot
+        run: uv run python scripts/kmodcov_runner_probe.py --kernel ${{ matrix.kernel }} --accel ${{ matrix.accel }} --boots ${{ matrix.accel == 'kvm' && 10 || 2 }} --out "$RUNNER_TEMP/out"
+      - if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: boots-${{ matrix.kernel }}-${{ matrix.accel }}
+          path: ${{ runner.temp }}/out
+          retention-days: 7
