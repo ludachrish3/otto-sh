@@ -45,6 +45,12 @@ and the reference can link them. The public names are on :doc:`/api/utils`.
 
 .. autofunction:: otto.utils.wait_for_async
 
+.. autofunction:: otto.utils.suspended_alarm
+
+.. autofunction:: otto.utils.nested_alarm
+
+.. autofunction:: otto.utils.env_seconds
+
 .. autodata:: otto.utils.DRY_RUN_HEADLINE
 
 .. autodata:: otto.utils.DRY_RUN_HEADLINE_PROBED
