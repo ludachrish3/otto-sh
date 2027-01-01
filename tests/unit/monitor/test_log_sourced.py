@@ -1,10 +1,10 @@
 """Log-sourced parsers: timestamp parsing, high-water dedup, CSV metrics."""
 
-import calendar
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timedelta, timezone, tzinfo
 
 import pytest
 
+from otto.monitor import log_sourced
 from otto.monitor.log_sourced import (
     CsvMetricParser,
     HighWaterMark,
@@ -15,6 +15,21 @@ from otto.monitor.log_sourced import (
 from otto.monitor.parsers import LogEvent, ParseContext
 
 T0 = datetime(2026, 7, 4, 12, 0, 0, tzinfo=timezone.utc)
+
+
+def _utc(*fields: int) -> datetime:
+    return datetime(*fields, tzinfo=timezone.utc)
+
+
+def _at(monkeypatch: pytest.MonkeyPatch, now: datetime) -> None:
+    """Let the parsers run at *now*: a date without a year gets one from the clock."""
+
+    class _FixedClock(datetime):
+        @classmethod
+        def now(cls, tz: "tzinfo | None" = None) -> "_FixedClock":
+            return cls.fromtimestamp(now.timestamp(), tz=tz)
+
+    monkeypatch.setattr(log_sourced, "datetime", _FixedClock)
 
 
 class TestParseTimestamp:
@@ -36,20 +51,27 @@ class TestParseTimestamp:
     def test_strptime_format(self) -> None:
         assert parse_timestamp("2026/07/04 12:00:00", "%Y/%m/%d %H:%M:%S") == T0
 
-    def test_strptime_without_year_gets_current_utc_year(self) -> None:
-        parsed = parse_timestamp("Jul  4 12:00:00", "%b %d %H:%M:%S")
-        assert parsed is not None
-        assert parsed.year == datetime.now(tz=timezone.utc).year
-        assert (parsed.month, parsed.day, parsed.hour) == (7, 4, 12)
-
-    def test_leap_day_with_yearless_format(self) -> None:
-        parsed = parse_timestamp("Feb 29 06:00:00", "%b %d %H:%M:%S")
-        if calendar.isleap(datetime.now(tz=timezone.utc).year):
-            assert parsed is not None
-            assert (parsed.month, parsed.day) == (2, 29)
-        else:
-            # Feb 29 doesn't exist this year — the ambiguous row is dropped.
-            assert parsed is None
+    @pytest.mark.parametrize(
+        ("now", "text", "expected"),
+        [
+            (_utc(2026, 8, 1), "Jul  4 12:00:00", T0),
+            (T0, "Jul  4 12:00:00", T0),
+            # up to two days ahead is a clock that differs, more is a line of the year before
+            (T0 - timedelta(days=2), "Jul  4 12:00:00", T0),
+            (T0 - timedelta(days=2, seconds=1), "Jul  4 12:00:00", _utc(2025, 7, 4, 12)),
+            (_utc(2027, 1, 1), "Jul  4 12:00:00", T0),
+            (_utc(2027, 1, 1, 0, 10), "Dec 31 23:59:00", _utc(2026, 12, 31, 23, 59)),
+            # a leap day only in a year that has one
+            (_utc(2028, 3, 1), "Feb 29 06:00:00", _utc(2028, 2, 29, 6)),
+            (_utc(2027, 3, 1), "Feb 29 06:00:00", None),
+            (_utc(2028, 1, 1), "Feb 29 06:00:00", None),
+        ],
+    )
+    def test_a_date_without_a_year_is_the_latest_one_that_is_not_in_the_future(
+        self, monkeypatch: pytest.MonkeyPatch, now: datetime, text: str, expected: "datetime | None"
+    ) -> None:
+        _at(monkeypatch, now)
+        assert parse_timestamp(text, "%b %d %H:%M:%S") == expected
 
     def test_garbage_is_none(self) -> None:
         assert parse_timestamp("not a time") is None
@@ -58,27 +80,6 @@ class TestParseTimestamp:
         # %c carries its own year, colliding with the injected %Y at
         # regex-compile time — must degrade to None, never raise.
         assert parse_timestamp("Sun Jul  4 12:00:00 2026", "%c") is None
-
-    def test_yearless_format_never_lands_more_than_two_days_future(self) -> None:
-        """Rollover guard invariant: a "Dec 31" line read just after New Year would,
-        without the guard, parse to ~a year in the future via the injected current
-        year. No matter what day-of-year is fed in, the guard must pull the result
-        back within 2 days of now — deterministic, no clock mocking needed."""
-        now = datetime.now(tz=timezone.utc)
-        future = now + timedelta(days=30)
-        text = future.strftime("%b %d %H:%M:%S")
-        parsed = parse_timestamp(text, "%b %d %H:%M:%S")
-        assert parsed is not None
-        assert parsed - now <= timedelta(days=2)
-
-    def test_yearless_format_today_parses_fresh_with_current_year(self) -> None:
-        """The common case (no rollover in play) is untouched by the guard."""
-        now = datetime.now(tz=timezone.utc)
-        text = now.strftime("%b %d %H:%M:%S")
-        parsed = parse_timestamp(text, "%b %d %H:%M:%S")
-        assert parsed is not None
-        assert parsed.year == now.year
-        assert abs((parsed - now).total_seconds()) < timedelta(days=1).total_seconds()
 
 
 class TestHighWaterMark:
@@ -187,7 +188,8 @@ class TestRegexLogEventParser:
             "third"
         ]
 
-    def test_strptime_ts_format(self) -> None:
+    def test_strptime_ts_format(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        _at(monkeypatch, _utc(2026, 8, 1))
         p = RegexLogEventParser(
             "tail -n 200 /var/log/messages",
             pattern=r"^(?P<ts>\w+ +\d+ [\d:]+) (?P<message>.*)$",
@@ -197,7 +199,7 @@ class TestRegexLogEventParser:
         )
         tick = p.parse_tick("Jul  4 12:00:00 classic syslog body\n", ctx=ParseContext())
         assert len(tick.events) == 1
-        assert tick.events[0].ts.year == datetime.now(tz=timezone.utc).year
+        assert tick.events[0].ts == T0
 
     def test_unparsable_timestamp_skips_line(self) -> None:
         tick = _syslog().parse_tick("garbage vm1 a: hi\n", ctx=ParseContext())
