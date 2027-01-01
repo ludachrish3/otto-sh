@@ -126,7 +126,7 @@ def test_a_part_needs_the_bed_venue(monkeypatch) -> None:
 
 
 def test_the_unix_part_owns_exactly_the_unix_labs_hosts() -> None:
-    """test1, test2 and test3 are unix; test4 and every guest are guests.
+    """test1, test2 and test3 are unix; every other host of the lab file is guests.
 
     Compared with the lab file read here, not with a list: a host that joins the unix lab
     changes its part with no edit to the suite.

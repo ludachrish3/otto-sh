@@ -132,11 +132,16 @@ BED_LABS: list[str] = ["unix", "busybox", "embedded"]
 # crossed through `unix`, its guests never.
 LABS_NOT_CROSSED: frozenset[str] = frozenset({"chaos", "kmodcov", "modules"})
 
+# The hosts of the crossed labs that no contract runs on. A lab lists what a run needs to have
+# up, and some of its hosts are only the way to others: `test4` is the hop of the Zephyr guests
+# and of `ubu2404`. It is one more Ubuntu VM like test1 to test3, which keep each kind of
+# promise it had; sudo's refusal is the one that a single host keeps, test2.
+HOPS_ONLY: frozenset[str] = frozenset({"test4"})
+
 # The bed's sudo facts, per (element, login), from the guests' provisioning
 # (`sudo` in scripts/bed/hosts.json, applied by scripts/bed/provision/base.sh): `test` is a password
 # sudoer on test1 (sudo's default timestamp) and on test3 (asked every time,
-# `timestamp_timeout=0`), and no sudoer on test2 or on test4 (the VM the
-# bed names `zephyr`, whose `sudo` is empty), where sudo
+# `timestamp_timeout=0`), and no sudoer on test2, where sudo
 # still asks its password before refusing; `vagrant` is NOPASSWD on every
 # guest, because Vagrant itself needs that. Every su host logs in as root and
 # needs no row. The one table the base cells and the proxied leg
@@ -151,15 +156,13 @@ LABS_NOT_CROSSED: frozenset[str] = frozenset({"chaos", "kmodcov", "modules"})
 # in the term's session the same way on every term, ssh and telnet already
 # reach it on the same guests, and a console leg would only add items to the
 # one exclusive console lock (tests/conformance/_console_safety.py).
-_REFUSED = SudoFact(asks_password=True, may_sudo=False, keeps_timestamp=True)
 BED_SUDO: "dict[tuple[str, str], SudoFact]" = {
     ("test1", "test"): SudoFact(asks_password=True, may_sudo=True, keeps_timestamp=True),
-    ("test2", "test"): _REFUSED,
+    ("test2", "test"): SudoFact(asks_password=True, may_sudo=False, keeps_timestamp=True),
     ("test3", "test"): SudoFact(asks_password=True, may_sudo=True, keeps_timestamp=False),
-    ("test4", "test"): _REFUSED,
     **{
         (element, "vagrant"): SudoFact(asks_password=False, may_sudo=True, keeps_timestamp=True)
-        for element in ("test1", "test2", "test3", "test4")
+        for element in ("test1", "test2", "test3")
     },
 }
 
@@ -295,7 +298,7 @@ def build_bed_host(
       host's term menu ['telnet']``, and ``{"transfer": "scp"}`` on
       ``zephyr37_fat`` raises the transfer analogue.
     - that check cannot see a pin that is wrong but IN the menu -- passing
-      ``host.valid_terms[0]`` for every cell would satisfy it on all 55 --
+      ``host.valid_terms[0]`` for every cell would satisfy it on every one --
       so the built host is asked what pair it came out with and compared
       against the cell's. ``tests/unit/test_conformance_bed.py`` runs that
       comparison over the whole space with no bed.
@@ -609,7 +612,7 @@ def _opener_for(
     order the sampler drew them. The host is entered as a context manager so
     its transports are closed even when the probe below raises.
 
-    THE LAB CONTEXT WRAPS THE WHOLE OPEN, and 23 of the 55 cells cannot open
+    THE LAB CONTEXT WRAPS THE WHOLE OPEN, and 23 of the 47 cells cannot open
     without it (20 declare a hop; ``test2``'s 3 console cells name a console
     server, which otto resolves through the same lab lookup). A host
     `create_host_from_dict` builds from one lab entry has no `_lab`
@@ -766,6 +769,7 @@ def bed_route_facts(cells: "Sequence[Cell]") -> "dict[Cell, RouteFacts]":
 def bed_topology() -> "list[BedCell]":
     """Every bed cell the lab data permits, in :func:`bed_space`'s order, with no evidence read.
 
+    Of the hosts of :data:`BED_LABS`, all but those of :data:`HOPS_ONLY`.
     De-duplicated across labs, first appearance winning; :func:`bed_space`
     gives the measurements behind the order and the de-duplication.
     """
@@ -774,7 +778,7 @@ def bed_topology() -> "list[BedCell]":
     cells: list[BedCell] = []
     for lab in BED_LABS:
         for cell in axis_space(lab, BED_TECH):
-            if cell in seen:
+            if cell in seen or cell.element in HOPS_ONLY:
                 continue
             seen.add(cell)
             if cell.element not in kinds:
@@ -860,25 +864,26 @@ def bed_space() -> "list[ResolvedCell]":
     DE-DUPLICATED ACROSS LABS, first appearance winning, and this fires today
     rather than being defensive: ``test1`` declares membership in BOTH
     ``unix`` and ``busybox`` (measured, ``lab.json``), so the raw
-    concatenation is 63 cells of which 8 are ``test1``'s, listed twice. A
+    concatenation has ``test1``'s 8 cells twice. A
     duplicate is not cosmetic here. :func:`tests.conformance._sample.draw`
     samples without replacement and keys its rank on the cell's LABEL, so two
     identical cells get identical ranks and take two of the budget's slots
     between them -- one contract asserted twice while another goes unasserted,
     with the run's own ``drew N of M`` line still reading correctly. They
-    would also collide as pytest parametrization ids. 63 raw, 55 after.
+    would also collide as pytest parametrization ids.
 
-    Exclusions: none here. Every cell the lab data permits is offered -- and
-    the spec's rule is that a cell the venue cannot build leaves the SPACE,
-    never that it is drawn and skipped. The one pair otto refuses to build,
+    Exclusions: the hosts of :data:`HOPS_ONLY`, and no cell of any other
+    host. Every cell the lab data permits those is offered -- and the spec's
+    rule is that a cell the venue cannot build leaves the SPACE, never that
+    it is drawn and skipped. The one pair otto refuses to build,
     ``console`` x ``nc`` (a single-client console cannot host nc's second
     session), never reaches this function: ``axis_space`` crosses the
     transfer menu otto resolves from on each term, and on ``console`` that
     menu has no ``nc``. The console-safety decision was the one place an
     exclusion might have landed, and it went the other way: the eleven
     single-client console cells are SERIALIZED rather than dropped
-    (``tests/conformance/_console_safety.py`` argues why), so the space is all
-    55 and the docs page has no exclusion to state.
+    (``tests/conformance/_console_safety.py`` argues why)
+    and stay in the space.
 
     Nor is a cell that has NOWHERE TO PUT A FILE an exclusion from here. The
     three guests declaring ``filesystem: "none"`` carry
@@ -902,8 +907,8 @@ def bed_space() -> "list[ResolvedCell]":
         if cell.element not in words:
             # Per ELEMENT because the QUESTION is per element --
             # `bed_scratch_dir` and `bed_vocabulary` take no cell, and
-            # their docstrings give the measurement. 16 host builds at
-            # resolve time rather than 55.
+            # their docstrings give the measurement. One host build for each
+            # at resolve time rather than one for each cell.
             scratch[cell.element] = bed_scratch_dir(cell.element)
             words[cell.element] = bed_vocabulary(cell.element)
             # The family and the login's proxy chain are facts of the lab

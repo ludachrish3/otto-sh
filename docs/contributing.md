@@ -1806,7 +1806,7 @@ placed once, by one function (`part_of_item` in `tests/conformance/conftest.py`)
 
 | Item | Part |
 |---|---|
-| a cell | the part of the cell's element: `unix` for a host of the lab file's `unix` lab (`test1`, `test2`, `test3`), `guests` for every other (`test4` and `ubu2404` too) |
+| a cell | the part of the cell's element: `unix` for a host of the lab file's `unix` lab (`test1`, `test2`, `test3`), `guests` for every other (`ubu2404` too). `test4` has no cell: it is only the hop of the Zephyr guests and of `ubu2404` (`HOPS_ONLY` in `tests/conformance/_bed.py`) |
 | a leg of a cell (proxied, chained, own-credential) | its base cell's |
 | a container cell, and the cell of the ftp server confined to one directory | its parent's: `alpine320-on-test3` and `centos7-on-test1` are `unix` |
 | a netcat contract cell | the part of the element it names |

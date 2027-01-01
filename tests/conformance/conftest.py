@@ -330,7 +330,7 @@ def pytest_generate_tests(metafunc):
     set is to mark the item SKIPPED, which would put back exactly the silent
     green this whole venue is built against -- and the failure would be
     invisible in a report that already contains the draw line. Unreachable
-    from real data (of the 55 bed cells, 3 are outside the transfer domain and
+    from real data (of the 47 bed cells, 3 are outside the transfer domain and
     7 outside the timeout one; 0 of the 8 hermetic cells is outside either, and
     the application-shell domain keeps the loopback cells of every hermetic
     draw that holds one), so
@@ -525,7 +525,7 @@ def _single_client_console(request: pytest.FixtureRequest, _shared_cpu_family: N
     every contract here opens and closes inside the body, well within it.
 
     A no-op for every other cell. That is the whole point of a lock rather than
-    an ``-n0`` lane: the bed venue's 55 cells include 11 single-client console
+    an ``-n0`` lane: the bed venue's 47 cells include 11 single-client console
     ones, and only those eleven pay for the serialization. Full one-group
     serialization of the bed measured >450s against the Makefile's 240s cap
     (``tests/integration/host/conftest.py``'s grouping note), which is the

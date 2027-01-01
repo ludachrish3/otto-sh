@@ -19,15 +19,10 @@ from tests.conformance._venue import BED
 # Cheap enough to sit on the collection path of every path-less run in the
 # suite: measured at 0.01s for the hermetic venue's 8 cells, because
 # `_cells.resolve_space` deliberately starts no daemon and fetches nothing at
-# resolve time. The BED venue's 55 cells resolve in 0.018s once imported
-# (re-measured after the console rows; 0.06s cold and 0.011s warm when the
-# space was 51) — RE-MEASURED, and the host-build count in this comment was
-# wrong before: it is 65 builds through otto's factory over 16 distinct
-# elements, not nineteen. Three questions are asked per element (its kind, its
-# scratch directory and its vocabulary, each of which builds the host to read
-# otto's answer) on top of the menus `axis_space` reads per lab, and `test1`
-# is crossed under two labs. A cell's route adds one build per element and term
-# (23, 0.07s: `_bed.bed_route_facts`). That cost is paid only under
+# resolve time. The BED venue's 47 cells take 0.2s, most of it otto's
+# factory: each of the 15 elements is built for its axes and for its scratch
+# directory, and each of their terms for its route
+# (`_bed.bed_route_facts`). That cost is paid only under
 # `OTTO_CONFORMANCE_BED=1`, which no default lane sets.
 _SPACE = resolve_space()
 

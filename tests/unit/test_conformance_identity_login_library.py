@@ -190,7 +190,6 @@ def test_the_bed_s_cells_are_the_unix_guests_over_ssh_and_telnet():
     assert len(boards) == 7
     assert found == {
         **{(guest, term): made for guest in ("test1", "test2", "test3") for term in _TERMS},
-        **{("test4", term): [*made[:2], made[-1]] for term in _TERMS},
         **{board: [("", "login")] for board in boards},
     }
 
@@ -840,7 +839,7 @@ def test_every_login_the_item_could_make_on_the_bed_is_found_again_from_its_argu
     monkeypatch.setattr(_bed, "bed_space", lambda: space)
     within = [cell for cell in space if _made(cell)]
     unix = {cell.cell.element for cell in within if cell.kind != _bed.BED_ZEPHYR}
-    assert unix == {"test1", "test2", "test3", "test4"}
+    assert unix == {"test1", "test2", "test3"}
     assert unix != {cell.cell.element for cell in within}
     assert len(within) > len(project(within))
     for cell in within:
@@ -854,8 +853,29 @@ def test_every_login_the_item_could_make_on_the_bed_is_found_again_from_its_argu
             assert facts == (login.cell.cell, login.cell.leg, login.cell.login, login.cell.hops)
 
 
-def test_a_cell_or_a_leg_the_bed_has_not_is_refused():
-    guest = next(cell for cell in bed_space() if cell.cell.element == "test4")
+def _first_of_test1() -> ResolvedCell:
+    return next(cell for cell in _bed.bed_space() if cell.cell.element == "test1")
+
+
+def test_a_cell_or_a_leg_the_bed_has_not_is_refused(monkeypatch):
+    """A host whose lab entry declares no user reached through a proxy has a proxied leg and no
+    chained one, and every other user and login is as it was. Every unix host of the bed declares
+    such a user, so here each is without."""
+    usual = _first_of_test1()
+    entry_of = _bed.host_data
+
+    def without_proxy_users(element: str, tech: str) -> dict:
+        entry = dict(entry_of(element, tech))
+        return entry | {"creds": [one for one in entry.get("creds", ()) if "proxy" not in one]}
+
+    monkeypatch.setattr(_bed, "host_data", without_proxy_users)
+    space = bed_space()
+    monkeypatch.setattr(_bed, "bed_space", lambda: space)
+    guest = _first_of_test1()
+    for now, before in ((guest, usual), (leg_of(guest, PROXIED), leg_of(usual, PROXIED))):
+        assert now.targets == tuple(one for one in before.targets if one.via is None)
+        assert now.targets != before.targets
+    assert [*_made(guest)] == [_REFUSED, _ON_PROXIED, _IN_BLOCK]
     where = (guest.cell.element, guest.cell.term, guest.cell.transfer)
     assert leg_of(guest, CHAINED) is None
     with pytest.raises(ValueError, match="has no leg 'chained'"):

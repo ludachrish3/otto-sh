@@ -130,8 +130,8 @@ def test_what_is_owed_is_every_drawn_item_once_and_its_control():
     its own, and the hermetic venue has no netcat."""
     netcat = {name: part_of_element(cell.element) for cell, name in nc_listed()}
     drawn = [one for one in promised_items(BED) if one.promise.drawn]
-    assert len(drawn) == 2108 + len(netcat)
-    assert len(_owed(BED, WHOLE)) == 2 * 2108 + len(netcat), "two items of one have one route"
+    assert len(drawn) == 1845 + len(netcat)
+    assert len(_owed(BED, WHOLE)) == 2 * 1845 + len(netcat), "two items of one have one route"
     for half in _HALVES:
         owes = {route for behaviour, route, _ in _owed(BED, half) if behaviour == NETCAT}
         assert owes == {name for name, part in netcat.items() if part == half}
@@ -447,7 +447,7 @@ def test_the_file_says_what_was_measured_where_and_when(tmp_path, green, capsys,
     made = json.loads((tmp_path / "out.json").read_text())
     assert (made["commit"], made["copy"], made["green"]) == ("abc", 2, False)
     assert made["runs"] == {UNIX: "run-unix", GUESTS: "run-guests"}
-    assert len(made["routes"]) == 2108 + len([*nc_listed()])
+    assert len(made["routes"]) == 1845 + len([*nc_listed()])
     assert sum(bool(one["parts"]) for one in made["routes"]) == 2
     assert "no record" in capsys.readouterr().out
     above, _, table = (tmp_path / "summary.md").read_text().partition("\n```\n\n")
