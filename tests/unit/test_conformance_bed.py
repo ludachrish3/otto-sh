@@ -4580,6 +4580,42 @@ async def test_the_sudo_user_arm_resets_the_second_user_s_sudo_on_run_only(
     assert issued == ([reset] if entry == RUN else []), issued
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize("entry", [RUN, EXEC])
+async def test_a_block_that_does_not_give_the_login_back_is_refused(entry, monkeypatch) -> None:
+    """The one place that asks who a call naming no user is once an ``as_user()`` block was
+    left: asked of every bed cell with a second user, and refused where the block's user stays."""
+    asked = 0
+    for base in bed_space():
+        resolved = dataclasses.replace(base, entry=entry)
+        table = _options.arms(resolved, login=resolved.login)
+        left = [arm for arm in table if arm.name == "after as_user"]
+        assert len(left) == (resolved.switch_user is not None), cell_label(resolved)
+        asked += len(left)
+    assert asked
+
+    class _Stays(_ScriptedHost):
+        """A host whose block is never left."""
+
+        @contextlib.asynccontextmanager
+        async def as_user(self, *, user: str):
+            self._scope_user = user
+            yield self
+
+    async def plain(_host, _resolved, token):
+        return token
+
+    monkeypatch.setattr(_options, "_plain_answer", plain)
+    resolved = _identity_command_cell(entry)
+    (arm,) = (
+        arm for arm in _options.arms(resolved, login=resolved.login) if arm.name == "after as_user"
+    )
+    honest = await _options.run_arm(_ScriptedHost(POSIX, None), resolved, arm)
+    assert _options.arm_mismatch(arm, honest) is None
+    stayed = await _options.run_arm(_Stays(POSIX, None), resolved, arm)
+    assert _options.arm_mismatch(arm, stayed) is not None
+
+
 # What each bed cell's login, proxied-login, second-user and password-sudo
 # answers were before the unix guests declared their `mysql` proxy user,
 # recorded per (element, term). A declared proxy user is a third cred with a

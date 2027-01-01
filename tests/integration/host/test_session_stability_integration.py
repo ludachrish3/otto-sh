@@ -22,7 +22,7 @@ from typing import cast
 import pytest
 
 from otto.host.unix_host import UnixHost
-from otto.result import CommandResult, Result
+from otto.result import CommandResult, Result, Status
 from tests._fixtures.bed_hygiene import _NC_LISTENER_PROBE, local_nc_listeners, probe_lines
 from tests.integration.host._transfer_retry import transfer_with_retry
 
@@ -45,6 +45,12 @@ pytestmark = [
 _SSH_AND_TELNET = pytest.mark.parametrize("host1", ["ssh", "telnet"], indirect=True)
 _SSH_ONLY = pytest.mark.parametrize("host1", ["ssh"], indirect=True)
 _TELNET_ONLY = pytest.mark.parametrize("host1", ["telnet"], indirect=True)
+_TELNET_AND_CONSOLE = pytest.mark.parametrize(
+    "host1",
+    # The console serves one client: the group every test of test2's console carries.
+    ["telnet", pytest.param("console", marks=pytest.mark.xdist_group("console_e2e"))],
+    indirect=True,
+)
 
 # nc-telnet transfers allocate remote listener ports (9000+) on the leased
 # host. `_find_free_port` serializes allocation *within* a UnixHost, but two
@@ -184,6 +190,51 @@ async def test_real_default_session_recreate_under_load(host1: UnixHost) -> None
         assert f"serial_{i}" in result.output, (
             f"serial command {i} got mangled output: {result.output!r}"
         )
+
+
+# ── 3b. Many commands, one after another, in one session ──────────────────────
+
+_IN_A_ROW = {"telnet": 430, "console": 255}
+"""The commands one session is sent in a row, by term: as many as the longest conformance item
+sent through one while it also placed its files there, the identity of transfers over ``sftp``
+(428 over telnet, 253 on the console, counted on a scripted device). About 50 ms each over
+telnet and 70 on the console, so some 20 s either way."""
+
+_PLAIN_EVERY = 16
+"""One command in so many is plain and the others are elevated, as in those items."""
+
+
+@_TELNET_AND_CONSOLE
+@pytest.mark.timeout(180)  # a healthy run takes some 20 s; a busy bed may take several times that
+@pytest.mark.asyncio
+async def test_real_session_answers_many_commands_each_with_its_own(host1: UnixHost) -> None:
+    """A session where the command and its answer share one line of text stays in step.
+
+    Every command prints a word of its own, so an answer that is the one before
+    it, cut, or carrying anything of the prompt or the echo is a mismatch; a
+    constant answer would hide the first. Beside it stands a value that only
+    this session's shell holds, set once at the start: a command another
+    session answered has none. The login's shell expands it, so an elevated
+    command carries it too. All but every sixteenth are elevated, the longer line
+    a privileged command types. ``ssh`` is not asked: there an ``exec`` is
+    asked for its exact output many times over
+    (``tests/e2e/console/test_exact_output_e2e.py``).
+    """
+    held = uuid.uuid4().hex
+    assert (await host1.run(f"OTTO_SOAK={held}")).only.status is Status.Success
+    session = host1._session_mgr._session
+    assert session is not None
+    assert session.alive
+    wrong: list[str] = []
+    in_a_row = _IN_A_ROW[host1.term]
+    for i in range(in_a_row):
+        word = f"{uuid.uuid4().hex}-{i}"
+        result = (await host1.run(f'echo "$OTTO_SOAK {word}"', sudo=i % _PLAIN_EVERY != 0)).only
+        owed = (Status.Success, 0, f"{held} {word}")
+        if (result.status, result.retcode, result.output) != owed:
+            wrong.append(f"command {i}: owed {owed!r}, got {result!r}")
+    assert not wrong, f"{len(wrong)} of {in_a_row} wrong; first: {wrong[0]}"
+    assert host1._session_mgr._session is session, "the session was replaced on the way"
 
 
 # ── 4. Long telnet exec vs concurrent short execs ─────────────────────────────
