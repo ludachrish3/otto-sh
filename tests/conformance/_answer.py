@@ -247,11 +247,6 @@ def judged_parts(form: str) -> "list[str]":
     return [f"{form}-{kind}" for kind in ("completed", "codes", "answers", "frame")]
 
 
-def traced_parts(resolved: ResolvedCell) -> "tuple[str, ...]":
-    """The parts *resolved*'s traced item fails when its form lags: its codes and answers."""
-    return tuple(f"{resolved.entry}-{kind}" for kind in ("codes", "answers"))
-
-
 def failed_parts(calls: "Sequence[Asked]", resolved: ResolvedCell, label: str) -> "frozenset[str]":
     """The parts :func:`judge_traced` fails *calls* in, by *resolved*'s entry; none if it passes.
 

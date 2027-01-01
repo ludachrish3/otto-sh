@@ -15,6 +15,11 @@ NONE = "none"
 """The value of an axis that has none on this route."""
 
 
+def route_taken(resolved: ResolvedCell) -> Route:
+    """*resolved*'s route by its own entry; an item that names none has none."""
+    return route_of(resolved, entry=resolved.entry or NONE)
+
+
 def route_of(resolved: ResolvedCell, *, entry: str) -> Route:
     """The route of a call through *entry* on *resolved*'s host.
 

@@ -13,7 +13,7 @@ wrongly around and reads every value through
 ``test_frame_session_contract.py``.
 
 The output cases come from the output contract's selection
-(:func:`~tests.conformance._output_cases.arm_cases`) and are judged by its
+(:func:`~tests.conformance._frame_stimuli.cases_of`) and are judged by its
 comparison (:func:`~tests.conformance._output_cases.mismatches`): the first
 case of each shape (:func:`~tests.conformance._output_cases.first_of_each_shape`),
 no output, one line and many lines. The whole table is the output
@@ -44,6 +44,7 @@ import pytest
 from otto.host.host import BaseHost, exec_own, run_own
 from otto.result import CommandResult
 from tests.conformance._entry import EXEC, issue, opened
+from tests.conformance._expected_at import refusal
 from tests.conformance._frame_stimuli import (
     assert_a_spliced_marker_is_refused,
     assert_every_value_is_compared,
@@ -63,7 +64,6 @@ from tests.conformance._terminals import (
     assert_the_refusal_judge_refuses,
     by_default,
     described,
-    owed_mode,
     terminal_keyword,
 )
 
@@ -118,9 +118,9 @@ async def test_output_of_every_shape_keeps_the_frame_hidden(
     label, asked = cell_label(resolved_cell), described(resolved_cell.terminal)
     mark = mint_mark()
     async with opened(resolved_cell) as host:
-        by_shape = shape_cases(resolved_cell, host)
+        by_shape = shape_cases(resolved_cell)
         one_line = by_shape["one line"]
-        if owed_mode(resolved_cell) == "refused":
+        if refusal(resolved_cell, "frame-output") is not None:
             before = await issue(host, resolved_cell, one_line.command)
             assert mismatches([before], [one_line]) == [], f"{label}: {before!r}"
             await assert_refused_by_name(
@@ -193,9 +193,9 @@ async def test_control_a_frame_in_output_is_refused_and_seen_in_every_sink(
     label = cell_label(resolved_cell)
     mark = mint_mark()
     async with opened(resolved_cell) as host:
-        one_line = shape_cases(resolved_cell, host)["one line"]
+        one_line = shape_cases(resolved_cell)["one line"]
         answered = resolved_cell
-        if owed_mode(resolved_cell) == "refused":
+        if refusal(resolved_cell, "frame-output") is not None:
             answered = by_default(resolved_cell)
             await assert_the_refusal_judge_refuses(
                 issue(host, answered, one_line.command), resolved_cell

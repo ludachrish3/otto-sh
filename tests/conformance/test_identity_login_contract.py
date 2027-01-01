@@ -15,17 +15,17 @@ parts (:class:`~tests.conformance._parts.Parts`):
 
 - ``login/is-user``: a login naming no user lands as the cell's login; the
   vocabulary's who-am-I command typed at the prompt answers exactly that user;
-- ``<user>/login/is-user``: ``--user <user>`` lands as that user, for each
+- ``<role>/login/is-user``: ``--user <user>`` lands as that user, for each
   user the cell reaches by name (its second user, each proxy user) and for
   root where the cell declares root's password (``root_by_name``);
-- ``<user>/login/denied``: in that login, where file permissions are real, a
+- ``<role>/login/denied``: in that login, where file permissions are real, a
   mode-600 file of the cell's login is refused to the user, and a mode-644
   file of the login's beside it is read. Both files are placed before the
   login and removed after it, as root through the cell's setup road
   (``tests/conformance/_owned_files.py``): a console serves one client, so
   nothing is placed while a login holds it. The readable file is what makes
   a refusal count, as the read once opened up does in the command half;
-- ``<user>/login/left``: a login reached by a switch typed from an account
+- ``<role>/login/left``: a login reached by a switch typed from an account
   that is not root (a proxy user, the second user, root by name), left with
   ``exit``, reaches end of file and otto exits 0, rather than dropping to
   that account's shell; every other login is left with otto's escape. Before
@@ -33,12 +33,12 @@ parts (:class:`~tests.conformance._parts.Parts`):
   end of the terminal or for a live shell prompt of the cell's own shape at
   its end, whichever comes first: that prompt is the drop, and the login is
   then left with otto's escape at once;
-- ``<user>/login/refused``: ``--user`` naming a login the lab declares and the
+- ``<role>/login/refused``: ``--user`` naming a login the lab declares and the
   server refuses (:func:`~tests.conformance._options.server_refused_targets`)
   is denied by that server, by name, and otto starts no ``su`` for the person to answer
   (:func:`~tests.conformance._login_seen.judge_refused_login`). otto's own refusal, before
   it dials, is not that denial. The account is first proved to be on the host;
-- ``root/login/prompted``: where the login is not root and the cell declares
+- ``elevated/login/prompted``: where the login is not root and the cell declares
   no credential for root
   (:func:`~tests.conformance._identity.root_prompt_owed`, whatever the login
   may sudo), ``--user root`` puts ``su``'s password prompt in front of the
@@ -84,15 +84,16 @@ from otto.result import CommandResult
 from otto.utils import Status, strip_escape_sequences
 from tests._fixtures.labdata import reset_console_line
 from tests.conformance._entry import closed_beside, is_leg, on_console, opened
+from tests.conformance._expected_at import breaks
 from tests.conformance._identity import (
     accounts_proved,
     can_name_and_hold,
     passing_directions,
+    role_of,
     root_prompt_owed,
     server_refusal,
     whoami_command,
 )
-from tests.conformance._known_failure import LEFT_LOGIN_ISSUE, LOGIN_USER_ISSUE, KnownFailure
 from tests.conformance._login_capture import LoginCapture
 from tests.conformance._login_seen import (
     DIRECT_LOGIN_SENTENCE,
@@ -152,7 +153,7 @@ from tests.conformance._owned_files import (
     read_refusal,
     setup_host,
 )
-from tests.conformance._parts import Parts, parts_failed
+from tests.conformance._parts import Parts
 from tests.conformance._resolved import PROXY, ResolvedCell, Target
 from tests.conformance._sample import cell_label
 from tests.e2e.host._pty_driver import BANNER
@@ -274,23 +275,26 @@ class Asked:
     server's denial."""
 
     denied: bool = False
-    """Whether the file reads are asked in it (``<user>/login/denied``)."""
+    """Whether the file reads are asked in it (``<role>/login/denied``)."""
 
     switched_from: "str | None" = None
     """The account the switch to :attr:`user` is typed from, for a login reached by a
     switch; ``None`` for a login naming no user."""
 
+    role: str = "login"
+    """Who it names, as its parts are named (:func:`~tests.conformance._identity.role_of`)."""
+
     @property
     def by_exit(self) -> bool:
-        """Whether it is left with ``exit`` and judged on how it ends (``<user>/login/left``):
+        """Whether it is left with ``exit`` and judged on how it ends (``<role>/login/left``):
         a login owed a shell and its way out
         (:func:`~tests.conformance._login_seen.way_out_owed`)."""
         return isinstance(self.owed, Answer) and way_out_owed(self.switched_from)
 
     @property
     def prefix(self) -> str:
-        """The parts' name prefix: ``login`` for a login naming no user, else ``<user>/login``."""
-        return "login" if self.user is None else f"{self.user}/login"
+        """The parts' name prefix: ``login`` for a login naming no user, else ``<role>/login``."""
+        return self.role if self.user is None else f"{self.role}/login"
 
 
 def described_login(asked: Asked) -> str:
@@ -328,14 +332,15 @@ def owed_login(resolved: ResolvedCell, user: "str | None") -> "Asked | None":
             Answer(user),
             denied=reads_the_files(resolved, named),
             switched_from=switched_from(resolved, named),
+            role=role_of(resolved, user),
         )
     if any(target.user == user for target in server_refused_targets(resolved)):
-        return Asked(user, RefusedLogin())
+        return Asked(user, RefusedLogin(), role=role_of(resolved, user))
     route = root_route(resolved) if user == ROOT_LOGIN else None
     if route is None:
         return None
     owed = Answer(ROOT_LOGIN) if route == ROOT_BY_NAME else Prompted()
-    return Asked(ROOT_LOGIN, owed, switched_from=resolved.login)
+    return Asked(ROOT_LOGIN, owed, switched_from=resolved.login, role=role_of(resolved, ROOT_LOGIN))
 
 
 def login_of(resolved: ResolvedCell) -> Asked:
@@ -397,13 +402,11 @@ def direct_account(resolved: ResolvedCell, user: str) -> str:
     return account
 
 
-def reached_from_the_login(resolved: ResolvedCell, user: "str | None") -> bool:
-    """Whether otto's ``login`` lands as *user* under the filed defect
-    (:data:`~tests.conformance._known_failure.LOGIN_USER_ISSUE`): no user named, or a user
-    whose chain's direct account (:func:`direct_account`) is the login, which is what
-    ``otto.host.unix_host``'s ``run_login`` compares. Every other ``--user`` is refused
-    before a shell opens."""
-    return user is None or direct_account(resolved, user) == resolved.login
+def reached_from_the_login(resolved: ResolvedCell, asked: Asked) -> bool:
+    """Whether otto's ``login`` lands as *asked* today: no filed defect fails the first of its
+    parts, which one that lands passes. A login that does not land is refused before a shell
+    opens."""
+    return breaks(resolved, "identity-login", part_names(asked)[0]) is None
 
 
 def known_refusal(resolved: ResolvedCell, user: str) -> str:
@@ -421,36 +424,6 @@ def known_refusal(resolved: ResolvedCell, user: str) -> str:
 def asked_parts(resolved: ResolvedCell, test_name: str) -> "list[str]":
     """Every part *test_name* asks on *resolved*."""
     return part_names(login_of(resolved))
-
-
-def expected_item_failure(resolved: ResolvedCell, test_name: str) -> "KnownFailure | None":
-    """The parts the two filed ``login`` defects break of *resolved*'s one login.
-
-    Every part of a login the product refuses
-    (:func:`reached_from_the_login`: root by name or at the prompt always is, and
-    root through a proxy is where its chain starts from another account), and the
-    ``left`` part of a login that does land
-    and is left with ``exit``. A login the server refuses is among the first: otto
-    refuses it before it dials, so the server is never asked. Only
-    those defects' own evidence fails as these parts (:func:`surprise`).
-    """
-    if test_name != _ITEM or not applicable_cell(resolved):
-        return None
-    asked = login_of(resolved)
-    if not reached_from_the_login(resolved, asked.user):
-        why = (
-            f"login --user is refused for a user whose chain does not start from the login, "
-            f"root included, where root's prompt is owed, and a login the server refuses, "
-            f"where its denial is (#{LOGIN_USER_ISSUE})"
-        )
-        return KnownFailure(reason=why, raises=parts_failed(*part_names(asked)))
-    if asked.by_exit:
-        why = (
-            f"leaving a login reached through a proxy with exit drops to the login's shell "
-            f"(#{LEFT_LOGIN_ISSUE})"
-        )
-        return KnownFailure(reason=why, raises=parts_failed(part_name(asked, LEFT)))
-    return None
 
 
 @dataclasses.dataclass(frozen=True)
@@ -586,12 +559,12 @@ def surprise(
 ) -> "str | None":
     """Why *seen* is not what its parts are expected to fail by, or ``None``.
 
-    For a login refused under :data:`~tests.conformance._known_failure.LOGIN_USER_ISSUE`,
+    For a login that does not land (:func:`reached_from_the_login`),
     the defect is positively :func:`refused_before_dial`; every one of the
     login's parts passing (:func:`part_judges`) is the defect fixed, which the
     strict expected failure reports, and so is every part but ``left`` passing
     where ``left`` fails by the other defect. For
-    :data:`~tests.conformance._known_failure.LEFT_LOGIN_ISSUE` the defect is
+    a login that drops to another shell on ``exit`` the defect is
     positively :func:`known_drop`. Anything else is a surprise. A console line left
     unreset after the login is not read here: :func:`reset_line` hands it to the same
     collector, so both are reported.
@@ -600,7 +573,7 @@ def surprise(
     what = described_login(asked)
     judges = part_judges(resolved, asked, seen, files)
     failed = [kind for kind, judge in judges.items() if not passes(judge)]
-    if not reached_from_the_login(resolved, asked.user):
+    if not reached_from_the_login(resolved, asked):
         assert asked.user is not None
         if not failed or refused_before_dial(resolved, asked, seen):
             return None
@@ -833,7 +806,7 @@ async def test_control_a_wrong_user_a_readable_file_or_an_open_shell_is_refused(
 def control_login(resolved: ResolvedCell, asked: Asked) -> Asked:
     """The login the control of *asked* makes: *asked* itself where it lands today, else one
     naming no user, which reads the files where *asked* is asked to."""
-    if reached_from_the_login(resolved, asked.user):
+    if reached_from_the_login(resolved, asked):
         return asked
     assert resolved.login is not None
     return Asked(None, Answer(resolved.login), denied=asked.denied)

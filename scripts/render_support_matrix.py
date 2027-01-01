@@ -46,6 +46,7 @@ claims about someone's hardware.
 import argparse
 import ast
 import datetime as dt
+import functools
 import json
 import sys
 from dataclasses import dataclass
@@ -64,35 +65,19 @@ from tests._fixtures.support_matrix import (
     discover_profiles,
 )
 from tests.conformance._entry import entries_declared
-from tests.conformance._known_failure import (
-    AS_USER_HOME_ISSUE,
-    AS_USER_LOGIN_ISSUE,
-    BACKREFERENCE_ISSUE,
-    LEFT_LOGIN_ISSUE,
-    LOGIN_USER_ISSUE,
-    NAMED_USER_TRANSFER_ISSUE,
-    NC_LINK_SIZE_ISSUE,
-    OWN_CREDENTIAL_TRANSFER_ISSUE,
-    OWN_SIGN_IN_USER_ISSUE,
-    PROXIED_TRANSFER_ISSUE,
-    REFUSED_LOGIN_ISSUE,
-    ROOT_REFUSAL_ISSUE,
-    TILDE_ISSUE,
-    TRACED_AT_OPEN_ISSUE,
-    TRACED_PRIOR_ISSUE,
-)
 
 if TYPE_CHECKING:
     # The product is reached at RUNTIME only from inside the two functions that
     # need it, for the ``sys.path`` reason the module docstring gives; these are
     # for the annotations alone.
-    from collections.abc import Callable, Sequence
+    from collections.abc import Callable, Collection, Sequence
     from enum import Enum
 
     from otto.host.capability_grid import HostCapabilities, HostFamily
     from otto.host.command_frame import CommandFrame
     from otto.host.limitation import Limitation
     from otto.result import CommandResult
+    from tests.conformance._expected import Entry
     from tests.conformance._resolved import ResolvedCell
 
 PAGE_PATH = CHECKOUT_ROOT / "docs" / "architecture" / "support-matrix.md"
@@ -222,21 +207,6 @@ class Unproven:
 
 
 @dataclass(frozen=True)
-class Defect:
-    """One filed defect that breaks a surface's promise on some device, in a reader's words.
-
-    For a break that is a bug in otto and not a limit of the device's userland:
-    it has an issue and no :data:`~otto.host.userland.GAPS` record.
-    """
-
-    issue: int
-    """The issue the break is filed as; the contract's expected failure names the same one."""
-
-    text: str
-    """What a caller sees and where, as one sentence with no final full stop."""
-
-
-@dataclass(frozen=True)
 class Voice:
     """How to talk about ONE SURFACE to someone holding a device.
 
@@ -314,13 +284,8 @@ class Voice:
     """The parts of the promise the contract proves on no device, each a note on the page."""
     gaps: "tuple[str, ...]" = ()
     """The :data:`~otto.host.userland.GAPS` records (by ``surface``) that break this
-    promise on some device. Each is a known gap on the page of every entry the row
-    is checked through, in the record's own words (:func:`_registry_gap_lines`)."""
-    defects: "tuple[Defect, ...]" = ()
-    """The filed defects that break this promise on some device. Each is a known gap
-    on the page of every entry the row is checked through (:func:`_defect_lines`); a
-    surface checked through no entry lists them on the support-matrix page, beside the
-    failure they predict (:func:`_predicted_words`)."""
+    promise on some device. A known failure of the row links to them
+    (:func:`known_failure_lines`)."""
     branches: "tuple[Branch, ...]" = ()
     """The observables this surface can offer, when it offers more than one.
 
@@ -363,20 +328,7 @@ _LOGIN_DENIED = (
 _IDENTITY_LOGIN = f"{_LOGIN_LANDS}, and, {_LOGIN_FILE_REFUSED}; {_LOGIN_DENIED}"
 
 KNOWN_GAPS_HEADING = "Known gaps (not device limitations)"
-"""The heading over an entry's filed defects, on its command page and under its promise."""
-
-_LEFT_AT_THE_PROMPT = Defect(
-    issue=ROOT_REFUSAL_ISSUE,
-    text=(
-        "After otto refuses `user=` for a user the host declares no password "
-        "for, a `run`, or an `exec` over a serial console, leaves its session at "
-        "`su`'s password prompt: the next command on that session times out or is "
-        "reported as never run, and a serial console stays logged in until it is "
-        "logged out"
-    ),
-)
-"""The defect of both rows whose refused call types `su`: a declared login the server refuses,
-and root by name."""
+"""The heading over an entry's known failures, on its command page and under its promise."""
 
 _ON_A_CONSOLE = (
     "a named session there would be a second connection to a console that serves one client"
@@ -942,18 +894,6 @@ VOICE: "dict[str, Voice]" = {
                 ),
             ),
         ],
-        defects=(
-            Defect(
-                issue=REFUSED_LOGIN_ISSUE,
-                text=(
-                    "For a user the lab declares by login name alone, whose login the server "
-                    "refuses, only `exec` with `user=` over `ssh` is denied as that login; "
-                    "`run`, `as_user()`, and `exec` over `telnet` or a serial console type `su` "
-                    "instead, and fail on its password prompt"
-                ),
-            ),
-            _LEFT_AT_THE_PROMPT,
-        ),
     ),
     "identity-command-root-refused": Voice(
         short="root by name refused",
@@ -980,7 +920,6 @@ VOICE: "dict[str, Voice]" = {
             "local machine, directly and over `ssh`, a stand-in `su` asks no password, so there "
             "is no prompt to refuse"
         ),
-        defects=(_LEFT_AT_THE_PROMPT,),
     ),
     "identity-login": Voice(
         short="login lands as the user",
@@ -1039,27 +978,6 @@ VOICE: "dict[str, Voice]" = {
             "`telnet` or a serial console otto can drive, or it has no way to say which user "
             "you are, or nowhere to put a file, or it declares no login"
         ),
-        defects=(
-            Defect(
-                issue=LOGIN_USER_ISSUE,
-                text=(
-                    "`--user` is refused by otto, before it connects, for a different account "
-                    "with a credential of its own (so where the server would refuse that login, "
-                    "the server is not asked), "
-                    "for a user otto would reach by switching from an account other than the "
-                    "one you connected as, and for root where the host declares no credential "
-                    "for it (you should get `su`'s password prompt instead). `--user` works for "
-                    "the account you connected as and for a user otto reaches by switching from it"
-                ),
-            ),
-            Defect(
-                issue=LEFT_LOGIN_ISSUE,
-                text=(
-                    "Typing `exit` in a login reached through a login proxy drops you to the "
-                    "shell of the account you connected as instead of ending the login"
-                ),
-            ),
-        ),
     ),
     "identity-login-library": Voice(
         short="login from Python",
@@ -1096,24 +1014,6 @@ VOICE: "dict[str, Voice]" = {
                 "on a BusyBox device, which logs in as root and declares no other user."
             ),
         ),
-        defects=(
-            Defect(
-                issue=LEFT_LOGIN_ISSUE,
-                text=(
-                    "Where the host's own login is reached through a login proxy, typing `exit` "
-                    "drops you to the shell of the account the last switch was made from "
-                    "instead of ending the login"
-                ),
-            ),
-            Defect(
-                issue=LOGIN_USER_ISSUE,
-                text=(
-                    "`host.login(user=)` naming a different account with a credential of its own "
-                    "is refused by otto before it connects, so where the server would refuse "
-                    "that login, the server is not asked"
-                ),
-            ),
-        ),
     ),
     "identity-login-library-as-user": Voice(
         short="login from Python in as_user()",
@@ -1144,15 +1044,6 @@ VOICE: "dict[str, Voice]" = {
                 "Inside `as_user()` it is checked for one user on each GNU/Linux machine, "
                 "one with a login "
                 "of their own, from a login that is not itself reached through a proxy."
-            ),
-        ),
-        defects=(
-            Defect(
-                issue=AS_USER_LOGIN_ISSUE,
-                text=(
-                    "Inside `as_user()`, `host.login()` opens a shell that is the host's login, "
-                    "not the user the block names"
-                ),
             ),
         ),
     ),
@@ -1200,47 +1091,6 @@ VOICE: "dict[str, Voice]" = {
             "the host has no other user to name: a BusyBox device logs in as root and "
             "declares no second user; or it has no file permissions to check, as an "
             "embedded board"
-        ),
-        defects=(
-            Defect(
-                issue=PROXIED_TRANSFER_ISSUE,
-                text=(
-                    "Through a login proxy, a put or get naming no user over a transfer that "
-                    "opens a connection of its own (`scp`, `sftp`, `ftp`) runs as the account "
-                    "you connected as, not the proxied login"
-                ),
-            ),
-            Defect(
-                issue=NAMED_USER_TRANSFER_ISSUE,
-                text=(
-                    "Through a login proxy, a put or get naming root, or a user the host "
-                    "declares as reached through another account, is refused; over `nc` on a "
-                    "`telnet` login, one naming a user whose declared login the server refuses "
-                    "types `su` instead of being denied as that login"
-                ),
-            ),
-            Defect(
-                issue=OWN_CREDENTIAL_TRANSFER_ISSUE,
-                text=(
-                    "Where the host gives `ftp` a credential of another account, a put or "
-                    "get naming no user runs as that account, not the login"
-                ),
-            ),
-            Defect(
-                issue=OWN_SIGN_IN_USER_ISSUE,
-                text=(
-                    "Over `ftp`, a put or get naming any user is refused with "
-                    "`NotImplementedError`, which does not name the user"
-                ),
-            ),
-            Defect(
-                issue=AS_USER_HOME_ISSUE,
-                text=(
-                    "Inside `as_user()`, a put or get over a transfer that opens a connection "
-                    "of its own (`scp`, `sftp`, `ftp`) moves every file as the login, not as "
-                    "the user the block names"
-                ),
-            ),
         ),
         unproven=[
             Unproven(
@@ -1304,23 +1154,6 @@ VOICE: "dict[str, Voice]" = {
         reader_narrowed=(
             "the host is not reached over a serial console, or declares no other user with a "
             "login of their own"
-        ),
-        defects=(
-            Defect(
-                issue=AS_USER_HOME_ISSUE,
-                text=(
-                    "Inside `as_user()` on a serial console, a put or get over a transfer that "
-                    "opens a connection of its own (`scp`, `sftp`, `ftp`) is not refused: it "
-                    "moves every file as the login"
-                ),
-            ),
-            Defect(
-                issue=OWN_SIGN_IN_USER_ISSUE,
-                text=(
-                    "Over `ftp`, a put or get naming any user is refused with "
-                    "`NotImplementedError`, which does not name the user"
-                ),
-            ),
         ),
     ),
     "typed-input": Voice(
@@ -1568,18 +1401,6 @@ VOICE: "dict[str, Voice]" = {
         reader_narrowed=(
             "the host has no file permissions, owners or links to keep, as an embedded board"
         ),
-        defects=(
-            Defect(
-                issue=NC_LINK_SIZE_ISSUE,
-                text=(
-                    "Over `nc`, a put onto a symbolic link by an account that writes in place "
-                    "(the login, or root signed in as itself) writes the new bytes to the "
-                    "link's target, then reports a failure: a size mismatch between the bytes "
-                    "sent and the link's own length; root reached by elevation replaces the "
-                    "link instead, and that put reports success"
-                ),
-            ),
-        ),
         unproven=[
             Unproven(
                 short="other users, proxied logins, links that lead nowhere, an interrupted put",
@@ -1798,41 +1619,6 @@ VOICE: "dict[str, Voice]" = {
             "the host has no other user to name: a BusyBox device logs in as root and "
             "declares no second user, and an embedded board has no accounts"
         ),
-        defects=(
-            Defect(
-                issue=AS_USER_HOME_ISSUE,
-                text=(
-                    "Inside `as_user()`, a put or get over a transfer that opens a connection "
-                    "of its own (`scp`, `sftp`, `ftp`) takes a relative path from the login's "
-                    "home, and moves the file as the login"
-                ),
-            ),
-            Defect(
-                issue=PROXIED_TRANSFER_ISSUE,
-                text=(
-                    "Through a login proxy, a put or get naming no user over `scp`, `sftp` or "
-                    "`ftp` takes a relative path from the home of the account you connected "
-                    "as, and moves the file as that account; so do a get by `scp`, and a put or "
-                    "get by `ftp`, of a path that spells the home `~`"
-                ),
-            ),
-            Defect(
-                issue=OWN_CREDENTIAL_TRANSFER_ISSUE,
-                text=(
-                    "Where the host gives `ftp` a credential of another account, a put or get "
-                    "naming no user takes a relative path, or one that spells the home `~`, "
-                    "from that account's home, and moves the file as that account"
-                ),
-            ),
-            Defect(
-                issue=TILDE_ISSUE,
-                text=(
-                    "Through a login proxy, a put to `~` over `scp`, `sftp` or `nc`, and a get "
-                    "from under `~` over `sftp` or `nc`, fail: the `~` is sent as written, and "
-                    "no file or directory has that name"
-                ),
-            ),
-        ),
         unproven=[
             Unproven(
                 short="`as_user()` for a user reached through a proxy, or root",
@@ -1891,16 +1677,6 @@ VOICE: "dict[str, Voice]" = {
             "the host is not reached over a serial console, or declares no other user with a "
             "login of their own"
         ),
-        defects=(
-            Defect(
-                issue=AS_USER_HOME_ISSUE,
-                text=(
-                    "Inside `as_user()` on a serial console, a put or get over `scp`, `sftp` or "
-                    "`ftp` is not refused: it takes a relative path from the login's home, and "
-                    "moves the file as the login"
-                ),
-            ),
-        ),
     ),
     "transfer-path-tilde": Voice(
         short="tilde",
@@ -1921,16 +1697,6 @@ VOICE: "dict[str, Voice]" = {
             "backend on every host of a kind, so the surface runs every cell of the "
             "kind's host with the most cells and the first cell of each other host."
         ),
-        defects=(
-            Defect(
-                issue=TILDE_ISSUE,
-                text=(
-                    "`~` is taken as a directory of that name on a put or a get over `sftp`, `nc` "
-                    "and `shell`, and on a put over `scp`; over `ftp`, only on a put with "
-                    "`default_dest_dir` set"
-                ),
-            ),
-        ),
     ),
     "transfer-path-named-home": Voice(
         short="named home",
@@ -1950,12 +1716,6 @@ VOICE: "dict[str, Voice]" = {
             "machine and an embedded host has no login home. A path means the same to a "
             "backend on every host of a kind, so the surface runs every cell of the "
             "kind's host with the most cells and the first cell of each other host."
-        ),
-        defects=(
-            Defect(
-                issue=TILDE_ISSUE,
-                text="`~name` is taken as a directory of that name, over every transfer",
-            ),
         ),
     ),
     "transfer-path-semicolon": Voice(
@@ -1982,9 +1742,7 @@ VOICE: "dict[str, Voice]" = {
         short="long exec",
         capability=(
             "send a 4,000-character command through `exec` and get its own answer and exit "
-            "code back, then the next command's own answer; on a BusyBox device reached over "
-            "`ssh` otto refuses such a command today before sending it, with "
-            "`UnsupportedOnUserlandError` (issue #1223)"
+            "code back, then the next command's own answer"
         ),
         narrowed=(
             "on the bed, only BusyBox reached over ssh, the one host whose long command has a "
@@ -2010,9 +1768,7 @@ VOICE: "dict[str, Voice]" = {
         short="container stop",
         capability=(
             "time out or cancel an `exec` in a docker container and find its command stopped "
-            "inside the container; today otto does not do this: the command keeps running "
-            "inside the container after the call returns (issue #1200), and the container "
-            "answers the next command"
+            "inside the container, and the container answers the next command"
         ),
         narrowed=(
             "only a `BED_CONTAINER` cell, by its `kind`: the two containers the suite starts, "
@@ -2081,15 +1837,6 @@ VOICE: "dict[str, Voice]" = {
         ),
         reader_narrowed="a Zephyr shell has no trace to turn on",
         reader_entry_narrowed={"session": _ON_A_CONSOLE},
-        defects=(
-            Defect(
-                issue=TRACED_PRIOR_ISSUE,
-                text=(
-                    "After `set -x`, every other command reads as never run, each answer arrives "
-                    "with a later command's, and otto's own markers show in the logs"
-                ),
-            ),
-        ),
     ),
     "answer-traced-at-open": Voice(
         short="traced at open",
@@ -2106,16 +1853,6 @@ VOICE: "dict[str, Voice]" = {
         reader_narrowed=(
             "the suite opens a host through a setup hook only over `ssh`, where you log in "
             "directly, and a Zephyr shell has no trace to turn on"
-        ),
-        defects=(
-            Defect(
-                issue=TRACED_AT_OPEN_ISSUE,
-                text=(
-                    "On a shell a setup hook set to trace, every other command reads as never "
-                    "run, its answer arrives with the next one's, and otto's own markers show in "
-                    "the logs"
-                ),
-            ),
         ),
     ),
     "answer-first-expect": Voice(
@@ -2145,16 +1882,6 @@ VOICE: "dict[str, Voice]" = {
             "that reads (`expects_read_twice_command`): a Zephyr shell has none"
         ),
         reader_narrowed="a Zephyr shell has no command that reads its input",
-        defects=(
-            Defect(
-                issue=BACKREFERENCE_ISSUE,
-                text=(
-                    "A pattern of `expects` that names one of its own groups again by number, as "
-                    "in `(a)\\1`, is refused with "
-                    "`re.error`"
-                ),
-            ),
-        ),
     ),
     "timeout": Voice(
         short="timeout",
@@ -2366,8 +2093,8 @@ HOST_OPTION_FORMS: "dict[str, list[str]]" = {
 
 #: How an ``observed_cells`` outcome reads to someone who does not run the suite.
 #: ``xfailed`` is a STRICT xfail: a failure the suite predicted, which is a different
-#: statement from a surprise. Whose failure it is (a registered gap, a filed defect, or
-#: neither) is :func:`_predicted_words`' to say, never this table's.
+#: statement from a surprise. Whose failure it is (a registered gap or a filed defect) is
+#: :func:`_predicted_words`' to say, never this table's.
 OUTCOME_VOICE = {
     "passed": "passed",
     "xfailed": "failed as the suite expected",
@@ -2773,63 +2500,30 @@ def _scope(coverage: CellCoverage) -> str:
     return f"on all {_devices(len(coverage.elements))} in this profile"
 
 
-def has_command_pages(voice: "Voice") -> bool:
-    """Whether *voice*'s surface is checked through command entries.
+def _predicted_words(surface_id: str) -> str:
+    """Whose news a predicted failure of *surface_id* is, claiming no more than is known.
 
-    Those entries' pages list its defects under their known gaps
-    (:func:`_defect_lines`); a surface with none has its defects listed on this
-    page instead (:func:`_predicted_words`).
+    A gap in otto's userland registry, where the surface names one (:attr:`Voice.gaps`); else
+    the issues of every known failure the surface has, which :func:`known_failure_lines` puts
+    into words. By surface, not by cell: a cell records that its failure was predicted, not
+    by which entry.
     """
-    surface_id = next(sid for sid, one in VOICE.items() if one is voice)
-    surface = next(one for one in SURFACES if one.id == surface_id)
-    return bool(entries_declared(surface.contract))
-
-
-def _predicted_words(voice: "Voice") -> str:
-    """Whose news a predicted failure of *voice*'s surface is, claiming no more than is known.
-
-    Three ways: a filed defect of otto's, named by its issue
-    (:func:`defect_mark`), where the surface carries a :class:`Defect` (and, for a
-    surface with no command page, its words too, :func:`has_command_pages`); a gap
-    in otto's userland registry, where it names one (:attr:`Voice.gaps`); and
-    otherwise neither, only that the contract predicts it and its expected
-    failure gives the reason. Attributed by surface, not by cell: a cell
-    records that its failure was predicted, not which declaration predicted
-    it, so a surface carrying both a :class:`Defect` and a registry gap would
-    attribute every predicted cell to the defect. No surface carries both.
-    """
-    if voice.defects:
-        if has_command_pages(voice):
-            marks = " ".join(defect_mark(defect) for defect in voice.defects)
-            return (
-                f"a failure the suite predicted, because it is a filed defect of otto's "
-                f"{marks}, named on the command pages"
-            )
-        listed = "; ".join(f"{defect.text} {defect_mark(defect)}" for defect in voice.defects)
-        if len(voice.defects) == 1:
-            return (
-                "a failure the suite predicted, because it is a filed defect of otto's, "
-                f"listed here because no command page lists it: {listed}"
-            )
-        return (
-            "a failure the suite predicted because of these filed defects of otto's, "
-            f"listed here because no command page lists them: {listed}"
-        )
-    if voice.gaps:
+    if VOICE[surface_id].gaps:
         return (
             "a failure the suite predicted, because otto already carries this as a "
             "registered gap ({doc}`subsystems/busybox-support`)"
         )
-    return (
-        "a failure the suite predicted: its contract declares it expected, and the reason "
-        "is on that expected failure"
+    issues = dict.fromkeys(
+        entry.issue for entry, _ in _bed_failures() if entry.behaviour == surface_id
     )
+    marks = f" ({', '.join(f'issue #{issue}' for issue in issues)})" if issues else ""
+    return f"a failure the suite predicted{marks}, in {{ref}}`the known failures <known-failures>`"
 
 
 _UNPREDICTED = "**a failure nothing predicted**: no contract declares it expected"
 
 
-def _failure_words(voice: "Voice", broken: "list[dict]", varying: "list[str]") -> str:
+def _failure_words(surface_id: str, broken: "list[dict]", varying: "list[str]") -> str:
     """Whose news the failing drawn cells *broken* are, grouped by outcome.
 
     All predicted: :func:`_predicted_words`. All surprises: that nothing
@@ -2839,12 +2533,12 @@ def _failure_words(voice: "Voice", broken: "list[dict]", varying: "list[str]") -
     surprise = [entry for entry in broken if entry["outcome"] == "failed"]
     expected = [entry for entry in broken if entry["outcome"] != "failed"]
     if not surprise:
-        return _predicted_words(voice)
+        return _predicted_words(surface_id)
     if not expected:
         return _UNPREDICTED
     return (
         f"{_UNPREDICTED} {_where(surprise, varying)}; {_where(expected, varying)}, "
-        f"{_predicted_words(voice)}"
+        f"{_predicted_words(surface_id)}"
     )
 
 
@@ -2896,12 +2590,12 @@ def meaning(surface_id: str, cell: dict, coverage: CellCoverage, *, profile_id: 
     # NAMED AS SOMEBODY ELSE'S NEWS, at the point of use, per failing route: a row
     # that did not say whose a predicted failure is would read as though this page
     # had discovered it, and one surprise must not relabel a predicted failure.
-    predicted = _failure_words(voice, broken, split.varying)
+    predicted = _failure_words(surface_id, broken, split.varying)
     if promise is _PER_CELL:
         # ★ A LIMITATION ON ONE TERM OR ONE ENTRY IS PUBLISHED WHERE IT APPLIES. The
         # drawn cells ran different arms, so no one sentence is true of the whole
         # cell; each arm gets its own, naming the drawn cells it covers.
-        lines = [_arm_sentence(arm, split.varying, voice) for arm in arms_of(surface_id, cell)]
+        lines = [_arm_sentence(arm, split.varying, surface_id) for arm in arms_of(surface_id, cell)]
         return f"**{promise.headline}** " + " ".join(lines) + tail
     if not promise.capability:
         # ★ THIS CELL'S CONTRACT WATCHED SOMETHING THAT IS NOT THE PROMISE, so no
@@ -2995,7 +2689,7 @@ def _passing_sentence(surface_id: str, promise: Promise, split: Split, broken: s
     return f"You can {offered.pop()} {split.phrase('passed')}; {broken}"
 
 
-def _arm_sentence(arm: Arm, varying: "list[str]", voice: "Voice") -> str:
+def _arm_sentence(arm: Arm, varying: "list[str]", surface_id: str) -> str:
     """Say what ONE arm of a per-cell cell means, for the drawn cells it covers.
 
     The same rules as :func:`meaning`'s whole-cell sentences, one arm wide: a
@@ -3005,7 +2699,7 @@ def _arm_sentence(arm: Arm, varying: "list[str]", voice: "Voice") -> str:
     where = _capitalise(_where(arm.cells, varying))
     passed = [entry for entry in arm.cells if entry["outcome"] == "passed"]
     broken = [entry for entry in arm.cells if entry["outcome"] != "passed"]
-    predicted = _failure_words(voice, broken, varying)
+    predicted = _failure_words(surface_id, broken, varying)
     promise = arm.promise
     if not promise.capability:
         if not broken:
@@ -3795,8 +3489,8 @@ def _registered_gaps_section(matrix: dict) -> "list[str]":
     RENDERED AT ZERO BROKEN CELLS TOO, with a zero-state rather than by dropping
     the heading. The section's real subject is not the cells: it is the RULE that
     a predicted red cell here is a re-measurement of something otto already
-    knows (a registered gap, a filed defect, or a failure its contract declares
-    expected), and the division of labour that keeps this page and
+    knows (a registered gap or a filed defect, each in the lists below), and
+    the division of labour that keeps this page and
     {doc}`subsystems/busybox-support` from restating each other. A page that
     stopped naming its registry the day everything passed would invite exactly
     the drift that note exists to prevent, and it would take the rule out of the
@@ -3819,15 +3513,17 @@ def _registered_gaps_section(matrix: dict) -> "list[str]":
         )
         and any(entry["outcome"] == "xfailed" for entry in cell["observed_cells"])
     ]
+    predicts = [
+        "A predicted failure is a filed defect, which the lists below name with its issue;",
+        "where its cause is a gap of the device's userland that otto registers",
+        "({data}`~otto.host.userland.GAPS`), the line links that record too.",
+    ]
     if broken:
         opening = [
             f"{len(broken)} of these cells read `measured-broken`, and **{len(predicted)} of them",
             "failed in a way the suite predicted** -- a strict `xfail`, which the lane treats as a",
-            "hard error if it ever *passes*. A predicted failure is either a gap of the device's",
-            "userland that otto registers ({data}`~otto.host.userland.GAPS`), documents, and",
-            "refuses or adapts to at the call sites that consult it; a filed defect of otto's",
-            "own, named with its issue on the command pages; or a failure its contract declares",
-            "expected, for the reason that declaration gives. Each row says which.",
+            "hard error if it ever *passes*.",
+            *predicts,
             "",
             "**So this page did not discover them.** It re-measures them, independently and",
             "with a date, from the opposite end: the registry is what otto *knows*, and these",
@@ -3837,27 +3533,28 @@ def _registered_gaps_section(matrix: dict) -> "list[str]":
         ]
     else:
         opening = [
-            "**None of these cells reads `measured-broken`.** Every contract held on every",
-            "device the last run drew it on, so there is nothing in the grid below for this",
-            "section to attribute -- and the rule it states is what the day one of them turns",
-            "red will be read against, so it stays.",
+            "**None of these cells reads `measured-broken`**: every published cell passed. What",
+            "the lists below name fails on a kind of host with no column in the grid, or where",
+            "the last run did not look -- and the rule this section states is what the day a",
+            "cell turns red will be read against.",
             "",
             "**That day, this page will not have discovered the defect.** A red cell here is",
             "normally a strict `xfail` -- a failure the suite predicted, which the lane treats",
-            "as a hard error if it ever *passes* -- and a prediction means otto already knows",
-            "the failure: either a gap of the device's userland in its own registry",
-            "({data}`~otto.host.userland.GAPS`), documented and refused or adapted to at the",
-            "call sites that consult it; a filed defect of otto's own, named with its issue",
-            "on the command pages; or a failure its contract declares expected, for the reason",
-            "that declaration gives. This page would be re-measuring it, independently and with",
-            "a date, from the opposite",
+            "as a hard error if it ever *passes*.",
+            *predicts,
+            "This page would be re-measuring it, independently and with a date, from the opposite",
             "end: the registry is what otto *knows*, a cell is what a run *saw*. A matrix that",
             "quietly omitted a surface otto knows is broken would be lying by omission, so such",
             "a cell is published here too -- but it is somebody else's news, and the row says",
             "so.",
         ]
     return [
+        "(known-failures)=",
+        "",
         "## Known failures, and whose news they are",
+        "",
+        "These are defects of otto. What otto refuses on purpose on a kind of host is in its",
+        "profile below.",
         "",
         *opening,
         "",
@@ -3883,6 +3580,7 @@ def _registered_gaps_section(matrix: dict) -> "list[str]":
         "otto's refusal behaviour belongs there, not here.",
         "```",
         "",
+        *_known_failures_by_kind(),
     ]
 
 
@@ -4311,6 +4009,8 @@ HOST_KIND_VOICE = {
     "local": "the local machine",
     "loopback-ssh": "the local machine logged in to over SSH",
     "busybox-artifact": "BusyBox's applets run on the local machine",
+    "bed-container": "a docker container",
+    "bed-ftp-jail": "a GNU/Linux machine whose FTP server keeps its clients in one directory",
 }
 
 
@@ -5179,14 +4879,21 @@ HOST_KIND_GLOSS = {
         ),
         False,
     ),
+    "bed-container": ("started on a lab host and reached through it, for some promises only", True),
+    "bed-ftp-jail": (
+        "where an absolute path names another file to `ftp` than to every other command",
+        True,
+    ),
 }
 
 
 def _host_kind_lines(cells: "list[ResolvedCell]") -> "list[str]":
     """List the overview's kinds of host, glossed and tagged with where each runs.
 
-    Each names the terms the suite reaches it over, read from *cells*.
+    Each names the terms the suite reaches it over, read from *cells*. A kind that is in none of
+    them (a container, which only some promises are asked of) has its own words on the page.
     """
+    asked = {cell.kind for cell in cells}
     missing = [kind for kind in HOST_KIND_VOICE if kind not in HOST_KIND_GLOSS]
     if missing:
         raise ValueError(f"host kinds with no words in HOST_KIND_GLOSS: {missing}")
@@ -5198,7 +4905,7 @@ def _host_kind_lines(cells: "list[ResolvedCell]") -> "list[str]":
     for needs_lab, place in ((False, "Needing no lab:"), (True, "On the lab's test bed:")):
         lines += [f"{place}", ""]
         for kind, words in HOST_KIND_VOICE.items():
-            if HOST_KIND_GLOSS[kind][1] is not needs_lab:
+            if HOST_KIND_GLOSS[kind][1] is not needs_lab or kind not in asked:
                 continue
             over = f" Reached over {_join(_code(sorted(terms[kind])))}." if kind in terms else ""
             lines.append(f"- **{_capitalise(words)}**: {HOST_KIND_GLOSS[kind][0]}.{over}")
@@ -5332,7 +5039,7 @@ def unpaged_entry_paragraphs(rows: "list[ContractRow]", cells: "list[ResolvedCel
     promise checked through it: the promise, where it is checked through a direct
     login and through a proxied one (read from the cells the contract is collected
     on, :func:`collected_cells`), where it is not (:attr:`Voice.unpaged_not_checked`),
-    and the filed defects that break it (:attr:`Voice.defects`), which a command page
+    and its known failures (:func:`known_failure_lines`), which a command page
     would list under its known gaps.
     """
     from tests.conformance._entry import is_leg
@@ -5370,10 +5077,10 @@ def unpaged_entry_paragraphs(rows: "list[ContractRow]", cells: "list[ResolvedCel
             sentences += list(VOICE[row.surface_id].unpaged_not_checked)
             lines += ["", " ".join(sentences)]
             # With no page, the entry's known gaps are listed here, under its promise.
-            defects = _defect_lines([entry], [row])
-            if defects:
+            failing = known_failure_lines([row.surface_id], entry=entry)
+            if failing:
                 lines += ["", f"{KNOWN_GAPS_HEADING}:", ""]
-                lines += [f"- {line}" for line in defects]
+                lines += [f"- {line}" for line in failing]
         lines.append("")
     return lines
 
@@ -5477,7 +5184,8 @@ def render_contracts_overview(
         "",
         *_host_kind_lines(cells),
         "Whether a promise held, device by device, is in the",
-        "{doc}`support matrix </architecture/support-matrix>`.",
+        "{doc}`support matrix </architecture/support-matrix>`, and what is known to fail on",
+        "each kind of host is under {ref}`Known failures <known-failures>` there.",
         "",
         "(command-contracts-promise-id)=",
         "",
@@ -5590,9 +5298,7 @@ def render_contracts_overview(
         f"{_join(_code(_in_a_container(rows)))}.",
         "There `login-frame` is checked for a login from Python, with",
         "{meth}`~otto.host.BaseHost.login`, and not for `otto host <id> login`.",
-        "`failure-container-stop` is broken: a timed-out or cancelled `exec` leaves",
-        "its command running inside the container today (issue #1200). Nothing else",
-        "on these pages is promised for a container.",
+        "Nothing else on these pages is promised for a container.",
         "",
     ]
     lines += [
@@ -5742,7 +5448,7 @@ def _entry_table(entry: str, rows: "list[ContractRow]", notes: "list[str]") -> "
             "On some devices a promise above is narrower: see",
             "{ref}`Where a device gets a narrower promise <command-contracts-narrower>`.",
         ]
-    if any(VOICE[row.surface_id].gaps or VOICE[row.surface_id].defects for row in own):
+    if known_failure_lines([row.surface_id for row in own], entry=entry):
         label = known_gaps_label(ENTRY_VOICE[entry].page)
         lines += [
             "",
@@ -5830,8 +5536,11 @@ def render_command_page(
     ]
     gaps = [
         *KNOWN_GAPS.get(command, []),
-        *_registry_gap_lines(entries, rows),
-        *_defect_lines(entries, rows),
+        *dict.fromkeys(
+            line
+            for entry in entries
+            for line in known_failure_lines([row.surface_id for row in rows], entry=entry)
+        ),
     ]
     if gaps:
         lines += [f"({known_gaps_label(command)})=", f"### {KNOWN_GAPS_HEADING}", ""]
@@ -5844,46 +5553,74 @@ def render_command_page(
     return "\n".join(lines).rstrip() + "\n"
 
 
-#: Where a userland gap record is rendered, relative to ``docs/command-contracts/``.
+#: Where a userland gap record is rendered, relative to ``docs/command-contracts/`` and, just as
+#: well, to ``docs/architecture/``.
 _GAP_REGISTRY_PAGE = "../architecture/subsystems/busybox-support.md"
 
 
-def _registry_gap_lines(entries: "list[str]", rows: "list[ContractRow]") -> "list[str]":
-    """One known-gap line per :attr:`Voice.gaps` record of a row checked through *entries*.
+@functools.cache
+def _bed_failures() -> "list[tuple[Entry, frozenset[tuple[str, str]]]]":
+    """Every known failure of a contract that an asked route of the bed has, in the file's order.
 
-    The sentence is the record's first sentence (its ``reason`` up to the first
-    ``". "``), linked to the record's own section, so the fact has one home.
+    Each with where: the kinds of host it is on and the entries it fails through. Of every route
+    that is asked, drawn or not, so no list depends on what a run drew.
     """
-    from otto.host.userland import GAPS
+    from tests.conformance import _expected
+    from tests.conformance._promise import failing_routes
+    from tests.conformance._venue import BED
 
-    by_surface = {gap.surface: gap for gap in GAPS}
-    lines = []
-    for row in rows:
-        if not set(entries) & set(row.entries):
-            continue
-        for surface in VOICE[row.surface_id].gaps:
-            if surface not in by_surface:
-                raise ValueError(f"{row.surface_id!r} names gap {surface!r}, which GAPS lacks")
-            sentence = _capitalise(by_surface[surface].reason.split(". ", 1)[0])
-            lines.append(
-                f"`{row.surface_id}`: {sentence} ([`{surface}`]({_GAP_REGISTRY_PAGE}#{surface}))."
-            )
+    found: "dict[int, set[tuple[str, str]]]" = {}
+    for entry, cell in failing_routes(BED):
+        found.setdefault(id(entry), set()).add((cell.kind, cell.entry))
+    return [
+        (entry, frozenset(found[id(entry)]))
+        for listed in _expected.entries().values()
+        for entry in listed
+        if id(entry) in found
+    ]
+
+
+def known_failure_lines(
+    surface_ids: "Collection[str]", *, kind: "str | None" = None, entry: "str | None" = None
+) -> "list[str]":
+    """One line per known failure of *surface_ids*: THE ONE RENDERING of what is known to fail.
+
+    With *kind*, only what fails on that kind of host; with *entry*, only what fails through that
+    entry. A surface with a registered gap links to its record, which says why.
+    """
+    lines = [
+        f"`{one.behaviour}`: {_capitalise(one.says)} ("
+        + ", ".join(
+            [f"issue #{one.issue}"]
+            + [f"[`{gap}`]({_GAP_REGISTRY_PAGE}#{gap})" for gap in VOICE[one.behaviour].gaps]
+        )
+        + ")."
+        for one, where in _bed_failures()
+        if one.behaviour in surface_ids
+        and any(kind in (None, a_kind) and entry in (None, an_entry) for a_kind, an_entry in where)
+    ]
+    return list(dict.fromkeys(lines))
+
+
+def _known_failures_by_kind() -> "list[str]":
+    """List what is known to fail, under a heading for each kind of host that has such a list."""
+    lines: "list[str]" = []
+    for kind in _failing_kinds():
+        words = HOST_KIND_VOICE[kind]
+        lines += [f"({_known_failures_label(kind)})=", "", f"### Known failures on {words}", ""]
+        lines += [f"On {words} ({HOST_KIND_GLOSS[kind][0]}), this is known to fail:", ""]
+        lines += [*(f"- {line}" for line in known_failure_lines(list(VOICE), kind=kind)), ""]
     return lines
 
 
-def defect_mark(defect: Defect) -> str:
-    """Name *defect*'s issue the way a known-gap line ends, which is how a reader finds it."""
-    return f"(issue #{defect.issue})"
+def _failing_kinds() -> "list[str]":
+    """Return the kinds of host on which something is known to fail."""
+    return [kind for kind in HOST_KIND_VOICE if known_failure_lines(list(VOICE), kind=kind)]
 
 
-def _defect_lines(entries: "list[str]", rows: "list[ContractRow]") -> "list[str]":
-    """One known-gap line per :attr:`Voice.defects` record of a row checked through *entries*."""
-    return [
-        f"`{row.surface_id}`: {defect.text} {defect_mark(defect)}."
-        for row in rows
-        if set(entries) & set(row.entries)
-        for defect in VOICE[row.surface_id].defects
-    ]
+def _known_failures_label(kind: str) -> str:
+    """Name the cross-reference label of *kind*'s list of known failures."""
+    return f"known-failures-{kind}"
 
 
 def host_option_forms_label(command: str) -> str:
@@ -5905,6 +5642,10 @@ def render(matrix: dict, *, rendered_on: "dt.date | None" = None) -> str:
             + "\n  ".join(problems)
         )
     rendered_on = rendered_on or dt.datetime.now(dt.timezone.utc).date()
+    failing = [
+        f"{{ref}}`{HOST_KIND_VOICE[kind]} <{_known_failures_label(kind)}>`"
+        for kind in _failing_kinds()
+    ]
     lines = [
         "<!-- GENERATED FILE -- do not edit by hand.",
         "     scripts/render_support_matrix.py renders this from schemas/support_matrix.json",
@@ -5918,6 +5659,8 @@ def render(matrix: dict, *, rendered_on: "dt.date | None" = None) -> str:
         "profiles, for GNU/Linux, BusyBox and Zephyr. The overview is under",
         "{ref}`Conformance table <matrix-grid>`; the section of each profile holds the",
         "verdicts, where a promise that was tested and failed is `measured-broken`.",
+        "{ref}`Known failures <known-failures>` lists what is known to fail on",
+        f"{_join(failing)}.",
         "",
         "No verdict is a judgement: every one in the matrix was produced by a run against a",
         "real target, folded into `schemas/support_matrix.json` by the one script allowed to",

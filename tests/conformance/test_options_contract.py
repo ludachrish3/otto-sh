@@ -4,14 +4,13 @@
 :class:`~otto.host.host.ShellCommand`'s own options against the call's, and an
 ``as_user()`` scope have the same effect on every entry and backend
 (``docs/extend/custom-host-classes.md``).
-Where a family declares it cannot honour an option
-(:attr:`~otto.host.capability_grid.HostCapabilities.sudo`,
-:attr:`~otto.host.capability_grid.HostCapabilities.expects`,
-:attr:`~otto.host.capability_grid.HostCapabilities.user_refusal`), the call
-raises :exc:`~otto.host.errors.UnsupportedOptionError` and types nothing.
+Where the expected results say that a host refuses an option
+(``tests/conformance/expected.toml``), the call raises
+:exc:`~otto.host.errors.UnsupportedOptionError` and types nothing.
 
 The arms are :func:`tests.conformance._options.arms`'s table, built from the
-opened host's declaration and the cell's vocabulary and users; each is issued
+expected results and the cell's vocabulary and users. Each is a part of the item,
+so an arm that loses its stimulus is a part nobody asked, which fails; each is issued
 through the cell's entry as a call carrying an option
 (:func:`~tests.conformance._entry.issue`), and compared by
 :func:`~tests.conformance._options.arm_mismatch`, which the control shares.
@@ -33,6 +32,8 @@ from otto.host.host import ShellCommand
 from otto.logger.mode import LogMode
 from tests.conformance._entry import opened
 from tests.conformance._options import (
+    OPTION_PARTS,
+    OPTIONS_ROW,
     Answer,
     OptionArm,
     arm_mismatch,
@@ -42,10 +43,17 @@ from tests.conformance._options import (
     run_arm,
     unrun_notes,
 )
+from tests.conformance._parts import Parts
+from tests.conformance._promise import runnable
 from tests.conformance._resolved import ResolvedCell
 from tests.conformance._sample import cell_label
 
 pytestmark = [pytest.mark.asyncio, pytest.mark.conformance]
+
+
+def asked_parts(resolved: ResolvedCell, test_name: str) -> "list[str]":
+    """Every arm, on every route; what nothing can ask there is in the expected results."""
+    return list(OPTION_PARTS)
 
 
 @pytest.mark.entries("run", "exec")
@@ -59,21 +67,22 @@ async def test_an_option_has_the_same_effect_everywhere_or_is_refused_by_name(
     resolved_cell: ResolvedCell, note_observable: "Callable[[str], None]"
 ) -> None:
     """Each arm's value ends with the word its options decide, or the call is refused by name."""
+    parts = Parts(cell_label(resolved_cell), runnable(resolved_cell, OPTIONS_ROW))
     async with opened(resolved_cell) as host:
         login = await measured_login(host, resolved_cell)
-        table = arms(resolved_cell, host, login=login)
-        notes = unrun_notes(resolved_cell, host, login=login)
+        table = arms(resolved_cell, login=login)
+        notes = unrun_notes(resolved_cell, login=login)
         note_observable(
             f"arms run: {', '.join(arm.name for arm in table) or 'none'}"
             + "".join(f"; {note}" for note in notes)
         )
-        wrong = [
-            why
-            for arm in table
-            if (why := arm_mismatch(arm, await run_arm(host, resolved_cell, arm))) is not None
-        ]
+        for arm in table:
+            outcome = await run_arm(host, resolved_cell, arm)
+            with parts.bounded(arm.name):
+                why = arm_mismatch(arm, outcome)
+                assert why is None, why
     assert table, f"{cell_label(resolved_cell)}: no arm has a stimulus here"
-    assert not wrong, f"{cell_label(resolved_cell)}: {wrong}"
+    parts.finish()
 
 
 # ==========================================================================
@@ -108,7 +117,7 @@ async def test_control_an_answer_otto_did_not_type_is_refused(resolved_cell: Res
     """
     label = cell_label(resolved_cell)
     async with opened(resolved_cell) as host:
-        table = arms(resolved_cell, host, login=await measured_login(host, resolved_cell))
+        table = arms(resolved_cell, login=await measured_login(host, resolved_cell))
         chosen = next((arm for arm in table if arm.name == "expects"), None) or next(
             (arm for arm in table if arm.expected is UnsupportedOptionError), None
         )

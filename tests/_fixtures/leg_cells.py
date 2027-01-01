@@ -6,15 +6,21 @@ opens. The facts that make a cell a leg are set here as the bed's builders set t
 """
 
 import dataclasses
-from collections.abc import Awaitable, Callable, Iterable
+from collections.abc import Awaitable, Callable, Iterable, Mapping
 from contextlib import AbstractAsyncContextManager
-from typing import Any
+from typing import Any, TypeVar
 
 from tests.conformance._entry import CHAINED, OWN_CREDENTIAL
-from tests.conformance._known_failure import KnownFailure
-from tests.conformance._parts import PartsFailed, parts_failed
+from tests.conformance._obligations import items_of, row_of
+from tests.conformance._parts import KnownFailure, PartsFailed, parts_failed
+from tests.conformance._promise import known_failure
 from tests.conformance._resolved import ResolvedCell
 from tests.conformance._transfer import signs_in_for_itself
+
+Item = "tuple[Callable[..., Awaitable[None]], Callable[..., Awaitable[None]]]"
+"""The test of a row, and the control beside it."""
+
+_Failed = TypeVar("_Failed", bound=AssertionError)
 
 
 def modelled_leg(
@@ -68,47 +74,60 @@ def modelled_leg(
     return built
 
 
-async def run_each(items: "Iterable[Callable[[], Awaitable[None]]]") -> None:
-    """Runs every one of *items*, those of one cell, and fails once, with every part any of them
-    failed and what each said; any other error ends it."""
+def on_leg(behaviour: str, leg: str, *parts: str) -> "list[str]":
+    """*parts* as the tests name them where they run a cell's items as one:
+    ``<behaviour>[<leg>]:<part>``, since two legs ask parts of the same names and one fixed alone
+    must not look as both broken. A part asked beside no leg keeps its name."""
+    return [f"{behaviour}[{leg}]:{part}" if leg else part for part in parts]
+
+
+def items_of_rows(
+    rows: "Iterable[str]", resolved: ResolvedCell
+) -> "list[tuple[str, ResolvedCell]]":
+    """Every item of *resolved*, each by its row of *rows* and with its own cell."""
+    return [(row, cell) for row in rows for cell in items_of(row_of(row), [resolved])]
+
+
+async def run_each(items: "Mapping[str, Item]", resolved: ResolvedCell, *args: Any) -> None:
+    """Runs every item of *resolved*, *items* by row, with *args* after its cell, and fails once,
+    with every part any of them failed (:func:`on_leg`) and what each said; any other error ends
+    it."""
+    asked = items_of_rows(items, resolved)
+    assert asked, "the cell has no item"
     failed: "set[str]" = set()
     said: "list[str]" = []
-    for item in items:
-        parts = await _parts_failed_by(item)
+    for row, cell in asked:
+        parts = await _failed_by(items[row][0](cell, *args), PartsFailed)
         if parts is not None:
-            failed |= parts.parts
+            failed.update(on_leg(row, cell.leg, *parts.parts))
             said.append(str(parts))
     if failed:
         raise parts_failed(*failed)("\n".join(said))
 
 
-async def control_each(controls: "Iterable[Callable[[], Awaitable[None]]]") -> None:
-    """Runs every one of *controls*, those of one cell's items, and fails once with what each that
-    failed said."""
-    said = [str(failed) for failed in [await _failed_by(control) for control in controls] if failed]
-    assert not said, "\n".join(said)
+async def control_each(items: "Mapping[str, Item]", resolved: ResolvedCell, *args: Any) -> None:
+    """Runs the control beside every item of *resolved* as :func:`run_each` does, and fails once
+    with what each that failed said."""
+    asked = items_of_rows(items, resolved)
+    said = [await _failed_by(items[row][1](cell, *args), AssertionError) for row, cell in asked]
+    assert not any(said), "\n".join(str(failed) for failed in said if failed)
 
 
-async def _failed_by(control: "Callable[[], Awaitable[None]]") -> "AssertionError | None":
+async def _failed_by(test: "Awaitable[None]", how: "type[_Failed]") -> "_Failed | None":
     try:
-        await control()
-    except AssertionError as failed:
+        await test
+    except how as failed:
         return failed
     return None
 
 
-async def _parts_failed_by(item: "Callable[[], Awaitable[None]]") -> "PartsFailed | None":
-    try:
-        await item()
-    except PartsFailed as parts:
-        return parts
-    return None
-
-
-def known_of_each(known: "Iterable[KnownFailure | None]") -> "KnownFailure | None":
-    """What the expected failures *known*, those of the items of one cell, come to together."""
-    declared = [one for one in known if one is not None]
-    if not declared:
-        return None
-    parts = {part for one in declared for part in one.raises.parts}
-    return KnownFailure("; ".join(one.reason for one in declared), raises=parts_failed(*parts))
+def known_of_each(rows: "Iterable[str]", resolved: ResolvedCell) -> "KnownFailure | None":
+    """What the items of *resolved* are expected to fail by, together, their parts named by
+    :func:`on_leg`."""
+    parts: "set[str]" = set()
+    reasons = []
+    for row, cell in items_of_rows(rows, resolved):
+        if (known := known_failure(cell, row)) is not None:
+            parts.update(on_leg(row, cell.leg, *known.raises.parts))
+            reasons.append(known.reason)
+    return KnownFailure("; ".join(reasons), raises=parts_failed(*parts)) if parts else None

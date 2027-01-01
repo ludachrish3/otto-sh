@@ -36,13 +36,11 @@ from tests.conformance._answer import (
 )
 from tests.conformance._entry import APP_SHELL, opened
 from tests.conformance._framing import planted_values, polluted
-from tests.conformance._known_failure import KnownFailure
 from tests.conformance._mints import ids_since, mint_mark
 from tests.conformance._options import fresh_token
 from tests.conformance._parts import assert_refused_because
 from tests.conformance._resolved import ResolvedCell
 from tests.conformance._sample import cell_label
-from tests.conformance._sinks import KnownLeak
 
 pytestmark = [pytest.mark.asyncio, pytest.mark.conformance]
 
@@ -62,16 +60,6 @@ drawn = answer_domain
 def applicable_cell(resolved: ResolvedCell) -> bool:
     """A cell of the answer domain (:func:`in_answer_domain`)."""
     return applies(resolved) and in_answer_domain(resolved)
-
-
-def expected_item_failure(resolved: ResolvedCell, test_name: str) -> "KnownFailure | None":
-    """No item here has a known break: the follow-up was measured clean on every cell."""
-    return None
-
-
-def expected_frame_leak(resolved: ResolvedCell, test_name: str) -> "KnownLeak | None":
-    """No item here is known to leak otto's frame."""
-    return None
 
 
 # --------------------------------------------------------------------------

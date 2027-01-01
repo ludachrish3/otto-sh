@@ -121,29 +121,42 @@ def run_child(
     for sym in symbols or []:
         argv += ["--symbol", sym.key, _symbol_spec(sym)]
     with tempfile.TemporaryDirectory(prefix="otto-api-dump-") as tmp:
-        proc = subprocess.Popen(  # noqa: S603 -- fixed argv, no shell
-            [*argv, *namespaces],
-            cwd=tmp,
-            env=child_env(Path(tmp), seed),
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            text=True,
-            start_new_session=True,
+        report = json_child(
+            [*argv, *namespaces], cwd=Path(tmp), env=child_env(Path(tmp), seed), timeout=timeout
         )
-        try:
-            out, err = proc.communicate(timeout=timeout)
-        except subprocess.TimeoutExpired as exc:
-            signal_group(proc.pid)
-            proc.communicate()
-            raise EnvError(f"the dump child timed out after {timeout:g}s") from exc
+    _check_report(report)
+    return report
+
+
+def json_child(
+    argv: "list[str]", *, cwd: Path, env: "dict[str, str]", timeout: float = CHILD_TIMEOUT
+) -> Any:
+    """Run a child that dumps to its last line of output; return that line's JSON.
+
+    Raises:
+        EnvError: it timed out, failed or printed no JSON.
+    """
+    proc = subprocess.Popen(  # noqa: S603 -- fixed argv, no shell
+        argv,
+        cwd=cwd,
+        env=env,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+        start_new_session=True,
+    )
+    try:
+        out, err = proc.communicate(timeout=timeout)
+    except subprocess.TimeoutExpired as exc:
+        signal_group(proc.pid)
+        proc.communicate()
+        raise EnvError(f"the dump child timed out after {timeout:g}s") from exc
     if proc.returncode != 0:
         raise EnvError(f"the dump child crashed (exit {proc.returncode}): {err.strip()[-2000:]}")
     try:
-        report = json.loads(out.strip().splitlines()[-1])
+        return json.loads(out.strip().splitlines()[-1])
     except (IndexError, ValueError) as exc:
         raise EnvError(f"the dump child printed no report: {exc}") from exc
-    _check_report(report)
-    return report
 
 
 def _symbol_spec(sym: Symbol) -> str:
@@ -213,19 +226,27 @@ class UvDepsEnv:
         self.root = cache_root or base / "otto-api-dump"
 
     def _key(self, tree: Path) -> str:
-        project = tomli.loads((tree / "pyproject.toml").read_text(encoding="utf-8"))
+        try:
+            project = tomli.loads((tree / "pyproject.toml").read_text(encoding="utf-8"))
+            lock = (tree / "uv.lock").read_bytes()
+        except (OSError, tomli.TOMLDecodeError) as exc:
+            raise EnvError(f"cannot read this commit's pyproject.toml/uv.lock: {exc}") from exc
         meta = project.get("project", {})
         parts = {
             "project": {k: meta.get(k) for k in _KEYED_PROJECT_FIELDS},
             "dependency-groups": project.get("dependency-groups"),
             "tool.uv": project.get("tool", {}).get("uv"),
-            "lock": hashlib.sha256((tree / "uv.lock").read_bytes()).hexdigest(),
+            "lock": hashlib.sha256(lock).hexdigest(),
             "python": sys.version,
             "platform": sysconfig.get_platform(),
             "uv": _uv_version(),
         }
         blob = json.dumps(parts, sort_keys=True, default=str)
         return hashlib.sha256(blob.encode()).hexdigest()[:32]
+
+    def same(self, tree: Path, other: Path) -> bool:
+        """Return whether one environment serves both trees."""
+        return self._key(tree) == self._key(other)
 
     def _check_lock(self, tree: Path) -> None:
         """Refuse a lock ``uv sync --locked`` would reject, on a hit as well as a miss."""
@@ -246,10 +267,7 @@ class UvDepsEnv:
 
     def python(self, tree: Path) -> Path:
         """Return the cached interpreter for *tree*'s lock, building it on a miss."""
-        try:
-            key = self._key(tree)
-        except (OSError, tomli.TOMLDecodeError) as exc:
-            raise EnvError(f"cannot read this commit's pyproject.toml/uv.lock: {exc}") from exc
+        key = self._key(tree)
         self._check_lock(tree)
         venv = self.root / key
         python = venv / "bin" / "python"
@@ -299,6 +317,15 @@ class UvDepsEnv:
             )
 
 
+def env_for(tree: Path, checkout: Path) -> DepsEnv:
+    """Return what runs *tree*'s code: the running interpreter, or *tree*'s own environment.
+
+    The running interpreter has what *checkout* locks, so it serves a tree that locks the same.
+    """
+    deps = UvDepsEnv()
+    return CurrentEnv() if deps.same(tree, checkout) else deps
+
+
 def _uv_env() -> "dict[str, str]":
     """Return the ambient environment as :func:`scripts.uv_env.venv_clean` leaves it.
 
@@ -341,18 +368,26 @@ def _usable(python: Path) -> bool:
     return proc.returncode == 0
 
 
-def archive_commit(repo: Path, sha: str, dest: Path, manifest_rel: "str | None" = None) -> None:
-    """Extract the committed inputs of regeneration at *sha* into *dest*.
+def archive_commit(
+    repo: Path,
+    sha: str,
+    dest: Path,
+    manifest_rel: "str | None" = None,
+    *,
+    paths: "tuple[str, ...]" = ARCHIVE_INPUTS,
+) -> None:
+    """Extract the committed inputs of a child at *sha* into *dest*.
 
-    Only :data:`ARCHIVE_INPUTS` and the manifest at *manifest_rel* are extracted,
-    never the whole tree: every extracted file costs file operations, and nothing
-    else is read. ``git archive`` refuses a pathspec the commit lacks, so each
+    Only *paths* (what regeneration reads, by default) and the manifest at
+    *manifest_rel* are extracted, never the whole tree: every extracted file costs
+    file operations, and nothing else is read. ``git archive`` refuses a pathspec
+    the commit lacks, so each
     path is first looked up in the commit and an absent one is left out; the
     reader of that path then fails exactly as it would on a whole-tree archive.
     A dependency the lock locates outside these paths (a path source) is absent
     too, and ``uv`` refuses the lock: loud, never a wrong dump.
     """
-    wanted = [*ARCHIVE_INPUTS]
+    wanted = [*paths]
     if manifest_rel and not PurePosixPath(manifest_rel).is_absolute():
         wanted.append(manifest_rel)
     present = _paths_in_commit(repo, sha, wanted)

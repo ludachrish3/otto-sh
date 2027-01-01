@@ -60,8 +60,8 @@ def place_of(line: str) -> str:
 
 @dataclass(frozen=True)
 class KnownLeak:
-    """A known product defect's frame leak, as a contract module's ``expected_frame_leak`` hook
-    declares it: bounded, so it exempts only itself.
+    """A known product defect's frame leak, as an entry of ``tests/conformance/expected.toml``
+    (its ``leaks``) declares it: bounded, so it exempts only itself.
 
     A finding is the known leak when it is in one of :attr:`places` and
     :attr:`text` matches its marker and kind, or its quote when it has no

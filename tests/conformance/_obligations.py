@@ -33,10 +33,10 @@ from tests.conformance._entry import (
 )
 from tests.conformance._observation import OBSERVATION, contract_of, surface_for
 from tests.conformance._resolved import ResolvedCell
-from tests.conformance._route import NONE, route_of
+from tests.conformance._route import route_taken
 from tests.conformance._sample import TERMINAL_WORDS, cell_label
 from tests.conformance._spaces import every_space, space_of
-from tests.conformance._venue import BED, BED_ONLY_MODULES, HERMETIC
+from tests.conformance._venue import BED, BED_ONLY_MODULES, VENUES
 
 
 def _no_container(resolved: ResolvedCell) -> "str | None":
@@ -150,13 +150,13 @@ def applicability(module: ModuleType) -> "_Rule | None":
 def key_of(contract: str, resolved: ResolvedCell) -> str:
     """The key *resolved* answers for *contract*: its row's, or its label where it is no row."""
     row = surface_for(contract)
-    return cell_label(resolved) if row is None else route_key(_route(resolved), row.observes)
+    return cell_label(resolved) if row is None else route_key(route_taken(resolved), row.observes)
 
 
 def evidence_of(contract: str, resolved: ResolvedCell) -> "Evidence | None":
     """The evidence an item of *contract* on *resolved* is; ``None`` where that is no row."""
     row = surface_for(contract)
-    return None if row is None else _evidence(row, _route(resolved))
+    return None if row is None else _evidence(row, route_taken(resolved))
 
 
 def evidence_key(item: "str | Mapping[str, Any]") -> "Evidence | None":
@@ -204,11 +204,7 @@ def excluded(
 @functools.cache
 def obligations(venue: str) -> "tuple[Obligation, ...]":
     """Every row at every key of its domain in *venue*, sorted by row and key."""
-    rows = list(_rows(venue))
-    spaces = {named: space_of(venue, named) for named in {row.domain.spaces for row in rows}}
-    found = [
-        owed for row in rows for owed in _obligations_of(row, venue, spaces[row.domain.spaces])
-    ]
+    found = [owed for row, space in _spaces(venue) for owed in _obligations_of(row, venue, space)]
     return tuple(sorted(found, key=lambda owed: (owed.behaviour, owed.key)))
 
 
@@ -262,6 +258,14 @@ def items_of(row: Surface, space: "list[ResolvedCell]") -> "list[ResolvedCell]":
     return [resolved for resolved in asked if rule is None or rule.applies(resolved)]
 
 
+def asked_items(venue: str) -> "Iterator[tuple[Surface, ResolvedCell, bool]]":
+    """Every item *venue* can be asked, with its row, and whether a run of every cell draws it."""
+    for row, space in _spaces(venue):
+        kept = _drawn_labels(row.contract, space, venue, selection_for(row))
+        for resolved in items_of(row, space):
+            yield row, resolved, cell_label(resolved) in kept
+
+
 def row_of(row_id: str) -> Surface:
     """The row whose id is *row_id*."""
     return next(row for row in SURFACES if row.id == row_id)
@@ -275,6 +279,14 @@ def _rows(venue: str) -> "Iterator[Surface]":
             yield row
 
 
+def _spaces(venue: str) -> "Iterator[tuple[Surface, list[ResolvedCell]]]":
+    """Each row *venue* asks with the cells of its domain, each set of them made once."""
+    rows = list(_rows(venue))
+    made = {named: space_of(venue, named) for named in {row.domain.spaces for row in rows}}
+    for row in rows:
+        yield row, made[row.domain.spaces]
+
+
 def _obligations_of(
     row: Surface, venue: str, space: "list[ResolvedCell]"
 ) -> "Iterator[Obligation]":
@@ -285,7 +297,7 @@ def _obligations_of(
     kept = _drawn_labels(row.contract, space, venue, selection)
     by_key: "dict[str, list[ResolvedCell]]" = {}
     for resolved in crossed(space, selection):
-        by_key.setdefault(route_key(_route(resolved), row.observes), []).append(resolved)
+        by_key.setdefault(route_key(route_taken(resolved), row.observes), []).append(resolved)
     for key, cells in by_key.items():
         # Two routes with one key get one answer (`tests/unit/test_conformance_route.py`), so
         # the first one's is the key's.
@@ -295,10 +307,10 @@ def _obligations_of(
         yield Obligation(
             behaviour=row.id,
             key=key,
-            routes=tuple(_route(cell) for cell in cells),
+            routes=tuple(route_taken(cell) for cell in cells),
             drawn=()
             if reason
-            else tuple(_route(cell) for cell in cells if cell_label(cell) in kept),
+            else tuple(route_taken(cell) for cell in cells if cell_label(cell) in kept),
             asked=not reason,
             reason=reason,
         )
@@ -313,11 +325,6 @@ def _drawn_labels(
     return frozenset(cell_label(resolved) for resolved in selected_cells(space, selection, kept))
 
 
-def _route(resolved: ResolvedCell) -> Route:
-    """*resolved*'s route by its own entry; an item that names none has none."""
-    return route_of(resolved, entry=resolved.entry or NONE)
-
-
 def _evidence(row: Surface, route: Route) -> Evidence:
     return Evidence(row.id, route_key(route, row.observes), whole_key(route))
 
@@ -326,8 +333,8 @@ def _evidence(row: Surface, route: Route) -> Evidence:
 def _routes_by_label() -> "dict[str, Route]":
     """The route of every variant of every cell of both venues, by its label."""
     return {
-        cell_label(resolved): _route(resolved)
-        for venue in (BED, HERMETIC)
+        cell_label(resolved): route_taken(resolved)
+        for venue in VENUES
         for resolved in every_variant(space_of(venue, every_space()))
     }
 

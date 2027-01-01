@@ -15,6 +15,7 @@ from pathlib import Path
 
 import pytest
 
+from otto.host.identity import ROOT_LOGIN
 from otto.testing.route import whole_key
 from scripts.check_matrix_downgrades import CHANGES_PATH, read_changes
 from tests._fixtures.conformance_child import VENUE_ENV_VARS
@@ -37,6 +38,7 @@ from tests.conformance._obligations import (
     Gap,
     Obligation,
     account,
+    asked_items,
     every_variant,
     evidence_key,
     evidence_of,
@@ -55,8 +57,8 @@ from tests.conformance._observation import (
     profile_for,
     record_filename,
 )
-from tests.conformance._parts import PartsFailed
 from tests.conformance._path_domain import path_domain
+from tests.conformance._resolved import ResolvedCell
 from tests.conformance._sample import base_label, cell_label, kind_of_label
 from tests.conformance._spaces import space_of
 from tests.conformance._venue import BED, HERMETIC
@@ -155,28 +157,34 @@ def test_the_bed_owes_the_reconciled_totals():
     } == {"routes": 6039, "keys": 2980, "asked": 2343, "evidence": 2108}
 
 
-def test_a_known_failure_is_declared_for_parts_its_item_asks():
-    """A part an item is said to fail and never asks is no failure: the item passes, and a strict
-    expected failure that passes fails the run. Every item of the bed is read from its module's
-    two lists, what it fails (``expected_item_failure``) and what it asks (``asked_parts``); that
-    the second is what the item really asks is held where it runs (``Parts``)."""
-    not_asked: "list[tuple[str, str, list[str]]]" = []
-    declaring: "set[str]" = set()
-    for row in SURFACES:
-        test_name = row.contract.partition("::")[2]
-        module = module_of(row.contract)
-        declared = getattr(module, "expected_item_failure", lambda *_: None)
-        for resolved in items_of(row, space_of(BED, row.domain.spaces)):
-            known = declared(resolved, test_name)
-            if known is None or not issubclass(known.raises, PartsFailed):
-                continue
-            declaring.add(row.id)
-            asked = module.asked_parts(resolved, test_name)
-            extra = sorted(known.raises.parts - set(asked))
-            if extra:
-                not_asked.append((row.id, cell_label(resolved), extra))
-    assert not not_asked
-    assert declaring >= {"identity-command", "transfer-path-relative-user", "answer-traced-prior"}
+def _every_asked_item():
+    """Each item the suite can ask in either venue, drawn or not: its row, its module, its test's
+    name and its cell."""
+    for venue in (BED, HERMETIC):
+        for row, resolved, _drawn in asked_items(venue):
+            yield row, module_of(row.contract), row.contract.partition("::")[2], resolved
+
+
+def _accounts(resolved: ResolvedCell) -> "set[str]":
+    """Every account *resolved*'s item can name."""
+    named = {resolved.login, resolved.setup_login, resolved.transfer_login, *resolved.hops}
+    for one in resolved.targets:
+        named |= {one.user, one.via}
+    return {ROOT_LOGIN, *(name for name in named if name)}
+
+
+def test_a_part_is_named_by_role_and_never_by_an_account_and_no_item_has_a_name_twice():
+    """One expected result then holds on every route of a behaviour, whatever its accounts are.
+    ``put-placement`` has a part per login it is asked as, ``root`` among them."""
+    wrong = []
+    for row, module, name, resolved in _every_asked_item():
+        parts = module.asked_parts(resolved, name) if hasattr(module, "asked_parts") else []
+        twice = {part for part in parts if parts.count(part) > 1}
+        accounts = _accounts(resolved) - ({ROOT_LOGIN} if row.id == "put-placement" else set())
+        by_account = {part for part in parts if accounts & set(part.split("/"))}
+        if twice or by_account:
+            wrong.append((row.id, cell_label(resolved), twice | by_account))
+    assert not wrong
 
 
 def _wrong_absent_cells(changes: dict) -> "list[str]":
@@ -318,7 +326,7 @@ def test_a_label_names_one_route():
     routes = collections.defaultdict(set)
     for venue in (BED, HERMETIC):
         for cell in every_variant(space_of(venue, _spaces.every_space())):
-            routes[cell_label(cell)].add(whole_key(_obligations._route(cell)))
+            routes[cell_label(cell)].add(whole_key(_obligations.route_taken(cell)))
     assert routes
     assert {label: found for label, found in routes.items() if len(found) > 1} == {}
 
@@ -343,7 +351,7 @@ def test_every_variant_of_a_cell_has_a_label_a_file_and_a_route_of_its_own():
     assert len({record_filename(record) for record in records}) == len(variants)
     by_route = collections.defaultdict(list)
     for cell in variants:
-        by_route[whole_key(_obligations._route(cell))].append(cell)
+        by_route[whole_key(_obligations.route_taken(cell))].append(cell)
     for named, *others in by_route.values():
         for leg in others:
             assert (named.entry, named.leg, named.asked_login) == (APP_SHELL, "", leg.login)
@@ -675,7 +683,7 @@ def test_every_test_that_collects_this_suite_in_a_child_takes_one_environment():
         for name, source in _child_sessions(path).items()
     }
     without = {name for name, source in sessions.items() if "conformance_child_env(" not in source}
-    assert len(sessions) - len(without) == 9, "a child of this suite came or went: count it here"
+    assert len(sessions) - len(without) == 10, "a child of this suite came or went: count it here"
     strays = {name for name in without if name.partition("::")[0] not in holds_none_of_it}
     assert not strays, (
         f"{sorted(strays)} start a pytest child with an environment of their own: take "

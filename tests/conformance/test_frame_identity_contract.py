@@ -204,7 +204,7 @@ async def test_each_way_in_keeps_the_frame_hidden(
         if resolved_cell.entry == SESSION:
             await assert_the_handle_is_them(host, resolved_cell, note_observable)
             return
-        roads = identity_roads(resolved_cell, host)
+        roads = identity_roads(resolved_cell)
         wrong: "list[str]" = []
         leg_login = resolved_cell.login if resolved_cell.leg == PROXIED else None
         if leg_login is not None:
@@ -243,10 +243,10 @@ async def test_each_way_in_keeps_the_frame_hidden(
 # ==========================================================================
 
 
-def control_road(resolved: ResolvedCell, host: BaseHost) -> OptionArm:
+def control_road(resolved: ResolvedCell) -> OptionArm:
     """The road the control of a ``run`` or an ``exec`` item takes: ``user=`` the
     second user, else the first proxy user."""
-    road = next((one for one in identity_roads(resolved, host) if "user" in one.kwargs), None)
+    road = next((one for one in identity_roads(resolved) if "user" in one.kwargs), None)
     assert road is not None, f"{cell_label(resolved)}: no user= road to take"
     return road
 
@@ -300,7 +300,7 @@ async def _as_another_user(
         async with switched_handle(host, SESSION_NAME, other) as session:
             yield other, partial(run_on_handle, session, resolved)
         return
-    user = control_road(resolved, host).kwargs["user"]
+    user = control_road(resolved).kwargs["user"]
     yield user, lambda command: issue(host, resolved, command, user=user)
 
 
@@ -338,7 +338,7 @@ async def test_control_a_frame_printed_as_another_user_is_refused_and_seen_in_ev
         got = await send(case.command)
         assert_every_value_is_compared(got, case, label)
         assert_the_roads_judge_refuses(got, user, label)
-        roads = [] if resolved_cell.entry == SESSION else identity_roads(resolved_cell, host)
+        roads = [] if resolved_cell.entry == SESSION else identity_roads(resolved_cell)
         for refusal in filter(None, (owed_refusal(road.expected) for road in roads)):
             await assert_a_road_owed_a_refusal_is_judged(refusal, label)
         assert_a_spliced_marker_is_refused(got, case.command, resolved_cell, ids_since(mark))

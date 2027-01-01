@@ -23,6 +23,7 @@ if TYPE_CHECKING:
 
 HERMETIC = "hermetic"
 BED = "bed"
+VENUES = (BED, HERMETIC)
 
 UNIX = "unix"
 """The part of the bed selection a bed with only the unix lab's hosts serves."""

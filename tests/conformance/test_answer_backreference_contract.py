@@ -31,10 +31,9 @@ from tests.conformance._answer import (
 )
 from tests.conformance._entry import opened
 from tests.conformance._framing import clean
-from tests.conformance._known_failure import BACKREFERENCE_ISSUE, KnownFailure
 from tests.conformance._options import fresh_token
 from tests.conformance._parts import Parts, assert_refused_because
-from tests.conformance._path_domain import EVERY, Known, known_item_failure
+from tests.conformance._promise import known_failure
 from tests.conformance._resolved import ResolvedCell
 from tests.conformance._sample import cell_label
 
@@ -61,14 +60,6 @@ def _answer_word() -> str:
 
 _ITEM = "test_a_backreference_in_expects_compiles_and_answers_once"
 
-_KNOWN: "dict[tuple[str, str], Known | None]" = {
-    (_ITEM, EVERY): Known(
-        issue=f"#{BACKREFERENCE_ISSUE}",
-        what="otto's composed expects pattern refuses a numbered backreference",
-        parts=lambda resolved: (f"{resolved.entry}-compiles",),
-    )
-}
-
 
 def applies(resolved: ResolvedCell) -> bool:
     """A shell with a command that reads (POSIX)."""
@@ -89,11 +80,6 @@ def asked_parts(resolved: ResolvedCell, test_name: str) -> "list[str]":
     return [f"{resolved.entry}-{kind}" for kind in ("compiles", "answered-once", "follow-up")]
 
 
-def expected_item_failure(resolved: ResolvedCell, test_name: str) -> "KnownFailure | None":
-    """otto's composed pattern breaks the numbered group on each form."""
-    return known_item_failure(_KNOWN, resolved, test_name)
-
-
 # --------------------------------------------------------------------------
 # answer-backreference
 # --------------------------------------------------------------------------
@@ -111,7 +97,8 @@ async def test_a_backreference_in_expects_compiles_and_answers_once(
     label = cell_label(resolved_cell)
     command = resolved_cell.vocabulary.expects_read_twice_command
     assert command is not None
-    parts = Parts(label, asked_parts(resolved_cell, _ITEM))
+    known = known_failure(resolved_cell, "answer-backreference")
+    parts = Parts(label, asked_parts(resolved_cell, _ITEM), known)
     form = resolved_cell.entry
     async with opened(resolved_cell) as host, calls_on(host, form) as call:
         answer = _answer_word()

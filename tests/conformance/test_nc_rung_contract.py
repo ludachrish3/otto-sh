@@ -69,6 +69,7 @@ from tests._fixtures.bed_hygiene import (
 )
 from tests._fixtures.busybox import BUSYBOX_BANNER_COMMAND, reports_busybox_version
 from tests._fixtures.netcat_names import NETCAT_EXEC_NAMES
+from tests._fixtures.remote_names import remote_name
 from tests.conformance._bed import BedCell, bed_scratch_dir, nc_bed_cell
 from tests.conformance._framing import (
     clean_labelled,
@@ -104,7 +105,6 @@ from tests.conformance._nc_rungs import (
 )
 from tests.conformance._roundtrip import MODE, PAYLOAD, assert_mode_landed, assert_roundtrip
 from tests.conformance._transfer import transfer_backend_of
-from tests.conftest import remote_name
 
 pytestmark = [
     pytest.mark.asyncio,

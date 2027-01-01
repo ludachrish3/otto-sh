@@ -29,7 +29,6 @@ from tests._fixtures import witness_shell
 from tests._fixtures.profiles import Cell
 from tests.conformance import _file_results, _transferred
 from tests.conformance import test_put_placement_contract as contract
-from tests.conformance._known_failure import NC_LINK_SIZE_ISSUE
 from tests.conformance._mints import watch_mints
 from tests.conformance._owned_files import (
     DIR_LISTING_TEMPLATE,
@@ -38,6 +37,7 @@ from tests.conformance._owned_files import (
     listed_names,
 )
 from tests.conformance._parts import PartsFailed
+from tests.conformance._promise import known_failure
 from tests.conformance._resolved import ResolvedCell, SudoFact
 from tests.conformance._transferred import done_result
 from tests.conformance._vocabulary import POSIX
@@ -439,19 +439,7 @@ def test_the_subjects_are_the_login_then_root_by_elevation_where_the_transfer_ta
 )
 def test_today_s_table_reads_each_row_off_the_cell_s_facts(resolved, results):
     rows = [contract.today(resolved, s) for s in contract.placement_subjects(resolved)]
-    assert [row.result if row else None for row in rows] == results
-
-
-def test_only_a_link_s_report_over_nc_is_expected_to_fail_and_only_that_part():
-    assert contract.expected_item_failure(_cell(), contract._ITEM) is None
-    known = contract.expected_item_failure(_cell(transfer="nc"), contract._ITEM)
-    assert known is not None
-    assert known.raises.parts == {"login/link/reported"}
-    assert f"#{NC_LINK_SIZE_ISSUE}" in known.reason
-    busybox = contract.expected_item_failure(_busybox(transfer="nc"), contract._ITEM)
-    assert busybox is not None
-    assert busybox.raises.parts == {"root/link/reported"}
-    assert contract.expected_item_failure(_cell(transfer="nc"), "test_control_x") is None
+    assert rows == results
 
 
 def test_the_page_s_arms_are_exactly_the_contract_s():
@@ -524,9 +512,7 @@ def test_each_reason_root_is_not_asked_is_its_own_combination(facts, reason):
 
 @pytest.mark.asyncio
 async def test_changing_one_subject_s_row_invalidates_the_arm(tmp_path, monkeypatch):
-    monkeypatch.setitem(
-        contract.TODAY, (contract.ELEVATED, "scp"), contract.Today(contract.IN_PLACE)
-    )
+    monkeypatch.setitem(contract.TODAY, (contract.ELEVATED, "scp"), contract.IN_PLACE)
     assert contract.arm_of(_cell()) is None
     monkeypatch.setitem(
         contract.PHRASES, (contract.ELEVATED, contract.IN_PLACE), "root writes in place"
@@ -579,7 +565,7 @@ async def test_the_nc_size_mismatch_on_a_link_is_the_one_failure_its_declaration
     busybox, tmp_path
 ):
     resolved = _busybox_nc() if busybox else _cell(Device(size_on_link=True), "nc")
-    known = contract.expected_item_failure(resolved, contract._ITEM)
+    known = known_failure(resolved, "put-placement")
     assert known is not None
     with pytest.raises(known.raises):
         await _item(resolved, tmp_path)
@@ -588,7 +574,7 @@ async def test_the_nc_size_mismatch_on_a_link_is_the_one_failure_its_declaration
 @pytest.mark.asyncio
 async def test_another_failure_of_the_link_s_report_over_nc_is_not_absorbed(tmp_path):
     resolved = _cell(Device(link_fails=True), "nc")
-    known = contract.expected_item_failure(resolved, contract._ITEM)
+    known = known_failure(resolved, "put-placement")
     assert known is not None
     parts = await _failed_parts(resolved, tmp_path)
     assert parts == {"login/link/reported (failed, but not with the known refusal)"}

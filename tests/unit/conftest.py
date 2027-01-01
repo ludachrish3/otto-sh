@@ -47,6 +47,7 @@ import pytest
 from otto.context import OttoContext
 from otto.labs.loader import Lab
 from tests._fixtures.bed_locks import BED_LOCK_ROOT_ENV
+from tests._fixtures.expected_entries import own_entries  # noqa: F401 — fixture, for the conformance tests
 from tests._fixtures.shard import shard_by_file
 from tests._fixtures.user_lab import user_file  # noqa: F401 — fixture, for the user lab source tests
 

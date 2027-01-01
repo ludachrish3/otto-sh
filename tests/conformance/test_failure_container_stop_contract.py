@@ -28,12 +28,10 @@ from tests._fixtures.session_stop import old_mark_only
 from tests.conformance._answer import assert_own_answer, follow_up
 from tests.conformance._container_cells import BED_CONTAINER
 from tests.conformance._entry import issue, opened
-from tests.conformance._known_failure import KnownFailure
 from tests.conformance._options import fresh_token
-from tests.conformance._parts import Parts, PartsFailed, parts_failed
+from tests.conformance._parts import Parts, PartsFailed
 from tests.conformance._resolved import ResolvedCell
 from tests.conformance._sample import cell_label
-from tests.conformance._sinks import KnownLeak
 from tests.conformance._witness import Witness, finished_reads_stopped, witness
 from tests.conformance.test_cancel_contract import (
     _STOPPED_WITHIN_S,
@@ -66,24 +64,6 @@ def applicable_cell(resolved: ResolvedCell) -> bool:
 def asked_parts(resolved: ResolvedCell, test_name: str) -> "list[str]":
     """Every part *test_name* asks on *resolved*."""
     return [TIMED_OUT, CANCELLED, FOLLOW_UP]
-
-
-def expected_item_failure(resolved: ResolvedCell, test_name: str) -> "KnownFailure | None":
-    """On every container cell the parent's stop leaves the command inside running."""
-    if test_name != _ITEM:
-        return None
-    return KnownFailure(
-        reason=(
-            "a timed-out or cancelled container exec leaves its command running "
-            "in the container (#1200)"
-        ),
-        raises=parts_failed(TIMED_OUT, CANCELLED),
-    )
-
-
-def expected_frame_leak(resolved: ResolvedCell, test_name: str) -> "KnownLeak | None":
-    """No item here is known to leak otto's frame."""
-    return None
 
 
 async def observed_stopped(w: Witness, resolved: ResolvedCell) -> bool:

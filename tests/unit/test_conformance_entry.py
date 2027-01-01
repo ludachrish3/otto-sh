@@ -294,7 +294,11 @@ class _RecordingMetafunc:
         self.config = SimpleNamespace(
             stash=pytest.Stash(), getoption=lambda name, default=None: default
         )
-        self.definition = SimpleNamespace(nodeid=nodeid, name=nodeid.rpartition("::")[2])
+        self.definition = SimpleNamespace(
+            nodeid=nodeid,
+            name=nodeid.rpartition("::")[2],
+            get_closest_marker=lambda _name: None,
+        )
         self.module = SimpleNamespace(__name__="fabricated_contract")
         self.parametrized = None
         self.ids = None

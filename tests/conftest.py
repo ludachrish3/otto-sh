@@ -275,8 +275,6 @@ from otto.host.login_proxy import Cred
 from otto.host.remote_host import make_host_id
 from otto.host.unix_host import UnixHost
 from otto.invocation import RegistrySnapshot
-from otto.labs.loader import Lab
-from otto.run_context import OttoContext, reset_context, set_context
 from otto.suite._retry import report_retries, retry_hookwrapper
 from tests._fixtures import _conftest_rebind
 from tests._fixtures._coverage_preinit import (
@@ -305,6 +303,7 @@ from tests._fixtures._transport_leaks import (
     install_transport_tracker,
     scan_leaked_transports,
 )
+from tests._fixtures.active_context import active_context  # noqa: F401 — read from here by the unit tests
 from tests._fixtures.bed_parts_hooks import make_hooks as make_bed_parts_hooks
 from tests._fixtures.logger_state import preserved_logger_state
 from tests._fixtures.remote_names import remote_name  # noqa: F401 — read from here by the host tests
@@ -1004,42 +1003,6 @@ def _report_leaked_transports(item) -> None:  # type: ignore[no-untyped-def]
     # runs on the leak path — the steady-state check stays gc-free.
     del transport, leaks
     gc.collect()
-
-
-# ---------------------------------------------------------------------------
-# active_context: test helper for installing an OttoContext in a block.
-# ---------------------------------------------------------------------------
-
-
-@contextlib.contextmanager
-def active_context(
-    lab=None,
-    *,
-    dry_run: bool = False,
-    log_command_output: bool = True,
-    output_dir: "Path | None" = None,
-    **kwargs,
-):
-    """Install an OttoContext for the duration of the block (test helper).
-
-    The three run flags become the context's policy (``OttoContext`` takes
-    them only through ``policy=``), copying the current variant and teardown
-    deadline as a policy-less context does.
-    """
-    from otto.invocation import current_policy
-
-    policy = dataclasses.replace(
-        current_policy(),
-        dry_run=dry_run,
-        log_command_output=log_command_output,
-        output_dir=output_dir,
-    )
-    lab = lab if lab is not None else Lab(name="test")
-    token = set_context(OttoContext(lab=lab, policy=policy, **kwargs))
-    try:
-        yield
-    finally:
-        reset_context(token)
 
 
 @pytest.fixture(scope="session")

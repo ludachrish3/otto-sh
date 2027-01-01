@@ -2,8 +2,8 @@
 
 Each value is a route of its own, so an item asks for one, the cell's
 (:attr:`~tests.conformance._resolved.ResolvedCell.terminal`), and the host either gives that
-mode or refuses the value by name. Which of the two is read off the cell's facts
-(:func:`owed_mode`), never off otto.
+mode (:func:`owed_mode`) or refuses the value by name. Which of the two is in the expected
+results (``tests/conformance/expected.toml``), never read off otto.
 
 A refusal is judged by :func:`assert_refused_by_name`, and a control proves that judge on the
 host itself: a call the host accepts, and a refusal of the other value, are handed to it, and
@@ -20,28 +20,24 @@ from collections.abc import Awaitable
 from typing import Any, Literal
 
 from otto.host.errors import UnsupportedOptionError, terminal_refusal
-from tests.conformance._entry import has_terminal, offers_no_terminal
+from tests.conformance._entry import has_terminal
 from tests.conformance._parts import assert_refused_because
 from tests.conformance._resolved import ResolvedCell
 from tests.conformance._sample import cell_label
 
-Mode = Literal["terminal", "none", "refused"]
-"""What a call is owed: a terminal, no terminal, or a refusal by name."""
+Mode = Literal["terminal", "none"]
+"""What a call is given: a terminal, or none."""
 
 
 def owed_mode(resolved: ResolvedCell) -> Mode:
-    """What a call with *resolved*'s ``terminal`` value is owed, from the cell's facts only.
+    """What a call with *resolved*'s ``terminal`` value is given where it is not refused, which
+    the expected results say (``tests/conformance/_expected_at.py``, ``refusal``).
 
-    Unset: the default session's mode (:func:`~tests.conformance._entry.has_terminal`), never a
-    refusal. ``True``: a terminal, except where the host has none to give (the local host, and
-    a container's ``exec``). ``False``: no terminal where the host can open a session without
-    one (:func:`~tests.conformance._entry.offers_no_terminal`), and a refusal everywhere else.
+    Unset: the default session's mode (:func:`~tests.conformance._entry.has_terminal`). Else
+    the one the value names.
     """
-    if resolved.terminal is None:
-        return "terminal" if has_terminal(resolved) else "none"
-    if resolved.terminal:
-        return "terminal" if has_terminal(resolved) else "refused"
-    return "none" if offers_no_terminal(resolved) else "refused"
+    terminal = has_terminal(resolved) if resolved.terminal is None else resolved.terminal
+    return "terminal" if terminal else "none"
 
 
 def by_default(resolved: ResolvedCell) -> ResolvedCell:
@@ -59,12 +55,16 @@ def described(terminal: "bool | None") -> str:
     return "terminal unset" if terminal is None else f"terminal={terminal}"
 
 
+REFUSAL = UnsupportedOptionError
+"""What a ``terminal`` value a route cannot give is refused with."""
+
+
 async def assert_refused_by_name(call: "Awaitable[object]", resolved: ResolvedCell) -> None:
     """Awaiting *call* raises otto's refusal of *resolved*'s ``terminal`` value, naming it."""
     asked = described(resolved.terminal)
     try:
         answer = await call
-    except UnsupportedOptionError as refused:
+    except REFUSAL as refused:
         if re.search(rf"{asked}\b", str(refused)) is None:
             raise AssertionError(
                 f"{cell_label(resolved)}: {asked} was refused, but not by name: {refused}"

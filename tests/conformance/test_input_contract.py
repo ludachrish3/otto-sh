@@ -32,7 +32,8 @@ import pytest
 from otto.host.errors import UntypableCommandError
 from otto.host.host import BaseHost
 from otto.result import CommandResult
-from tests.conformance._entry import has_terminal, issue, opened
+from tests.conformance._entry import issue, opened
+from tests.conformance._expected_at import refusal
 from tests.conformance._framing import assert_single_line_answer
 from tests.conformance._marks import Mark, mark_for, mark_is_there, mark_removed
 from tests.conformance._parts import assert_refused_because
@@ -172,13 +173,17 @@ def marked_command(resolved: ResolvedCell, mark: Mark, argument: str) -> str:
     return f"{mark.leave}; {checksum_command(resolved, shlex.quote(argument))}"
 
 
+REFUSAL = UntypableCommandError
+"""What a command that cannot be typed is refused with."""
+
+
 async def assert_refused_whole(
     host: BaseHost, resolved: ResolvedCell, mark: Mark, command: str
 ) -> None:
     """*command*, which would leave *mark*, is refused as untypable, and no part of it ran."""
     try:
         answer = await issue(host, resolved, command)
-    except UntypableCommandError:
+    except REFUSAL:
         answer = None
     assert answer is None, f"{resolved.cell}: {command!r} was not refused; {answer!r}"
     await assert_no_mark(host, resolved, mark)
@@ -203,7 +208,7 @@ async def test_a_command_holding_a_control_character_arrives_or_is_refused_whole
 ) -> None:
     """BEL arrives intact where the session reads a pipe, and is refused where a terminal does."""
     async with opened(resolved_cell) as host:
-        if has_terminal(resolved_cell):
+        if refusal(resolved_cell, "typed-input-bel"):
             mark = mark_for(resolved_cell, "typed-input")
             command = marked_command(resolved_cell, mark, BEL_ARGUMENT)
             async with mark_removed(host, resolved_cell, mark):
@@ -259,7 +264,7 @@ async def test_control_a_command_that_was_typed_in_part_is_seen(
     typed. Elsewhere the checksum moves with the byte after the BEL.
     """
     async with opened(resolved_cell) as host:
-        if not has_terminal(resolved_cell):
+        if refusal(resolved_cell, "typed-input-bel") is None:
             await _assert_the_checksum_moves(host, resolved_cell, BEL_ARGUMENT)
             return
         label = f"{resolved_cell.cell}: a command the host ran"

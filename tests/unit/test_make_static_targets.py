@@ -65,10 +65,10 @@ def test_nox_typecheck_runs_the_make_target():
     assert 'session.run("make", "typecheck-python", external=True)' in noxfile
 
 
-def test_check_breaking_compares_the_shrinking_list_from_the_start_of_its_range():
-    """The `--against` leg rides on the one resolved range; the script takes its merge base."""
+@pytest.mark.parametrize("script", ["check_shrinking_rules.py", "check_conformance_losses.py"])
+def test_check_breaking_compares_with_the_start_of_its_range(script):
+    """The `--against` legs ride on the one resolved range; each script takes its merge base."""
     recipe = [line.strip() for line in makefile_live_recipe(_MAKEFILE, "check-breaking")]
     assert (
-        "@uv run python scripts/check_shrinking_rules.py --against "
-        "$(firstword $(subst .., ,$(RANGE)))"
+        f"@uv run python scripts/{script} --against $(firstword $(subst .., ,$(RANGE)))"
     ) in recipe

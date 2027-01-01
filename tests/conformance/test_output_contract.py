@@ -15,7 +15,7 @@ cases are the stock commands whose output the firmware fixes: the same rule,
 weaker evidence. Which arm ran is what the cell's observable names.
 
 The selection and the comparison are
-:func:`~tests.conformance._output_cases.arm_cases` and
+:func:`~tests.conformance._frame_stimuli.cases_of` and
 :func:`~tests.conformance._output_cases.mismatches`, shared by the contract,
 its control and every other contract that issues output cases, so the control
 proves the very comparison the contract makes.
@@ -28,7 +28,8 @@ import pytest
 
 from otto.testing import OutputCase
 from tests.conformance._entry import issue, opened
-from tests.conformance._output_cases import arm_cases, mismatches
+from tests.conformance._frame_stimuli import cases_of
+from tests.conformance._output_cases import mismatches
 from tests.conformance._resolved import ResolvedCell
 from tests.conformance._sample import cell_label
 from tests.conformance._vocabulary import OutputArm
@@ -80,13 +81,12 @@ async def test_a_commands_value_is_its_exact_output(
 ) -> None:
     """Every case's ``output`` and ``retcode`` are exactly the case's own.
 
-    On a console declaring :data:`~otto.host.options.UNESCAPED_IAC`, a row
-    holding 0xFF is expected as the declaration says it arrives, so the day
-    the server starts escaping the byte this goes red and the declaration
-    must go.
+    Where the expected results say that a console sends 0xFF unescaped, a row
+    holding 0xFF is expected as it then arrives, so the day the server starts
+    escaping the byte this goes red and the entry must go.
     """
     async with opened(resolved_cell) as host:
-        chosen = arm_cases(resolved_cell.vocabulary, host)
+        chosen = cases_of(resolved_cell)
         cases = chosen.cases
         note_observable(f"`value` and retcode of {_arm(chosen.arm, cases)}, compared for equality")
         got = [await issue(host, resolved_cell, case.command) for case in cases]
@@ -112,7 +112,7 @@ async def test_the_output_comparison_sees_one_added_space(resolved_cell: Resolve
     go green here. Nothing is written on the far side.
     """
     async with opened(resolved_cell) as host:
-        case = control_case(arm_cases(resolved_cell.vocabulary, host).cases)
+        case = control_case(cases_of(resolved_cell).cases)
         got = [await issue(host, resolved_cell, case.command)]
     label = cell_label(resolved_cell)
     assert mismatches(got, [case]) == [], f"{label}: the honest baseline did not match"

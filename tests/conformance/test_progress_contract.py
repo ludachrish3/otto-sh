@@ -1,24 +1,16 @@
 """What every host owes a caller watching the progress bar: events that move with the bytes.
 
-THE PAYLOAD IS SIZED FROM THE BACKEND'S OWN PROMISE. Each backend declares a
-:class:`~otto.host.transfer.base.ProgressGranularity` (re-exported from
-``otto.host.transfer``, which is where callers import it):
-the most ``bytes_done`` may advance between two events, per direction, or
-``None`` for one event at completion. This contract moves ``3 * stride + 17``
-bytes (four events at the declared stride, the last a partial) and requires the
+THE PAYLOAD IS SIZED FROM THE PROMISE. ``tests/conformance/expected.toml`` says for each
+transfer (``transfer-progress``) the most ``bytes_done`` may advance between two events, per
+direction; a direction it does not name has one event, at the end. This contract moves
+``3 * stride + 17`` bytes (four events at that stride, the last a partial) and requires the
 stream to satisfy ``tests/_fixtures/progress.py``'s
 :func:`~tests._fixtures.progress.assert_progress_invariants` -- the one
 definition of a correct stream, shared with the unit tests. A backend that
-silently regressed to one 0 -> 100% jump reds against its own declaration.
-
-THE PROMISE IS READ FROM THE INSTANCE, NEVER FROM THE CLASS, and on one backend
-that is the difference between a contract and a fabrication:
-:class:`~otto.host.transfer.scp.ScpFileTransfer`'s stride is
-``scp_options.block_size`` (and ``scp_options.extra["block_size"]`` behind it),
-which lab data sets per host, so the class attribute is only the default. Only
-:meth:`~otto.host.transfer.base.BaseFileTransfer.effective_progress_granularity`
-answers for the host actually under test, and sizing a payload from the class
-declaration would measure a stride asyncssh was never given.
+silently regressed to one 0 -> 100% jump is red here. That each backend declares the same
+stride (:meth:`~otto.host.transfer.base.BaseFileTransfer.effective_progress_granularity`, asked
+of the host's own backend, since ``scp``'s is set per host) is
+``tests/unit/test_conformance_expected_facts.py``.
 
 WHAT THIS SURFACE PINS, AND WHAT IT DOES NOT. Every stride clause bounds the
 OBSERVED step from above, so a declaration LARGER than the backend's real stride
@@ -65,12 +57,12 @@ and every landed file is removed and the removal verified.
 """
 
 from pathlib import Path
+from typing import cast
 from unittest.mock import patch
 
 import pytest
 
 import otto.host.transfer.progress as progress_mod
-from otto.host.host import BaseHost
 from otto.host.transfer import ProgressGranularity
 from tests._fixtures.profiles import Cell
 from tests._fixtures.progress import (
@@ -78,10 +70,11 @@ from tests._fixtures.progress import (
     assert_progress_invariants,
     capture_progress,
 )
+from tests._fixtures.remote_names import remote_name
 from tests.conformance._controls import assert_bed_left_clean, remove_landed
+from tests.conformance._expected_at import answer
 from tests.conformance._resolved import ResolvedCell
-from tests.conformance._transfer import transfer_backend_of
-from tests.conftest import remote_name
+from tests.conformance._sample import cell_label
 
 pytestmark = [pytest.mark.asyncio, pytest.mark.conformance]
 
@@ -190,27 +183,15 @@ def _reported_src(events: "list[ProgressEvent]", moved: Path, cell: Cell, arm: s
     return named[0]
 
 
-def _promise_of(host: BaseHost, cell: Cell) -> ProgressGranularity:
-    """The granularity THIS host's backend instance promises, or a named failure.
-
-    THE INSTANCE, NEVER THE CLASS, which is this module's opening paragraph and
-    the reason this helper exists at all rather than a ``type(host)`` lookup:
-    ``ScpFileTransfer``'s stride is configured per host, so
-    ``effective_progress_granularity()`` on the object the host actually built
-    is the only answer that describes the transfer under test.
-
-    How that object is reached, and why a host it cannot read is a named
-    failure rather than a lenient default -- here, a payload sized from a guess
-    -- is :func:`tests.conformance._transfer.transfer_backend_of`, shared with
-    ``test_transfer_contract``, which asks this same object whether it carries a
-    mode. The refusal below is this surface's own half of that failure.
-    """
-    backend = transfer_backend_of(
-        host,
-        cell,
-        refusal_tail="this cell's backend cannot be asked what it promises the progress bar",
+def _promise_of(resolved: ResolvedCell) -> ProgressGranularity:
+    """How often a progress bar moves on *resolved*'s route, as the expected results say."""
+    told = answer(resolved, "transfer-progress")
+    assert told is not None, (
+        f"{cell_label(resolved)}: tests/conformance/expected.toml does not say how often a "
+        f"progress bar moves over this transfer"
     )
-    return backend.effective_progress_granularity()
+    put, get = (cast("int | None", told.get(direction)) for direction in ("put", "get"))
+    return ProgressGranularity(put=put, get=get, note="one event, at the end")
 
 
 @pytest.mark.observable(
@@ -242,7 +223,7 @@ async def test_progress_events_track_the_bytes_in_both_directions(
         directory.mkdir()
 
     async with resolved_cell.open_host() as host:
-        promise = _promise_of(host, cell)
+        promise = _promise_of(resolved_cell)
         put_src = source_dir / remote_name(worker_id, _PUT_NAME)
         put_src.write_bytes(_payload(_size_for(promise.put)))
         get_src = source_dir / remote_name(worker_id, _GET_NAME)
@@ -330,7 +311,7 @@ async def test_control_the_instrument_refuses_a_bar_that_jumps(
     source_dir.mkdir()
 
     async with resolved_cell.open_host() as host:
-        promise = _promise_of(host, cell)
+        promise = _promise_of(resolved_cell)
         src = source_dir / remote_name(worker_id, _CONTROL_NAME)
         src.write_bytes(_payload(_size_for(promise.put)))
         landed = remote_scratch / src.name

@@ -682,19 +682,21 @@ What survives as the discriminator is `Results.first_failure.command`; what
 is lost is the aggregate `exit_code`'s ability to tell one contract's
 constant from the other's.
 
-**Nothing in the venue is declared a known failure any more, and ten items
-were.** From 2026-08-21 to 2026-08-25 the five `bed-busybox` cells crossed
-with `nc` failed both transfer contracts — twenty items once the positive
-controls landed beside them — and
+**A known failure is declared, never skipped.** What otto does on each route,
+where that is not "it works", is in one reviewed file,
+`tests/conformance/expected.toml`
+([Adding a behaviour promise](../contributing.md#adding-a-behaviour-promise)). An
+earlier case shows what a declaration is worth. From 2026-08-21 to
+2026-08-25 the five `bed-busybox` cells crossed with `nc` failed both transfer
+contracts — twenty items once the positive controls landed beside them — and
 `tests/conformance/test_transfer_contract.py`'s `expected_failure` declared
 them `xfail(strict=True)`: not a suppression but an *assertion* of the
 failure, so the lane's green kept meaning something and the day the product
 was fixed the strict marker reddened the lane until the declaration was
 repaid. That is what happened. The declaration and its pins are gone, and
-the cells assert the contract outright. A known failure is declared on one
-item and the exception it raises (`expected_item_failure`), never on a whole
-cell, so a control drawn on the same cell is never
-marked with it.
+the cells assert the contract outright. An entry of today's file names the
+parts of one item that fail, never a whole cell, so a control drawn on the same
+cell is never marked with it.
 
 It was never an undiscovered otto bug. `src/otto/host/userland.py` carried a
 `nc-transfer` gap record whose `GapPath` for `NcFileTransfer._put_files_nc`

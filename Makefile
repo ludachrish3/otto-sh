@@ -2401,11 +2401,13 @@ api-surface-report: ## (Dev) Measure the declared surface's open work without ga
 # it): it rides here, where the pre-push hook (gate_scope's live line, with the
 # landing's RANGE) and `make check-breaking` both reach it. CI's lint-python job
 # runs it beside check_breaking_marks.py with the range that step computes.
-check-breaking: ## (Quality) Refuse a RANGE commit (default origin/main..HEAD; RANGE must end at HEAD) that deletes a public-API golden line without a mark git-cliff's census counts, or carries a Corrects: footer that does not validate, or marks a commit breaking without a BREAKING CHANGE: remediation footer; and refuse a shrinking-rules list (scripts/shrinking_rules_baseline.txt) that counts more places of a rule and kind than the list at the merge base of RANGE's start and HEAD, or a rule and kind the list there lacks
+check-breaking: ## (Quality) Refuse a RANGE commit (default origin/main..HEAD; RANGE must end at HEAD) that deletes a public-API golden line without a mark git-cliff's census counts, or carries a Corrects: footer that does not validate, or marks a commit breaking without a BREAKING CHANGE: remediation footer; and refuse a shrinking-rules list (scripts/shrinking_rules_baseline.txt) that counts more places of a rule and kind than the list at the merge base of RANGE's start and HEAD, or a rule and kind the list there lacks; and refuse a conformance promise that is gone or weaker than there without a `Conformance-loss:` footer that says why (scripts/check_conformance_losses.py)
 	@$(SAY) "check-breaking-marks: $(RANGE)"
 	@uv run python scripts/check_breaking_marks.py $(RANGE)
 	@$(SAY) "shrinking rules: no rule counts more places of a kind than at the merge base of $(RANGE)"
 	@uv run python scripts/check_shrinking_rules.py --against $(firstword $(subst .., ,$(RANGE)))
+	@$(SAY) "conformance losses: no promise is gone or weaker than at the merge base of $(RANGE) without its line"
+	@uv run python scripts/check_conformance_losses.py --against $(firstword $(subst .., ,$(RANGE)))
 
 # BASE is honoured from the command line only (`$(origin BASE)` is `command line`):
 # GNU Make imports the invoking shell's environment as variables, and one exported by a
@@ -2477,6 +2479,7 @@ SPHINX_SRCS :=  docs/conf.py                        \
                 schemas/support_matrix.json         \
                 scripts/render_support_matrix.py    \
                 $(shell find tests/conformance -name '*.py') \
+                tests/conformance/expected.toml     \
                 schemas/kmodcov_matrix.json           \
                 scripts/render_kmodcov_matrix.py      \
                 src/otto/check/proven.json          \

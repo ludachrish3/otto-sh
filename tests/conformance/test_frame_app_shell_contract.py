@@ -95,9 +95,9 @@ def shell_on(target: "BaseHost | HostSession") -> AppShell:
     return InteractiveSh(target, timeout=PROMPT_WAIT_S)
 
 
-def shell_cases(resolved: ResolvedCell, host: BaseHost) -> "list[OutputCase]":
+def shell_cases(resolved: ResolvedCell) -> "list[OutputCase]":
     """The cases a shell is sent (:data:`SHELL_SHAPES`), by the contract and its control alike."""
-    by_shape = shape_cases(resolved, host)
+    by_shape = shape_cases(resolved)
     return [by_shape[one] for one in SHELL_SHAPES]
 
 
@@ -196,7 +196,7 @@ async def test_an_application_shell_keeps_the_frame_hidden(
             assert_mysql_answers(answer.output, token, f"{cell_label(resolved_cell)}: `{query}`")
             note_observable(_SEEN_BY_MYSQL)
             return
-        cases = shell_cases(resolved_cell, host)
+        cases = shell_cases(resolved_cell)
         async with shell_on(host) as own:
             await assert_exact_replies(own, cases, resolved_cell)
     note_observable(_SEEN.format(session="its own session"))
@@ -213,7 +213,7 @@ async def test_an_application_shell_on_a_borrowed_session_keeps_the_frame_hidden
 ) -> None:
     """The same of a shell that borrows a named session the contract opened."""
     async with opened(resolved_cell) as host:
-        cases = shell_cases(resolved_cell, host)
+        cases = shell_cases(resolved_cell)
         async with host.open_session(SESSION_NAME) as session, shell_on(session) as borrowed:
             await assert_exact_replies(borrowed, cases, resolved_cell)
     note_observable(_SEEN.format(session="a borrowed named session"))
@@ -316,7 +316,7 @@ async def test_control_a_frame_in_an_application_shell_is_refused_and_seen_in_ev
         if resolved_cell.asked_login is not None:
             await _assert_a_frame_is_seen_through_mysql(host, resolved_cell, mark)
             return
-        cases = shell_cases(resolved_cell, host)
+        cases = shell_cases(resolved_cell)
         async with shell_on(host) as shell:
             await _assert_a_frame_is_seen_through(shell, cases, resolved_cell, mark)
 
@@ -330,6 +330,6 @@ async def test_control_a_frame_in_a_borrowed_sessions_shell_is_refused_and_seen_
     """The contract's control, through ``cmd`` of a shell on a borrowed named session."""
     mark = mint_mark()
     async with opened(resolved_cell) as host:
-        cases = shell_cases(resolved_cell, host)
+        cases = shell_cases(resolved_cell)
         async with host.open_session(SESSION_NAME) as session, shell_on(session) as shell:
             await _assert_a_frame_is_seen_through(shell, cases, resolved_cell, mark)

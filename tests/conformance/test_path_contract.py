@@ -38,7 +38,7 @@ from tests.conformance._controls import (
     remove_dirs,
     remove_landed,
 )
-from tests.conformance._ftp_jail_cell import BED_FTP_JAIL, transfer_dir
+from tests.conformance._ftp_jail_cell import transfer_dir
 from tests.conformance._halves import (
     assert_all_absent,
     assert_dirs_gone,
@@ -59,12 +59,9 @@ from tests.conformance._halves import (
     placed_bytes,
     refuses,
 )
-from tests.conformance._known_failure import KnownFailure
 from tests.conformance._parts import Parts
 from tests.conformance._path_domain import (
-    Known,
     in_path_domain,
-    known_item_failure,
     path_applies,
     path_draw,
     path_name,
@@ -103,65 +100,6 @@ def applicable_cell(resolved: ResolvedCell) -> bool:
 
 _DUPLICATE_TEST = "test_two_sources_with_one_name_do_not_replace_each_other"
 
-_DUPLICATE_PARTS = (
-    "put-concurrent",
-    "put-serial-later-refused",
-    "put-serial-earlier-kept",
-    "get-concurrent",
-    "get-serial-later-refused",
-    "get-serial-earlier-kept",
-)
-"""The parts two same-named sources fail when both report success and one replaces the other."""
-
-_DUPLICATES_BREAK = "both of two same-named sources report success and one replaces the other"
-
-_JAIL_BREAK = (
-    "an ftp server whose root is not the host's: otto sends the host path, and holds no "
-    "mapping to the server's"
-)
-
-_JAIL_PARTS: "dict[str, tuple[str, ...]]" = {
-    "test_each_half_of_a_transfer_is_the_source": ("put", "get"),
-    "test_a_name_with_a_space_is_one_file": ("put", "get"),
-    # Both sources are refused, so it passes and says nothing about same-named sources;
-    # this row replaces the transfer's own row for the cell.
-    _DUPLICATE_TEST: (),
-}
-"""The parts each contract fails on the chrooted ftp cell, whose server refuses every host path.
-
-None for the duplicate contract: its judges take a clean refusal of both
-sources, and its transfer's own known break is never reached there.
-"""
-
-_KNOWN: "dict[tuple[str, str], Known | None]" = {
-    **{
-        (test_name, BED_FTP_JAIL): (
-            Known(issue="#2062", what=_JAIL_BREAK, parts=parts) if parts else None
-        )
-        for test_name, parts in _JAIL_PARTS.items()
-    },
-    **{
-        (_DUPLICATE_TEST, transfer): Known(
-            issue="#1670", what=_DUPLICATES_BREAK, parts=_DUPLICATE_PARTS
-        )
-        for transfer in ("scp", "sftp", "ftp", "nc", "shell", "local", "console")
-    },
-    ("test_a_name_with_a_space_is_one_file", "scp"): Known(
-        issue="#1671",
-        what="scp's get splits a remote name with a space into two names",
-        parts=("get",),
-    ),
-    ("test_a_name_with_a_space_is_one_file", "console"): Known(
-        issue="#1907",
-        what=(
-            "a console transfer of a name with a space reports success and moves "
-            "the first half of the name"
-        ),
-        parts=("put", "get"),
-    ),
-}
-
-
 _ONE_FILE_PARTS = ("put", "get", "left-clean")
 
 _ARM_PARTS = {
@@ -189,11 +127,6 @@ _PARTS: "dict[str, tuple[str, ...]]" = {
 def asked_parts(resolved: ResolvedCell, test_name: str) -> "list[str]":
     """Every part *test_name* asks on *resolved* (:data:`_PARTS`)."""
     return list(_PARTS[test_name])
-
-
-def expected_item_failure(resolved: ResolvedCell, test_name: str) -> "KnownFailure | None":
-    """The known break of *test_name* on *resolved*'s kind or transfer backend, if there is one."""
-    return known_item_failure(_KNOWN, resolved, test_name)
 
 
 SUFFIXES = {

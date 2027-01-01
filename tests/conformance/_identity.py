@@ -26,8 +26,8 @@ the denial owed for it off one table (``server_refusal``). The command and the t
 make a refused call and the next one in one sequence (``after_refusal``), and their controls
 offer the judge of the refusal, and of the next call, the same made values
 (``wrong_server_refusals``, ``timed_out_follow_up``). The transfer
-half and the named user's path contract both read whether a leg's transfer naming no user is
-another account's today (``wrong_account_issue``) and whose (``broken_road``), and how a leg
+half and the named user's path contract both read whose a leg's transfer naming no user is
+where it is another account's (``broken_road``), and how a leg
 is opened (``opened_leg``); both read what a console owes a transfer for a user it refuses
 (``owed_console_refusal``) and judge it (``judge_transfer_refused``).
 """
@@ -38,7 +38,7 @@ import functools
 import logging
 import re
 import shlex
-from collections.abc import AsyncIterator, Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
 from pathlib import Path
 from typing import Any
 
@@ -55,7 +55,6 @@ from otto.utils import Status
 from scripts.bed.hosts import read_hosts
 from tests.conformance._console_safety import opens_a_single_client_console
 from tests.conformance._entry import (
-    OWN_CREDENTIAL,
     closed_beside,
     is_leg,
     on_console,
@@ -63,10 +62,6 @@ from tests.conformance._entry import (
 )
 from tests.conformance._framing import clean
 from tests.conformance._halves import ACCOUNT_TEMPLATE, InstrumentError, refuses
-from tests.conformance._known_failure import (
-    OWN_CREDENTIAL_TRANSFER_ISSUE,
-    PROXIED_TRANSFER_ISSUE,
-)
 from tests.conformance._options import (
     NAME,
     NO_PASSWORD_SENTENCE,
@@ -96,7 +91,15 @@ from tests.conformance._owned_files import (
     setup_host,
 )
 from tests.conformance._parts import passes
-from tests.conformance._resolved import ELEVATION, OWN_LOGIN, ResolvedCell, Target
+from tests.conformance._resolved import (
+    ELEVATION,
+    OWN_LOGIN,
+    PROXY,
+    SERVER_REFUSED,
+    STAND_IN,
+    ResolvedCell,
+    Target,
+)
 from tests.conformance._sample import cell_label
 from tests.conformance._transfer import opens_its_own_ssh, signs_in_for_itself
 from tests.conformance._transferred import failed_result, transfer_text
@@ -649,39 +652,43 @@ def judge_transfer_refused(
     judge_nothing_left(left, label, f"the refused {verb} {what}")
 
 
-def login_prefix(leg: ResolvedCell) -> str:
-    """What begins the names of the parts *leg*'s login is asked, naming no user."""
-    return f"{leg.leg}/login"
-
-
-def block_prefix(user: str) -> str:
-    """What begins the names of the parts asked inside ``as_user()`` for *user*."""
-    return f"as-user/{user}"
-
-
-def wrong_account_issue(leg: ResolvedCell) -> "int | None":
-    """The filed defect that makes *leg*'s transfer naming no user run as another account
-    than its login, or ``None``: on the own-credential leg, the account the transfer signs in
-    as; on a path leg whose carrier opens a connection of its own, its ssh connection's or
-    the one it signs in on itself (``ResolvedCell.transfer_login``), the account the leg
-    connected as."""
-    if leg.leg == OWN_CREDENTIAL:
-        return OWN_CREDENTIAL_TRANSFER_ISSUE
-    if opens_its_own_ssh(leg.cell.transfer) or leg.transfer_login not in (None, leg.login):
-        return PROXIED_TRANSFER_ISSUE
-    return None
-
-
-WRONG_ACCOUNT_SAID = {
-    PROXIED_TRANSFER_ISSUE: "the account you connected as",
-    OWN_CREDENTIAL_TRANSFER_ISSUE: "the account it signs in as",
+_ROLES = {
+    OWN_LOGIN: "named",
+    STAND_IN: "named",
+    PROXY: "elevated",
+    ELEVATION: "elevated",
+    SERVER_REFUSED: "refused",
 }
-"""Whose a file a leg's transfer naming no user moves is, by the defect that moves it."""
+"""The role of a target, by how the cell reaches it: a login of its own, a switch, or a login
+the server refuses."""
 
 
-def on_the_logins(legs: "list[ResolvedCell]") -> str:
-    """*legs* in an expected failure's words: "on the proxied and the chained login"."""
-    return f"on the {' and the '.join(leg.leg for leg in legs)} login"
+def role_of(
+    resolved: ResolvedCell, user: "str | None", *, block: bool = False, second: bool = False
+) -> str:
+    """The role *user* has on *resolved*: THE ONE DECISION of what begins a part's name, so no
+    name holds an account or a leg, which the route already says.
+
+    ``login`` for a call naming no user (*user* ``None``), and ``block`` for the parts asked
+    inside ``as_user()`` (*block*), whoever it names. Root is always ``elevated``. *second*
+    adds ``-2``: a caller passes it only where two accounts of one role have a part of the same
+    name.
+
+    Raises:
+        ValueError: *resolved* has no such user to reach, and it is not root.
+    """
+    if block:
+        return "block"
+    if user is None:
+        return "login"
+    reached = next((one.reached_by for one in resolved.targets if one.user == user), None)
+    if user == ROOT_LOGIN:
+        role = _ROLES[ELEVATION]
+    elif reached is None:
+        raise ValueError(f"{cell_label(resolved)}: {user!r} is no user this cell reaches")
+    else:
+        role = _ROLES[reached]
+    return f"{role}-2" if second else role
 
 
 def broken_road(leg: ResolvedCell) -> str:
@@ -700,7 +707,7 @@ async def opened_leg(leg: ResolvedCell) -> "AsyncIterator[tuple[BaseHost, BaseHo
 
     A terminal that is another account's is no leg: one whose proxy was skipped, or that took
     the transfer's credential for its own. What its transfers would do is what the known
-    defects do (:func:`wrong_account_issue`), so it is refused before any is made.
+    defects do (``tests/conformance/expected.toml``), so it is refused before any is made.
 
     Raises:
         OwnedFileError: the leg's terminal, or the setup road
@@ -750,6 +757,22 @@ async def passing_directions(wrong: "dict[str, Callable[[], Any]]") -> "list[str
     so a unit test can read the whole table and make each judge lax in turn.
     """
     return [what for what, judge in wrong.items() if not await refuses(judge)]
+
+
+def merge_offers(*offers: "Mapping[str, Callable[[], Any]]") -> "dict[str, Callable[[], Any]]":
+    """*offers*, a control's wrong offers of several subjects, as the one table
+    :func:`passing_directions` iterates.
+
+    Raises:
+        ValueError: two hold one name, so one of the two would never be tried.
+    """
+    merged: "dict[str, Callable[[], Any]]" = {}
+    for more in offers:
+        twice = sorted(merged.keys() & more.keys())
+        if twice:
+            raise ValueError(f"two offers of one name, of which one would be lost: {twice}")
+        merged.update(more)
+    return merged
 
 
 async def leave_as_found(host: BaseHost, resolved: ResolvedCell) -> None:

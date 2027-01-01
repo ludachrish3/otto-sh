@@ -24,7 +24,7 @@ The hermetic venue's ``tmp_path`` is unique per test, so nothing there can
 collide; the bed's scratch directory is a FIXED path on a SHARED guest, so
 two workers transferring ``payload.bin`` into ``/tmp`` on ``test1`` would
 overwrite each other's file -- one of them reading back bytes, or a mode, that
-the other wrote. ``tests/conftest.py``'s :func:`~tests.conftest.remote_name`
+the other wrote. ``tests/conftest.py``'s :func:`~tests._fixtures.remote_names.remote_name`
 is the suite's existing answer to exactly that -- ``tests/integration/host/``
 transfers under it into ``/tmp`` on ``test1`` and on all five BusyBox guests
 -- and it is reused rather than restated. What it does NOT cover is a second
@@ -49,7 +49,9 @@ from otto.host.host import BaseHost
 from otto.host.transfer import BaseFileTransfer
 from otto.result import Result, Status
 from tests._fixtures.profiles import Cell
+from tests._fixtures.remote_names import remote_name
 from tests.conformance._controls import assert_bed_left_clean, remove_landed
+from tests.conformance._expected_at import refusal
 from tests.conformance._file_results import keyed_by
 from tests.conformance._framing import clean
 from tests.conformance._halves import ensure_mounted
@@ -60,7 +62,6 @@ from tests.conformance._roundtrip import PAYLOAD as _PAYLOAD
 from tests.conformance._roundtrip import assert_mode_landed, assert_roundtrip
 from tests.conformance._transfer import transfer_backend_of
 from tests.conformance._transferred import first_byte_changed
-from tests.conftest import remote_name
 
 pytestmark = [pytest.mark.asyncio, pytest.mark.conformance]
 
@@ -206,50 +207,26 @@ def applicable_cell(resolved: ResolvedCell) -> bool:
     return resolved.remote_scratch is not None
 
 
-# ==========================================================================
-# NO CELL IS DECLARED A KNOWN FAILURE HERE
-# ==========================================================================
-# Every drawn cell asserts this contract outright, the five
-# `bed-busybox[*:telnet:nc]` cells included: the PUT listener is spelled
-# `nc -l -p PORT`, which every `nc` the bed carries parses. The OpenBSD-only
-# `nc -l -w <secs> <port>` is not used: the BusyBox applet reads its lone port
-# as a HOST and dies with `bad address` (1.16.1) or binds an ephemeral port in
-# silence (1.35.0), which otto would report as
-# `Remote nc listener on port <port> not ready`. See
-# `docs/superpowers/specs/2026-08-25-nc-universal-spelling-design.md`.
-#
-# A known failure is declared per item and per exception, never per cell
-# (`tests/conformance/conftest.py`'s `_ITEM_XFAIL_HOOK`,
-# pinned by `tests/unit/test_conformance_bed.py`), so re-declaring is one
-# `expected_item_failure` function here and nothing else.
-#
-# WHAT THE CROSSING IS FOR: a contract that holds over `shell` and breaks over
-# `nc` ON THE SAME HOST is invisible to any per-host suite, and
-# `tests/integration/host/` parametrizes one transport per backend. The
-# (term, transfer) crossing is the only place that difference can be seen, and
-# it is where the `nc` listener's spelling is measured on every device.
-# ==========================================================================
+RECURSION_REFUSAL = NotImplementedError
+"""What a host that moves no directories refuses one with."""
 
 
 def _transfer_backend(host: BaseHost, cell: Cell) -> BaseFileTransfer:
     """The host's transfer backend, or a loud failure naming the cell.
 
-    WHY THIS SURFACE NEEDS THE OBJECT AND NOT THE TRANSFER NAME:
-    ``supports_mode`` is what decides which observable a cell offers here --
-    both the mode contract and its control BRANCH on it, and the marker's
-    template cannot express that branch -- and only the backend the host
-    actually built can answer it.
+    The mode contract and its control name the backend's class in what they say of a
+    refusal, and only the host knows which one it built.
 
     How it is reached, and why a host that cannot be read is a named failure
     rather than a lenient default, is
     :func:`tests.conformance._transfer.transfer_backend_of`, shared with
-    ``test_progress_contract``, which asks this same object a different
-    question. The refusal below is this surface's own half of that failure.
+    the unit test of what each backend declares. The refusal below is this surface's own
+    half of that failure.
     """
     return transfer_backend_of(
         host,
         cell,
-        refusal_tail="this cell's transfer backend cannot be asked whether it carries a mode",
+        refusal_tail="this cell's transfer backend cannot be named",
     )
 
 
@@ -294,32 +271,16 @@ async def test_put_get_roundtrip_recursive_tree(
     embedded cell refuses rather than degrades -- that refusal IS its contract.
 
     THE SAME TWO-OBSERVABLE SHAPE THE MODE CONTRACT HAS, and for the same
-    reason: which of them a cell offers is decided at run time by otto's own
-    answer -- there is a recursive walk for this host or there is not -- and the
-    marker's template cannot express it. A cell that watched the refusal must
+    reason: which of them a cell offers differs by route, and the marker's template
+    cannot express it. A cell that watched the refusal must
     never be published as a device you can put a tree on, so the branch is
     RECORDED (``tests/conformance/_observable.py``) rather than aggregated
     away.
 
-    ★ THE REFUSING ARM BELOW HAS NEVER RUN, and that gap is DECLARED rather
-    than closed. It is selected by ``isinstance(host, EmbeddedHost)``, and the
-    hermetic venue builds no such host -- ``tests/unit/test_support_matrix.py``'s
-    ``_FakeHost`` cannot become one either -- so the first execution of that arm
-    is the maintainer's bed run against a Zephyr guest with a filesystem.
-    **The mode contract does NOT share this gap**, and the difference is the
-    kind of question each asks: its arms turn on ``supports_mode``, a
-    CAPABILITY ANSWER any object can give, so a fake backend drives its refusal
-    hermetically and its positive control is proved both ways without a device.
-    Otto exposes no such answer for recursion -- there is no
-    ``supports_recursive_transfer`` to ask -- so this branch reads the host's
-    TYPE, which nothing hermetic can be. Closing it means giving the product a
-    fakeable capability answer, which is a change to ``src/`` and not to this
-    suite; until then the arm's prose and its declared
-    :data:`~scripts.render_support_matrix.VOICE` arm are reviewed rather than
-    executed, and they say only what the assertion below asserts.
+    Which of them a route owes is in the expected results
+    (``tests/conformance/expected.toml``, ``transfer-recursive``): otto declares nothing that
+    says whether a host can be sent a directory, so nothing here can ask it.
     """
-    from otto.host.embedded_host import EmbeddedHost
-
     name = remote_name(worker_id, "tree")
     tree = tmp_path / "source" / name
     (tree / "sub").mkdir(parents=True)
@@ -330,11 +291,10 @@ async def test_put_get_roundtrip_recursive_tree(
     retrieved_dir.mkdir()
 
     cell = resolved_cell.cell
+    refused = refusal(resolved_cell, "transfer-recursive") is not None
     async with resolved_cell.open_host() as host:
-        # THE BRANCH THE MARKER'S TEMPLATE CANNOT EXPRESS, decided here by
-        # whether otto implements a recursive walk for this host kind -- the
-        # same shape as the mode contract's branch on `supports_mode`, but read
-        # off the host's TYPE, for the reason the docstring declares.
+        # THE BRANCH THE MARKER'S TEMPLATE CANNOT EXPRESS, decided by the
+        # expected results, as the mode contract's branch is.
         #
         # SAYS ONLY WHAT THE ARM ASSERTS. The assertion below is a `raises`, so
         # the observable names the raise and stops: whether anything transferred
@@ -342,13 +302,13 @@ async def test_put_get_roundtrip_recursive_tree(
         # never makes and an observable is read as evidence.
         note_observable(
             f"the NotImplementedError {type(host).__name__} raises for recursive=True"
-            if isinstance(host, EmbeddedHost)
+            if refused
             else f"the bytes, nesting and empty directory get(recursive=True) reads back "
             f"over `{cell.transfer}` after put(recursive=True) of a small tree into this "
             f"host's scratch directory",
         )
-        if isinstance(host, EmbeddedHost):
-            with pytest.raises(NotImplementedError, match="recursive=True"):
+        if refused:
+            with pytest.raises(RECURSION_REFUSAL, match="recursive=True"):
                 await host.put(tree, remote_scratch, recursive=True)
             return
         try:
@@ -516,23 +476,24 @@ async def test_put_lands_the_documented_mode_on_the_host(
     landed = remote_scratch / source.name
 
     cell = resolved_cell.cell
+    refused = refusal(resolved_cell, "transfer-mode") is not None
     async with resolved_cell.open_host() as host:
         backend = _transfer_backend(host, cell)
         # THE BRANCH THE MARKER'S TEMPLATE CANNOT EXPRESS. Which observable
-        # this cell offers is decided here, by otto's own `supports_mode`, and
-        # only the running test knows the answer -- so the matrix cell records
+        # this cell offers is what the expected results say of its route, and
+        # only the running test knows it -- so the matrix cell records
         # what was actually watched rather than the surface's generic name.
         # See `tests/conformance/_observable.py`.
         note_observable(
             f"the mode `stat -c %a` reads back on the host after put(mode=0o{_MODE:o}) "
             f"over `{cell.transfer}`"
-            if backend.supports_mode
+            if not refused
             else f"the pre-flight refusal {type(backend).__name__} returns for a non-None "
             f"mode -- aggregate and per file -- because it declares no permission model",
         )
         put = await host.put(source, remote_scratch, mode=_MODE)
 
-        if not backend.supports_mode:
+        if refused:
             assert put.is_ok is False, (
                 f"{cell}: {type(backend).__name__} declares no permission model, so "
                 f"a non-None mode is refused before anything transfers"
@@ -852,10 +813,6 @@ async def test_control_the_tree_that_comes_back_is_the_tree_that_was_sent(
     against which the contract would be watching nothing. So on such a host
     this puts a single file the same way the roundtrip contract does and
     requires it to land: the refusal is about recursion, not about transfer.
-    That arm inherits the contract's declared gap -- it is selected by the same
-    ``isinstance`` and so first executes on the bed; the harness in
-    ``tests/unit/test_support_matrix.py`` drives this control both ways on the
-    round-trip arm only.
 
     LEAVES THE BED AS FOUND, by the same route as the contract -- ``rm -r`` on
     the tree, best-effort and unasserted, and
@@ -863,8 +820,6 @@ async def test_control_the_tree_that_comes_back_is_the_tree_that_was_sent(
     :func:`~tests.conformance._controls.assert_bed_left_clean` on the single
     file, whose success also proves the file was there to delete.
     """
-    from otto.host.embedded_host import EmbeddedHost
-
     cell = resolved_cell.cell
     words = resolved_cell.vocabulary
     nested = bytes(range(255, -1, -1))
@@ -877,8 +832,9 @@ async def test_control_the_tree_that_comes_back_is_the_tree_that_was_sent(
     retrieved_dir = tmp_path / "retrieved"
     retrieved_dir.mkdir()
 
+    refused = refusal(resolved_cell, "transfer-recursive") is not None
     async with resolved_cell.open_host() as host:
-        if isinstance(host, EmbeddedHost):
+        if refused:
             source_dir = tmp_path / "flat"
             source_dir.mkdir()
             source = source_dir / remote_name(worker_id, _RECURSIVE_CONTROL_FILE)
@@ -1085,7 +1041,7 @@ async def test_control_the_landed_mode_follows_the_mode_that_was_asked_for(
     this puts the same bytes at ``_CONTROL_MODE`` and requires the read-back
     to report THAT and not ``_MODE``: the channel moves with the request.
 
-    On a backend with ``supports_mode = False`` the observable IS THE REFUSAL,
+    Where a mode is refused the observable IS THE REFUSAL,
     and a refusal is the easiest thing in this file to fake -- a backend that
     failed every put would satisfy the contract's arm exactly. So the control
     asks three questions instead of one: two different modes must each be
@@ -1107,22 +1063,23 @@ async def test_control_the_landed_mode_follows_the_mode_that_was_asked_for(
 
     cell = resolved_cell.cell
     words = resolved_cell.vocabulary
+    refused = refusal(resolved_cell, "transfer-mode") is not None
     async with resolved_cell.open_host() as host:
         backend = _transfer_backend(host, cell)
 
-        if not backend.supports_mode:
+        if refused:
             refusals = {
                 mode: await host.put(source, remote_scratch, mode=mode)
                 for mode in (_MODE, _CONTROL_MODE)
             }
-            for mode, refused in refusals.items():
-                assert refused.is_ok is False, (
+            for mode, answered in refusals.items():
+                assert answered.is_ok is False, (
                     f"{cell}: {type(backend).__name__} declares no permission model but "
                     f"accepted mode 0o{mode:o}"
                 )
-                assert f"0o{mode:o}" in str(refused.msg), (
+                assert f"0o{mode:o}" in str(answered.msg), (
                     f"{cell}: the refusal of mode 0o{mode:o} does not name it -- "
-                    f"{refused.msg!r}. A refusal that says the same thing whatever it "
+                    f"{answered.msg!r}. A refusal that says the same thing whatever it "
                     f"was asked is not evidence that it read the mode at all"
                 )
             assert str(refusals[_MODE].msg) != str(refusals[_CONTROL_MODE].msg), (

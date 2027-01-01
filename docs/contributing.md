@@ -1076,6 +1076,11 @@ change. Removing a namespace from `api/public.toml`, or moving one from
 at `HEAD`. The machinery is described in
 [the public-surface declaration](architecture/quality-gates.md#the-public-surface-declaration).
 
+`make check-breaking` also refuses a landing that counts more
+[checks of a kind](#checks-of-a-kind) than its base, and one in which a conformance
+promise is gone or weaker and no commit message says why
+([When a promise gets weaker](#when-a-promise-gets-weaker)).
+
 Before pushing, run what `make gate-scope` names for the diff (see
 [Gating a branch before it lands](#gating-a-branch-before-it-lands)); `make all`
 (`clean-dist → typecheck → coverage → docs → build`) is the release's whole
@@ -1911,6 +1916,11 @@ between). Work from it:
    docs build, a timeout). Read the job's log and decide between 1 and 2 by
    the same question: did the landing's diff add or change what failed?
 
+If the job fails only because a `Conformance-loss:` line is stale, `main` moved between the pull
+request's last run and the landing in a way that changed the losses, and no test broke: nothing is
+reverted, and the issue is closed once someone has read the losses that the job printed and found
+them right.
+
 Nothing reverts `main` automatically: a tool cannot tell case 1 from case 2,
 and reverting on case 2 costs a landing and fixes nothing.
 
@@ -2055,7 +2065,9 @@ checks. A whole lane with no hosted part, and anything else, is refused before a
 variable counts only from the command line, as `BASE` does. The text is only compared: the line that
 runs is the table's key. Such a lane takes the bed lease, runs after the plan's own lanes and is
 stamped like any bed lane. Only a real run on this exact tree counts: a stamp carried or promoted from
-another tree is refused as evidence and the lane runs. A lane the plan does not name is said and not
+another tree is refused as evidence and the lane runs. The conformance lanes of the bed
+(`GITHUB_ONLY` in `scripts/bed/hosted.py`) take no local result, green or red: what they
+measured is judged from GitHub's own run, so when one did not pass, re-run its job. A lane the plan does not name is said and not
 run.
 
 Each lane then gets one commit status named `bed-local/<lane>`, with the description
@@ -3777,13 +3789,31 @@ transfer and so on). A test that asks two things is two rows.
    `hooked` alone, a cell that has no hook is still asked: `applicable_cell` has to leave it out.
    `observable` says what the test watches. A case that a mark can express is never a loop
    in the test. `user=`, `as_user()` and `sudo=` are options of a call and stay inside an item.
-4. **A known failure**, if otto breaks the promise today. `expected_item_failure` in the module
-   returns it, with its issue and the exact parts that fail. `asked_parts`, beside it, lists
-   every part the item asks. Give that list to `Parts` and end the test with `finish()`, which
-   raises what failed: a part missing from the list fails the item, and so does a listed part
-   that was not asked. If a failed part leaves nothing to ask another from, say so with
-   `Parts.leave`. Any failed assertion in a named part counts as the known failure. To bind it
-   to the defect, pass `known=` to `bounded`: whether what you saw has the shape of the defect.
+4. **The expected results.** Every route is expected to work. Where that is not so today, add an
+   entry to `tests/conformance/expected.toml`, whose first lines explain each field:
+
+   ```toml
+   [[transfer-path-space.known_failure]]
+   issue = 1671
+   says  = "a get over `scp` splits a remote name with a space into two names"
+   where = { transfer = ["scp"] }
+   fails = ["get"]
+   ```
+
+   The name is the row's id and the kind: `known_failure` for a filed defect, `refuses` for what
+   otto refuses on purpose, `not_covered` for what no test can ask, `expects` for an answer that
+   differs by route. `says` is one sentence; the support matrix prints a known failure's. The entry
+   decides, for the whole suite: a test never names an issue or a route that fails. A part that
+   is expected to fail and passes turns the lane red, and so does any other part that fails.
+
+   An item that can fail needs named parts. `asked_parts` in the module lists every part the
+   item asks. Give that list to `Parts` and end the test with `finish()`, which raises what
+   failed: a part missing from the list fails the item, and so does a listed part that was not
+   asked. If a failed part leaves nothing to ask another from, say so with `Parts.leave`, name
+   the other under `hides`, and give `Parts` the route's `known_failure(...)`
+   (`tests/conformance/_promise.py`) as well. Any failed assertion in a named part counts as the known
+   failure. To bind it to the defect, pass `known=` to `bounded`: whether what you saw has the
+   shape of the defect.
 5. **The positive control** (`@pytest.mark.positive_control("<row id>")`). It shows that the
    test's judge accepts an honest result, then refuses it with one thing wrong at a time, the
    last of several included. Check the reason of the refusal too (`assert_refused_because`):
@@ -3804,6 +3834,34 @@ transfer and so on). A test that asks two things is two rows.
 
 The reasons behind the pieces are in the command-execution conformance design
 (`docs/superpowers/specs/2026-11-13-command-execution-conformance-design.md`).
+
+### When a promise gets weaker
+
+`make check-breaking` and CI compare what every route promises with the merge base
+(`scripts/check_conformance_losses.py`). Each loss needs a line in a commit message. A loss is a
+route or a part that is no longer asked or drawn, a part that worked and is now expected to fail,
+hidden, refused or not covered, and another issue, refusal, answer or leak. A new route of a
+behaviour and a machine that were there before has to work, or it is a loss too. What a new
+behaviour, machine or profile does not do is only listed.
+
+- **Add a known failure.** File the defect and write the entry. If its routes are on `main`
+  already, it needs the line: commit, run `make check-breaking`, copy the line it prints into the
+  commit message, write the reason, and amend.
+- **Fix one.** Delete the entry, or narrow its `where` or `fails` to what is still broken. No line
+  is needed.
+- **Weaken a promise on purpose.** Rebase on `main` first, because CI compares with its tip. Then
+  commit, run the check and copy the line, as above.
+
+```text
+Conformance-loss: <behaviour> <number of losses> <digest>: <why this is right>
+```
+
+The maintainer reads the lines and the losses in the summary of CI's `lint-python` job, so write
+the reason for someone who did not see the change. The line is a footer: it stands with the other
+trailers, after a blank line, in a commit with a conventional subject (`test: ...`). Under any
+other subject it is not read. A landing has one line for each behaviour, in any of its commits,
+and a squash has to keep it. The digest is over the very losses of the whole landing, so when they
+change, the line is stale and the check prints the new one.
 
 ### Declaring a limitation
 

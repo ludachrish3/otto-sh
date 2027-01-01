@@ -27,6 +27,7 @@ import pytest
 from otto.host.host import BaseHost
 from tests.conformance._console_safety import opens_a_single_client_console
 from tests.conformance._entry import opened
+from tests.conformance._expected_at import refusal
 from tests.conformance._frame_stimuli import (
     assert_a_spliced_marker_is_refused,
     assert_every_value_is_compared,
@@ -45,7 +46,6 @@ from tests.conformance._terminals import (
     assert_refused_by_name,
     assert_the_refusal_judge_refuses,
     by_default,
-    owed_mode,
     terminal_keyword,
 )
 
@@ -98,8 +98,8 @@ async def test_a_named_session_keeps_the_frame_hidden(
     mark = mint_mark()
     lookalike = lookalike_case(resolved_cell.vocabulary)
     async with opened(resolved_cell) as host:
-        by_shape = shape_cases(resolved_cell, host)
-        refused = owed_mode(resolved_cell) == "refused"
+        by_shape = shape_cases(resolved_cell)
+        refused = refusal(resolved_cell, "frame-session") is not None
         shapes = SESSION_SHAPES[:1] if refused else SESSION_SHAPES
         cases = [*(by_shape[shape] for shape in shapes), lookalike]
         async with host.open_session(SESSION_NAME) as session:
@@ -161,8 +161,8 @@ async def test_control_a_frame_in_a_named_session_is_refused_and_seen_in_every_s
     label = cell_label(resolved_cell)
     mark = mint_mark()
     async with opened(resolved_cell) as host:
-        one_line = shape_cases(resolved_cell, host)["one line"]
-        if owed_mode(resolved_cell) == "refused":
+        one_line = shape_cases(resolved_cell)["one line"]
+        if refusal(resolved_cell, "frame-session") is not None:
             await assert_the_refusal_judge_refuses(
                 open_and_leave(host, by_default(resolved_cell)), resolved_cell
             )

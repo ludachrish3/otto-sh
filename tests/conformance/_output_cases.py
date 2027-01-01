@@ -12,10 +12,10 @@ nothing.
 """
 
 import dataclasses
+from collections.abc import Mapping
 from typing import Literal
 
 from otto.host.limitation import Limitation
-from otto.host.options import UNESCAPED_IAC
 from otto.result import CommandResult
 from otto.testing import OutputCase
 from tests.conformance._vocabulary import OutputArm, Vocabulary
@@ -102,24 +102,28 @@ def declared_exact_output(host: object) -> "Limitation | None":
 
 @dataclasses.dataclass(frozen=True)
 class ArmCases:
-    """The output arm one opened host runs, and the cases it expects there."""
+    """The output arm one route runs, and the cases it expects there."""
 
     arm: OutputArm
     cases: "list[OutputCase]"
 
 
-def arm_cases(words: Vocabulary, host: object) -> ArmCases:
-    """The arm *host* runs and the cases it expects there.
+def unescaped(told: "Mapping[str, object] | None") -> bool:
+    """Whether *told*, the expected results' answer for ``exec-output-exact`` on a route, says
+    that the byte 0xFF is sent unescaped there."""
+    return (told or {}).get("unescaped") == "0xFF"
 
-    A console declaring :data:`~otto.host.options.UNESCAPED_IAC` runs the
-    shipped table with each 0xFF row expected as that console carries it,
-    and every other row exactly as written. A declaration that touches none
-    of the cases (a Zephyr shell's) leaves the vocabulary's own arm.
+
+def arm_cases(words: Vocabulary, told: "Mapping[str, object] | None") -> ArmCases:
+    """The arm a route of *words* runs and the cases it expects there, *told* what the expected
+    results say of it.
+
+    Where 0xFF is sent :func:`unescaped`, the shipped table with each 0xFF row expected as such
+    a console carries it, and every other row exactly as written. A userland with an arm of its
+    own (a Zephyr shell's) keeps it.
     """
     cases = words.output_cases
-    if declared_exact_output(host) is not UNESCAPED_IAC or words.output_arm is not (
-        OutputArm.SHIPPED_TABLE
-    ):
+    if not unescaped(told) or words.output_arm is not OutputArm.SHIPPED_TABLE:
         return ArmCases(arm=words.output_arm, cases=cases)
     carried = [dataclasses.replace(case, writes=carried_unescaped(case.writes)) for case in cases]
     return ArmCases(arm=OutputArm.UNESCAPED_IAC, cases=carried)

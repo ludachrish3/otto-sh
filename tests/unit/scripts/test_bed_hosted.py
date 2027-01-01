@@ -38,8 +38,8 @@ def _no_step_summary(monkeypatch):
 
 UNIX = "make coverage-bed-unix"
 UNIX_NAME = "coverage-bed-unix"
-OTHER = "make conformance-bed-unix"
-OTHER_NAME = "conformance-bed-unix"
+OTHER = "make coverage-bed-guests"
+OTHER_NAME = "coverage-bed-guests"
 PAIR = json.dumps([[UNIX, UNIX_NAME]])
 BOTH = json.dumps([[OTHER, OTHER_NAME], [UNIX, UNIX_NAME]])
 
@@ -380,6 +380,46 @@ def test_the_scope_verb_leaves_off_the_run_a_lane_with_green_evidence(monkeypatc
     assert capsys.readouterr().out.splitlines()[-1] == f"run={json.dumps([UNIX])}"
 
 
+_GITHUB_ONLY = (
+    "make conformance-bed-unix",
+    "make conformance-bed-guests",
+    "make conformance-results",
+)
+
+
+@pytest.mark.parametrize("key", _GITHUB_ONLY)
+@pytest.mark.parametrize("shown", ["success", "failure"])
+def test_a_lane_that_only_github_can_pass_takes_no_local_result(monkeypatch, capsys, key, shown):
+    """Green evidence does not stand in for its job, red evidence does not fail it, and the
+    other lane of the change still takes its own."""
+    name = key.removeprefix("make ")
+    calls = _evidence_double(monkeypatch, {key: shown})
+    needs = json.dumps({key: name})
+    jobs: "list[dict[str, object]]" = []
+    monkeypatch.setattr(hosted, "run_jobs", lambda api, slug, run_id: jobs)
+    assert hosted.main(_argv(needs, extra=ASKED)) == 1
+    out = capsys.readouterr().out
+    assert out.startswith(f"red   {name}: it did not pass (no job in the run)")
+    assert "local evidence" not in out
+    jobs.append(_job(f"{name} (copy 1)", "success"))
+    assert hosted.main(_argv(needs, extra=ASKED)) == 0
+    assert calls == []
+    assert hosted.main(["scope", "--needed", needs, "--repo-slug", "o/r", *ASKED]) == 0
+    assert f"run={json.dumps([key])}" in capsys.readouterr().out.splitlines()
+    calls = _evidence_double(monkeypatch, {UNIX: "success"})
+    assert hosted.main(_argv(needs, NEEDS_ONE, extra=ASKED)) == 0
+    assert calls == [("o/r", SHA, TREE, [UNIX])]
+
+
+def test_every_other_hosted_lane_takes_its_evidence(monkeypatch):
+    assert sorted(hosted.GITHUB_ONLY) == sorted(_GITHUB_ONLY)
+    monkeypatch.setattr(hosted, "run_jobs", lambda api, slug, run_id: [])
+    others = {k: v for k, v in gate_scope.HOSTED_LANES.items() if k not in _GITHUB_ONLY}
+    assert others
+    _evidence_double(monkeypatch, dict.fromkeys(others, "success"))
+    assert hosted.main(_argv(json.dumps(others), extra=ASKED)) == 0
+
+
 @pytest.mark.parametrize("verb", ["scope", "verdict"])
 def test_a_list_of_needed_lanes_is_required_and_empty_text_is_refused(verb, capsys):
     tail = ["--scope-result", "success", "--repo-slug", "o/r", "--run-id", "1"]
@@ -632,8 +672,8 @@ def test_the_lanes_of_a_pull_request_and_of_a_call_are_disjoint_and_add_up_to_th
 
 def test_a_called_run_has_exactly_the_lanes_asked_for_whatever_the_event():
     for event in ("pull_request", "push", "workflow_dispatch"):
-        got = hosted.lanes_for(event, json.dumps([OTHER, "make conformance-bed-guests"]))
-        assert _keys(got["unix"]) == [OTHER]
+        got = hosted.lanes_for(event, json.dumps([UNIX, "make conformance-bed-guests"]))
+        assert _keys(got["unix"]) == [UNIX]
         assert _keys(got["guests"]) == ["make conformance-bed-guests"]
 
 

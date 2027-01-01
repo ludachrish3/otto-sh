@@ -3,7 +3,7 @@
 A row of its own beside ``test_identity_login_library_contract.py``, whose login, judges and
 bounds it uses: ``host.login()``, naming no user, awaited in a child on a pseudo-terminal inside
 ``as_user(user=<user>)`` on the cell's own login, lands as the block's user
-(``as-user/<user>/login/is-user``). ONE user a cell, the first other than the cell's login and
+(``block/login/is-user``). ONE user a cell, the first other than the cell's login and
 root with a login of their own
 (:func:`~tests.conformance.test_identity_login_library_contract.block_user`): ``login`` either
 reads the block or does not, whoever the block names, so a second user would buy a second login
@@ -25,7 +25,6 @@ import pytest
 
 from tests.conformance import test_identity_login_library_contract as _library
 from tests.conformance._identity import passing_directions
-from tests.conformance._known_failure import KnownFailure
 from tests.conformance._login_seen import reported_beside
 from tests.conformance._parts import Parts
 from tests.conformance._resolved import ResolvedCell
@@ -34,21 +33,12 @@ from tests.conformance._sample import cell_label
 # One login: 323.5 s at its worst (test_identity_login_library_contract.py), and a tenth over it.
 pytestmark = [pytest.mark.asyncio, pytest.mark.conformance, pytest.mark.timeout(360)]
 
-_ITEM = "test_a_library_login_inside_as_user_is_the_blocks_user"
-
 applicable_cell = _library.opens_in_a_block
 
 
 def asked_parts(resolved: ResolvedCell, test_name: str) -> "list[str]":
     """Every part *test_name* asks on *resolved*."""
     return _library.parts_of(_library.block_login(resolved))
-
-
-def expected_item_failure(resolved: ResolvedCell, test_name: str) -> "KnownFailure | None":
-    """Who the login is, which the filed defect breaks."""
-    if test_name != _ITEM or not applicable_cell(resolved):
-        return None
-    return _library.known_break(_library.block_login(resolved))
 
 
 @pytest.mark.entries("login")

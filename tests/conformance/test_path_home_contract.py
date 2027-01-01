@@ -50,12 +50,9 @@ from tests.conformance._halves import (
     placed_bytes,
     refuses,
 )
-from tests.conformance._known_failure import TILDE_ISSUE, KnownFailure
 from tests.conformance._parts import Parts, assert_refused_because
 from tests.conformance._path_domain import (
-    Known,
     in_path_domain,
-    known_item_failure,
     path_applies,
     path_draw,
     path_name,
@@ -84,44 +81,6 @@ def applicable_cell(resolved: ResolvedCell) -> bool:
 
 _TILDE_TEST = "test_a_tilde_is_the_home"
 _NAMED_HOME_TEST = "test_a_named_home_is_refused"
-_TILDE_BREAK = "a remote path that starts with `~` is not taken as the login's home"
-_NAMED_HOME_BREAK = "a remote path `~name` is taken as a directory of that name"
-
-_KNOWN: "dict[tuple[str, str], Known]" = {
-    (_TILDE_TEST, "scp"): Known(
-        issue=f"#{TILDE_ISSUE}",
-        what=_TILDE_BREAK,
-        parts=("put", "put-default-dir"),
-    ),
-    **{
-        (_TILDE_TEST, transfer): Known(
-            issue=f"#{TILDE_ISSUE}",
-            what=_TILDE_BREAK,
-            parts=("put", "get", "put-default-dir", "get-default-dir"),
-        )
-        for transfer in ("sftp", "nc", "shell")
-    },
-    (_TILDE_TEST, "ftp"): Known(
-        issue=f"#{TILDE_ISSUE}",
-        what="with `default_dest_dir` set, ftp joins a `~` destination onto it",
-        parts=("put-default-dir",),
-    ),
-    **{
-        (_NAMED_HOME_TEST, transfer): Known(
-            issue=f"#{TILDE_ISSUE}",
-            what=_NAMED_HOME_BREAK,
-            parts=("name-put", "name-get"),
-        )
-        for transfer in ("scp", "sftp", "nc", "shell", "ftp")
-    },
-    ("test_a_semicolon_is_part_of_the_name", "scp"): Known(
-        issue="#1671",
-        what="scp's get passes a remote name to the remote shell, which runs what follows a `;`",
-        parts=("get", "get-canary"),
-    ),
-}
-
-
 _HOME_PARTS = ("put", "get", "put-default-dir", "get-default-dir", "left-clean")
 
 _PARTS: "dict[str, tuple[str, ...]]" = {
@@ -142,11 +101,6 @@ _PARTS: "dict[str, tuple[str, ...]]" = {
 def asked_parts(resolved: ResolvedCell, test_name: str) -> "list[str]":
     """Every part *test_name* asks on *resolved* (:data:`_PARTS`)."""
     return list(_PARTS[test_name])
-
-
-def expected_item_failure(resolved: ResolvedCell, test_name: str) -> "KnownFailure | None":
-    """The known break of *test_name* on *resolved*'s transfer backend, if there is one."""
-    return known_item_failure(_KNOWN, resolved, test_name)
 
 
 SUFFIXES = {

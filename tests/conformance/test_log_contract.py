@@ -10,7 +10,7 @@ reads the stamp to decide where it shows), and nothing at all under
 command or its output.
 
 This contract issues every output case the output contract issues
-(:func:`~tests.conformance._output_cases.arm_cases`, so the two
+(:func:`~tests.conformance._frame_stimuli.cases_of`, so the two
 contracts never choose differently) through the cell's entry under each log
 mode, and compares the host's output records
 (:func:`~tests.conformance._log.logged_lines`) with the lines of the
@@ -32,8 +32,8 @@ from otto.logger.mode import LogMode
 from otto.logger.relay import log_lines
 from otto.testing import OutputCase
 from tests.conformance._entry import issue, opened
+from tests.conformance._frame_stimuli import cases_of
 from tests.conformance._log import OutputRecord, logged_output, records_containing
-from tests.conformance._output_cases import arm_cases
 from tests.conformance._resolved import ResolvedCell
 from tests.conformance._sample import cell_label
 
@@ -111,7 +111,7 @@ async def test_the_log_receives_the_lines_of_value(
     None under ``NEVER``, and nothing of a NEVER command in any record of otto's, at any level.
     """
     async with opened(resolved_cell) as host:
-        cases = arm_cases(resolved_cell.vocabulary, host).cases
+        cases = cases_of(resolved_cell).cases
         note_observable(
             f"the records the host log receives for {len(cases)} output cases, against the "
             f"lines of `value` and their mode stamps, under log=NORMAL, QUIET and NEVER; and "
@@ -164,11 +164,7 @@ async def test_control_a_log_that_drops_blank_lines_is_refused(resolved_cell: Re
     label = cell_label(resolved_cell)
     with blank_lines_dropped():
         async with opened(resolved_cell) as host:
-            blank = [
-                case
-                for case in arm_cases(resolved_cell.vocabulary, host).cases
-                if _has_blank_line(case)
-            ]
+            blank = [case for case in cases_of(resolved_cell).cases if _has_blank_line(case)]
             assert blank, (
                 f"{label}: no output case has a blank line, so the control has nothing to drop"
             )
