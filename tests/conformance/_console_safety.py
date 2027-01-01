@@ -19,7 +19,7 @@ inherits nothing, and the venue's default ``-n auto --dist loadgroup``
 (``pyproject.toml`` addopts) would put two workers on one console.
 
 WHAT THE COLLISION ACTUALLY LOOKS LIKE HERE, measured rather than assumed,
-because it is not the shape the integration tree faces. The bed space is 55
+because it is not the shape the integration tree faces. The bed space is 47
 cells of which 11 open a single-client console: the 7 ``bed-zephyr`` cells --
 ONE cell per guest, since a Zephyr host reports a single ``(term, console)``
 pair -- plus the 4 cells that reach a unix host over the ``console`` term
@@ -43,7 +43,7 @@ worker, so the shared holders are never two clients of one console. This tree
 has no such stamp (see below), so SHARED would permit exactly the collision
 above. EXCLUSIVE costs the parallelism of running two DIFFERENT guests at
 once, which is 11 cells' worth of the space and, at the default budget of 8
-drawn from 55, usually one or two.
+drawn from 47, usually one or two.
 
 ANOTHER PYTEST SESSION of the same user is serialized too: the lock lives
 under ``tests._fixtures.bed_locks.bed_lock_root()``, as the integration
@@ -118,15 +118,15 @@ survive the correction:
   inferring it from a nodeid suffix.
 - THERE IS ALMOST NO PARALLELISM TO PRESERVE. A group's whole advantage over
   an exclusive lock is that two DIFFERENT guests can still run at once; 11 of
-  the 55 cells are console cells, and at the default budget of 8 a run draws
+  the 47 cells are console cells, and at the default budget of 8 a run draws
   one or two of them.
 
 WHY NOT DROP THE CONSOLE CELLS FROM THE SPACE. That is the safest option and
 it was rejected on what it costs: spec s4 names the Zephyr guests as bed
-hosts, and a venue that resolves 44 of 55 cells would ship without ever
+hosts, and a venue that resolves 36 of 47 cells would ship without ever
 reaching the one host family whose contract nothing else crosses. The
 exclusion would also have to be argued down in the docs as deliberate rather
-than accidental. The lock keeps all 55.
+than accidental. The lock keeps all 47.
 """
 
 import fcntl
@@ -162,7 +162,7 @@ from tests.conformance._resolved import ResolvedCell
 # rule against otto's OWN answer -- `isinstance(host, EmbeddedHost)`, the class
 # whose `__post_init__` is the only place in `src/` that sets
 # `TelnetOptions.single_client_console=True`, or a host built on the
-# `console` term -- over the whole 55-cell space, so a renamed kind reddens
+# `console` term -- over the whole bed space, so a renamed kind reddens
 # there instead of silently unprotecting a guest.
 SINGLE_CLIENT_CONSOLE_KINDS = frozenset({BED_ZEPHYR})
 
@@ -182,8 +182,8 @@ FAMILY_RESOURCE_NAME = "busybox_family.resource"
 # guests) contend for its CPU the way the BusyBox guests contend for
 # `test1`'s. A guest whose lab entry hops through this host, and that is not a
 # single-client console cell, takes the lock below. Keyed on the hop and not
-# on the kind: the Ubuntu guest's kind is `bed-unix`, the same as `test1` to
-# `test4` themselves.
+# on the kind: the Ubuntu guest's kind is `bed-unix`, the same as `test1`'s
+# own.
 TEST4_GUESTS_HOP = "test4"
 TEST4_GUESTS_GATE_NAME = "test4_guests.gate"
 TEST4_GUESTS_RESOURCE_NAME = "test4_guests.resource"

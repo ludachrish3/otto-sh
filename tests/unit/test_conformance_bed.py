@@ -270,14 +270,6 @@ RECORDED_ORDER = [
     ("bb1350", "ssh", "shell"),
     ("bb1350", "ssh", "nc"),
     ("bb1350", "console", "shell"),
-    ("test4", "ssh", "scp"),
-    ("test4", "ssh", "sftp"),
-    ("test4", "ssh", "ftp"),
-    ("test4", "ssh", "nc"),
-    ("test4", "telnet", "scp"),
-    ("test4", "telnet", "sftp"),
-    ("test4", "telnet", "ftp"),
-    ("test4", "telnet", "nc"),
     ("zephyr37_fat", "telnet", "console"),
     ("zephyr37_lfs", "telnet", "console"),
     ("zephyr37_nofs", "console", "console"),
@@ -402,7 +394,7 @@ def test_the_bed_labs_overlap_so_the_dedup_is_not_vacuous():
     ``test_no_bed_cell_is_offered_twice`` only means something while the raw
     concatenation actually contains a repeat. It does: ``test1`` declares
     membership in both ``unix`` and ``busybox``, so ``BED_LABS`` concatenated
-    without de-duplication is 63 cells with ``test1``'s 8 listed twice. If a
+    without de-duplication has ``test1``'s 8 cells twice. If a
     future lab-data edit ends that overlap, this fails and says so, rather
     than letting the de-duplication quietly become untested code.
     """
@@ -856,7 +848,7 @@ def test_a_cell_builds_even_when_the_out_of_tree_frame_was_evicted():
 
 # --- The lab context a hopped cell needs (Task 4b) --------------------------
 #
-# 20 of the 55 bed cells name a host that is only reachable THROUGH another
+# 20 of the 47 bed cells name a host that is only reachable THROUGH another
 # one: the five BusyBox guests hop `test1` (bb1350 three times, over telnet,
 # ssh and console) and the seven Zephyr guests hop `test4` (measured,
 # `tests/_fixtures/lab_data/tech1/lab.jsonnet`). `test2`'s three console cells
@@ -1546,7 +1538,7 @@ def test_every_host_otto_builds_as_embedded_is_serialized():
     ``SINGLE_CLIENT_CONSOLE_KINDS`` is spelled in this suite's own kind
     vocabulary, so on its own it can only ever agree with itself: rename the
     kind and the protection would switch off with every assertion about it
-    still green. This asks otto instead, over all 55 cells, and it is the
+    still green. This asks otto instead, over every bed cell, and it is the
     reason the predicate is allowed to stay a cheap string membership.
     """
     assert not _unprotected_console_cells()
@@ -1934,14 +1926,13 @@ def test_the_import_probe_can_see_a_module_that_does_import_them():
 # has to come through here and be seen.
 NO_FILESYSTEM_GUESTS = ["zephyr37_nofs", "zephyr37_llext", "zephyr44_llext"]
 
-# What the other thirteen elements answer. `/RAM:` and `/lfs` are otto's, via
+# What the other twelve elements answer. `/RAM:` and `/lfs` are otto's, via
 # `build_filesystem`; `/tmp` is the value `tests/conftest.py`'s `_UNIX_KIT`
 # and `_BUSYBOX_KIT` already declare for these same hosts.
 EXPECTED_SCRATCH = {
     "test1": "/tmp",
     "test2": "/tmp",
     "test3": "/tmp",
-    "test4": "/tmp",
     "bb1161": "/tmp",
     "bb1211": "/tmp",
     "bb1281": "/tmp",
@@ -1972,12 +1963,12 @@ def test_the_transfer_domain_excludes_exactly_the_filesystem_less_guests():
     one does) fails the element comparison, and a domain that quietly NARROWS
     (a `fat-ram` guest losing its mount) fails it the other way.
 
-    52 of 55, not "most of them": the count is written down because the set
+    44 of 47, not "most of them": the count is written down because the set
     comparison alone would still pass if a fourth guest were added with no
     filesystem and this list were updated to match without anyone asking why.
     """
     space = bed_space()
-    assert len(space) == 55
+    assert len(space) == 47
 
     outside = _outside_the_domain(space)
     assert sorted({rc.cell.element for rc in outside}) == sorted(NO_FILESYSTEM_GUESTS)
@@ -1985,7 +1976,7 @@ def test_the_transfer_domain_excludes_exactly_the_filesystem_less_guests():
         f"a Zephyr host reports a single (term, console) pair, so each excluded guest "
         f"contributes exactly one cell -- got {[cell_label(rc) for rc in outside]}"
     )
-    assert len(_inside_the_domain(space)) == 52
+    assert len(_inside_the_domain(space)) == 44
 
 
 #: The bed cells the path contracts run on: every cell of the unix kind's richest
@@ -2014,7 +2005,6 @@ PATH_DOMAIN_BED = [
     "bed-unix[test2:telnet:scp]",
     "bed-unix[test2:telnet:sftp]",
     "bed-unix[test3:ssh:scp]",
-    "bed-unix[test4:ssh:scp]",
     "bed-zephyr[zephyr27_fat:telnet:console]",
     "bed-zephyr[zephyr37_fat:telnet:console]",
     "bed-zephyr[zephyr37_lfs:telnet:console]",
@@ -2106,8 +2096,6 @@ ANSWER_DOMAIN_BED = [
     "bed-unix[test2:telnet:nc]",
     "bed-unix[test3:ssh:scp]",
     "bed-unix[test3:telnet:scp]",
-    "bed-unix[test4:ssh:scp]",
-    "bed-unix[test4:telnet:scp]",
     "bed-zephyr[zephyr27_fat:telnet:console]",
     "bed-zephyr[zephyr37_fat:telnet:console]",
     "bed-zephyr[zephyr37_lfs:telnet:console]",
@@ -2179,11 +2167,8 @@ _HOOKED_ANSWER_BED = [
     "bed-unix[test1:ssh:scp]",
     "bed-unix[test2:ssh:nc]",
     "bed-unix[test3:ssh:scp]",
-    "bed-unix[test4:ssh:scp]",
 ]
-_EXPECT_ANSWER_BED = sorted(
-    [*ANSWER_DOMAIN_BED, "bed-unix[test2:telnet:sftp]", "bed-unix[test4:telnet:ftp]"]
-)
+_EXPECT_ANSWER_BED = sorted([*ANSWER_DOMAIN_BED, "bed-unix[test2:telnet:sftp]"])
 _LOOPBACK_ANSWER = ["loopback-ssh[loopback:ssh:scp]", "loopback-ssh[loopback:ssh:sftp]"]
 
 
@@ -2597,7 +2582,7 @@ def test_a_declared_domain_narrows_the_parametrization_to_its_cells(monkeypatch)
 def test_a_domain_that_narrows_the_draw_to_nothing_raises_rather_than_skipping(monkeypatch):
     """INJECTED: pytest's answer to an empty parameter set is a SKIP.
 
-    Unreachable from real data -- 3 of 55 bed cells and 0 of 8 hermetic ones
+    Unreachable from real data -- 3 of 47 bed cells and 0 of 8 hermetic ones
     are outside the only domain that exists, so no draw of 8 can miss every
     applicable cell. That is exactly why it is injected here instead of being
     left as a check nothing has ever reached: a skipped contract reports
@@ -4333,7 +4318,6 @@ def test_the_zephyr_guests_are_asked_in_the_zephyr_dialect_and_nobody_else_is() 
         "test1",
         "test2",
         "test3",
-        "test4",
     }, f"the POSIX dialect reached {sorted(posix)}"
     assert busybox == {
         "bb1161",
@@ -4512,19 +4496,19 @@ def test_the_bed_s_sudo_user_arm_owes_what_the_second_user_s_sudo_does() -> None
     contract's answer for that user: root behind otto's prompt line on ``run``,
     and on ``exec`` where sudo asks every time (test3); bare root on ``exec``
     where sudo keeps its timestamp (test1); sudo's refusal where the user may
-    not sudo (test2, test4), raised on ``exec``."""
+    not sudo (test2), raised on ``exec``."""
     prompted, bare = (
         _options.Answer(ROOT_LOGIN, sudo_prompted=True),
         _options.Answer(ROOT_LOGIN, sudo_prompted=False),
     )
     built = _bed_unix_sudo_user_arms()
-    assert {element for element, _ in built} == {"test1", "test2", "test3", "test4"}, built
+    assert {element for element, _ in built} == {"test1", "test2", "test3"}, built
     for (element, entry), arm in built.items():
         assert arm is not None, f"{element}/{entry}: no sudo+user arm"
         assert arm.kwargs == {"sudo": True, "user": "test"}, arm.kwargs
         assert arm.elevates_as is not None
         assert arm.elevates_as.user == "test"
-        if element in ("test2", "test4"):
+        if element == "test2":
             raises = PasswordRefusedError if entry == EXEC else None
             owed: "object" = _options.Denied("test", raises=raises)
         elif entry == RUN or element == "test3":
@@ -4606,7 +4590,6 @@ _ANSWERS_BEFORE_THE_PROXY_USER = {
             ("test1", ("ssh", "telnet")),
             ("test2", ("telnet", "ssh", "console")),
             ("test3", ("ssh", "telnet")),
-            ("test4", ("ssh", "telnet")),
         )
         for term in terms
     },
@@ -4959,12 +4942,24 @@ def test_every_netcat_row_records_the_route_its_lab_entry_takes():
         assert row.route == ("tunnelled" if hopped else "direct"), element
 
 
+def test_a_host_that_is_only_a_hop_is_up_for_others_and_measured_by_nothing():
+    """A crossed lab lists it, since a run needs it up. That gives it no cell and no netcat row."""
+    from tests.conformance._nc_rungs import BED_NETCAT
+
+    crossed = {cell.element for lab in BED_LABS for cell in axis_space(lab, BED_TECH)}
+    assert {*_bed.HOPS_ONLY} == {"test4"}
+    assert crossed & {*hop_targets(BED_TECH)} >= _bed.HOPS_ONLY, "a name that no crossed lab needs"
+    measured = {resolved.host_element for resolved in _whole_bed_space()} | {*BED_NETCAT}
+    assert not measured & _bed.HOPS_ONLY
+    assert crossed - _bed.HOPS_ONLY <= measured
+
+
 def test_the_bed_topology_is_unchanged_by_the_netcat_only_hosts():
-    """Still 55 cells, none of them a netcat-only host; ``chaos`` is still not crossed."""
+    """Still 47 cells, none of them a netcat-only host; ``chaos`` is still not crossed."""
     from tests.conformance._bed import NETCAT_ONLY_ELEMENTS
 
     cells = _bed.bed_topology()
-    assert len(cells) == 55
+    assert len(cells) == 47
     assert not {b.cell.element for b in cells} & set(NETCAT_ONLY_ELEMENTS)
     assert "chaos" in LABS_NOT_CROSSED
 
@@ -4976,7 +4971,7 @@ def test_the_module_guests_in_the_whole_bed_add_a_hop_target_and_no_cell():
 
     assert "test2" in hop_targets(BED_TECH)
     cells = _bed.bed_topology()
-    assert len(cells) == 55
+    assert len(cells) == 47
     assert not {b.cell.element for b in cells} & set(GUESTS)
     assert "modules" in LABS_NOT_CROSSED
     assert "modules" not in BED_LABS
@@ -5237,19 +5232,18 @@ _FRAME_OUTPUT_CONTRACT = (
 #: Each bed element's proxied-leg facts: ``(password_sudo, switch_user,
 #: switch_user_may_sudo, login_sudo)``, from `sudo` in scripts/bed/hosts.json
 #: (`BED_SUDO`): test1 asks and keeps sudo's timestamp, test3 asks every time,
-#: test2 and test4 ask and then refuse.
+#: test2 asks and then refuses.
 _BED_LEG_FACTS = {
     "test1": (True, "vagrant", True, SudoFact(True, True, keeps_timestamp=True)),
     "test2": (False, "vagrant", True, SudoFact(True, False, keeps_timestamp=True)),
     "test3": (True, "vagrant", True, SudoFact(True, True, keeps_timestamp=False)),
-    "test4": (False, "vagrant", True, SudoFact(True, False, keeps_timestamp=True)),
 }
 
 #: The users each leg reaches only through a proxy: the unix guests' declared `mysql`.
 _BED_LEG_PROXY_USERS = {
     element: (ProxyUser(login="mysql", proxy="sudo-su-shell", via="vagrant"),)
     for element in ("test1", "test2", "test3")
-} | {"test4": ()}
+}
 
 
 def test_leg_entry_logs_in_through_via_and_becomes_the_login() -> None:
@@ -5827,18 +5821,18 @@ def test_every_cell_carries_its_login_and_a_leg_is_told_by_its_leg_name() -> Non
 
 
 #: Each bed unix element's base-cell targets: the second user ``test`` by their
-#: own login, ``mysql`` through ``sudo-su-shell`` from ``vagrant`` where the
-#: guest declares it, ``nocred``, whose login the server refuses, and root by elevating
+#: own login, ``mysql`` through ``sudo-su-shell`` from ``vagrant``,
+#: ``nocred``, whose login the server refuses, and root by elevating
 #: ``vagrant``, who may
 #: sudo on every guest.
 _BED_BASE_TARGETS = {
     element: (
         Target("test", OWN_LOGIN, sudo=_bed.BED_SUDO[(element, "test")]),
-        *((Target("mysql", PROXY, via="vagrant"),) if mysql else ()),
+        Target("mysql", PROXY, via="vagrant"),
         Target("nocred", SERVER_REFUSED),
         Target(ROOT_LOGIN, ELEVATION),
     )
-    for element, mysql in (("test1", True), ("test2", True), ("test3", True), ("test4", False))
+    for element in ("test1", "test2", "test3")
 }
 
 
@@ -5856,11 +5850,6 @@ def test_a_bed_cell_s_targets_are_read_off_its_facts() -> None:
         assert resolved.switch_user_may_sudo is (fact is not None and fact.may_sudo), cell_label(
             resolved
         )
-    assert _bed_base("test4", "ssh").targets == (
-        Target("test", OWN_LOGIN, sudo=_bed.BED_SUDO[("test4", "test")]),
-        Target("nocred", SERVER_REFUSED),
-        Target(ROOT_LOGIN, ELEVATION),
-    )
     root_login = _bed_base("bb1350", "ssh")
     assert (root_login.login, root_login.targets) == (ROOT_LOGIN, ())
 
@@ -5869,9 +5858,9 @@ def test_a_bed_leg_s_targets_have_root_only_where_its_login_may_sudo() -> None:
     """On the leg (login ``test``): ``vagrant`` by their own login, ``mysql``, then root.
 
     Root is a target where ``test`` may sudo (test1, test3) and not where sudo
-    refuses them (test2, test4).
+    refuses them (test2).
     """
-    may_elevate = {"test1": True, "test2": False, "test3": True, "test4": False}
+    may_elevate = {"test1": True, "test2": False, "test3": True}
     for base, leg in _bed_legs():
         element = base.cell.element
         expected = (
@@ -7061,7 +7050,7 @@ def test_a_typed_su_is_raised_or_answered_and_never_the_other() -> None:
 
 
 def _second_user_refused_cell(entry: str, lie: "str | None" = None) -> ResolvedCell:
-    """The bed's test2 and test4 base shape: sudo asks the second user and refuses them."""
+    """The bed's test2 base shape: sudo asks the second user and refuses them."""
 
     @contextlib.asynccontextmanager
     async def opener():
@@ -7073,7 +7062,7 @@ def _second_user_refused_cell(entry: str, lie: "str | None" = None) -> ResolvedC
 
 
 def _login_refused_leg(entry: str, lie: "str | None" = None, **leg: object) -> ResolvedCell:
-    """The bed's test2 and test4 leg shape: sudo asks the leg's login and refuses it. *leg*
+    """The bed's test2 leg shape: sudo asks the leg's login and refuses it. *leg*
     names another leg and its hops."""
     return _identity_command_leg(
         entry,
@@ -7998,7 +7987,7 @@ def test_the_login_domain_leaves_out_the_unparsed_telnet_console_and_a_console_s
     A console declaring ``UNESCAPED_IAC`` (bb1350's QEMU ``-serial telnet:``
     bridge) is out; the ser2net console (test2) stays in, for its own login: one through a
     proxy would leave its line logged in. A host whose lab entry declares no user reached
-    through a proxy (test4) has no such login to make.
+    through a proxy has no such login to make.
     """
     from tests.conformance._entry import UNIX, asked_logins
     from tests.conformance._login_session import LOGIN_TERMS
@@ -8082,7 +8071,7 @@ def test_every_bed_cell_item_is_owned_by_the_part_of_its_element():
                     leg
                 )
     assert {"test1", "test2", "test3"} <= owners[UNIX]
-    assert "test4" in owners[GUESTS], "test4 is a guest, though it is a Linux VM like test1"
+    assert {"bb1161", "zephyr37_fat"} <= owners[GUESTS]
     assert owners[UNIX].isdisjoint(owners[GUESTS])
     assert owners[UNIX] | owners[GUESTS] == {rc.cell.element for rc in bed_space()}
 
@@ -8200,7 +8189,7 @@ def test_a_part_deselects_the_other_parts_items_in_this_tree_only(monkeypatch):
     """Items the other part owns are deselected, in order; nothing outside the tree is touched."""
     space = bed_space()
     unix_item = _cell_item(_on(space, "test1"))
-    guest_item = _cell_item(_on(space, "test4"))
+    guest_item = _cell_item(_on(space, "zephyr37_fat"))
     later_unix = _cell_item(_on(space, "test2"))
     outside = _PartItem(path=str(CHECKOUT_ROOT / "tests" / "unit" / "test_elsewhere.py"))
 
@@ -8339,13 +8328,12 @@ def test_each_kind_of_item_lands_in_its_rules_part(selections):
     nc = "test_nc_rung_contract.py"
     # (the part's ids, the words one node id holds, whether the part holds such an id)
     expected = [
-        # a cell, by its element: test1-3 unix, everything else guests, test4 included
+        # a cell, by its element: test1-3 unix, everything else guests
         ("unix", unix, ("[bed-unix[test1:",), True),
         ("unix", unix, ("[bed-unix[test3:",), True),
-        ("guests", guests, ("[bed-unix[test4:",), True),
         ("guests", guests, ("[bed-zephyr[",), True),
         ("guests", guests, ("[bed-busybox[",), True),
-        ("unix", unix, ("[bed-unix[test4:",), False),
+        ("unix", unix, ("[bed-zephyr[",), False),
         ("unix", unix, ("[bed-busybox[",), False),
         ("guests", guests, ("[bed-unix[test1:",), False),
         # a container cell and the ftp jail cell by their parent, so all are unix

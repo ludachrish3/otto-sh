@@ -30,7 +30,7 @@ UNIX = "unix"
 """The part of the bed selection a bed with only the unix lab's hosts serves."""
 
 GUESTS = "guests"
-"""The part that reaches any other host: the Zephyr boards, the BusyBox guests, test4, ubu2404."""
+"""The part that reaches any other host: the Zephyr boards, the BusyBox guests, ubu2404."""
 
 PARTS: "tuple[str, ...]" = (UNIX, GUESTS)
 
@@ -115,7 +115,7 @@ def part_of_element(element: str) -> str:
 
     THE ONE DECISION of which part owns a host, read from the lab file by
     :func:`tests._fixtures.bed_parts.unix_lab_elements`, never typed: today test1, test2 and
-    test3. Everything else is :data:`GUESTS`, test4 and ubu2404 included.
+    test3. Everything else is :data:`GUESTS`, ubu2404 included.
 
     A container's or the ftp jail's element is in no lab, so it reads as a guest here: a CELL
     is owned by its parent (:func:`part_of_cell`).

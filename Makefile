@@ -1698,7 +1698,7 @@ conformance-bed-unix: ## The unix part of `conformance-bed` (#1047): the items o
 	$(call bed_reap)
 	$(call bed_release)
 
-conformance-bed-guests: ## The guests part of `conformance-bed` (#1047): every other item (the Zephyr boards, the BusyBox guests, test4 and ubu2404, the netcat cells of those, and the BusyBox opener witness), which a view holding the unix, busybox, embedded and chaos labs serves. Exhaustive whatever CONFORMANCE_CELLS says. Its records are judged with the other part's, by `conformance-results` (docs/contributing.md, The parts of conformance-bed). Hosted: GitHub's `bed` check runs it; a local run needs lab VMs. JUnit XML lands in reports/junit/conformance-bed-guests/.
+conformance-bed-guests: ## The guests part of `conformance-bed` (#1047): every other item (the Zephyr boards, the BusyBox guests and ubu2404, the netcat cells of those, and the BusyBox opener witness), which a view holding the unix, busybox, embedded and chaos labs serves. Exhaustive whatever CONFORMANCE_CELLS says. Its records are judged with the other part's, by `conformance-results` (docs/contributing.md, The parts of conformance-bed). Hosted: GitHub's `bed` check runs it; a local run needs lab VMs. JUnit XML lands in reports/junit/conformance-bed-guests/.
 	$(call bed_acquire_lab,conformance-bed-guests,$(GUESTS_LABS))
 	$(call bed_reap)
 	@$(SAY) "pytest: host-contract conformance, BED venue, the guests part (real lab hosts)"

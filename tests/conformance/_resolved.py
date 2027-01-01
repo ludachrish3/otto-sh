@@ -383,7 +383,7 @@ class ResolvedCell:
     ``None`` on a base cell, whose own login is the setup road, so a console
     that serves one client never gets a second. On a bed leg it is its base
     cell's :attr:`open_host`: the leg's own login may be unable to elevate
-    (test2 and test4 refuse ``test``), and the base login can. A hermetic leg
+    (test2 refuses ``test``), and the base login can. A hermetic leg
     gets none: its login is the stand-in, and no contract places a file
     there."""
 

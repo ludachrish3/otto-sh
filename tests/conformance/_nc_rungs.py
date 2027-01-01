@@ -107,7 +107,7 @@ class BedNetcat:
         return self.listener[0]
 
 
-# availability_probe printed "ss netstat python proc" on test1-test4 and on
+# availability_probe printed "ss netstat python proc" on test1-test3 and on
 # ubu2404, and "netstat proc" on each of the five BusyBox guests.
 # Each listener check moved a file where it was pinned, with every implementation there.
 _GNU_TOOLS = frozenset({"ss", "netstat", "python", "proc"})
@@ -161,7 +161,6 @@ BED_NETCAT: dict[str, BedNetcat] = {
     "test1": _lab_vm(),
     "test2": _lab_vm(),
     "test3": _lab_vm(),
-    "test4": _lab_vm(),
     **{element: _busybox_guest(element) for element in BUSYBOX_GUEST_VERSIONS},
     # The Ubuntu 24.04 QEMU guest behind test4: `nc` and `netcat` resolve to
     # nc.openbsd there, so the three implementations are selected by their own names.
