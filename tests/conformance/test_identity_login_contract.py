@@ -206,40 +206,6 @@ class Prompted:
 
 _ITEM = "test_a_login_lands_as_the_user_it_names"
 
-NAMING_NO_USER = (
-    "a login naming no user: the who-am-I command typed at its prompt answers exactly the login"
-)
-LANDS = (
-    "a login naming a user it lands as: the who-am-I command typed at its prompt answers exactly "
-    "that user"
-)
-READS_THE_FILES = (
-    f"{LANDS}; a mode-600 file of the login's is refused beside a mode-644 one it reads"
-)
-IS_REFUSED = (
-    "a login naming a user whose login the server refuses: denied by that server, by name, and no "
-    "switch started"
-)
-IS_PROMPTED = (
-    "a login naming root where no credential is declared for it: su's password prompt for root, "
-    "left to the person to answer"
-)
-"""What an item of each kind watches (:func:`observable_for`)."""
-
-ENDS_ON_EXIT = "; the login ends when it is left with exit"
-"""What is added where the way out is owed (:attr:`Asked.by_exit`)."""
-
-
-def observable_for(asked: "Asked") -> str:
-    """What the item that makes *asked*'s login watches."""
-    if isinstance(asked.owed, Prompted):
-        return IS_PROMPTED
-    if isinstance(asked.owed, RefusedLogin):
-        return IS_REFUSED
-    if asked.user is None:
-        return NAMING_NO_USER
-    return (READS_THE_FILES if asked.denied else LANDS) + (ENDS_ON_EXIT if asked.by_exit else "")
-
 
 def applicable_cell(resolved: ResolvedCell) -> bool:
     """A unix host a person logs in to by the command line (``cli_login_cell``: a unix host
@@ -730,29 +696,16 @@ def finish(parts: "Parts | None", found: "list[str]") -> None:
 
 @pytest.mark.entries("login")
 @pytest.mark.logins("unnamed", "own-login", "proxy", "server-refused", "root")
-@pytest.mark.observable(
-    "for each login a person can make on the host -- naming no user, and with --user for "
-    "each user the host reaches by name and for root where the host declares root's "
-    "password -- the who-am-I command typed at its prompt answers exactly that user, and "
-    "where file permissions are real a mode-600 file of the login's is refused beside a "
-    "mode-644 one it reads; a login reached by a switch from a login that is not root "
-    "ends when it is left with exit; --user naming a declared login the server refuses is "
-    "denied by that server, by name, and no switch is started; where the host declares no "
-    "credential for root, "
-    "--user root shows the switch's password prompt for the person to answer"
-)
 async def test_a_login_lands_as_the_user_it_names(
     resolved_cell: ResolvedCell,
     remote_scratch: Path,
     tmp_path: Path,
-    note_observable: "Callable[[str], None]",
 ) -> None:
     """The login lands as the user it names, and only as them; a part each thing it owes."""
     resolved = resolved_cell
     parts = Parts(cell_label(resolved), asked_parts(resolved, _ITEM))
     found: "list[str]" = []
     asked = login_of(resolved)
-    note_observable(observable_for(asked))
     with reported_beside(found, parts):
         await check_accounts(resolved, found)
         async with placed_files(resolved, remote_scratch, asked.denied, found) as files:

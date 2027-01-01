@@ -501,7 +501,7 @@ def preflight(
     ceilings: the per-artifact one against a TEST's budget, the session one
     against a LANE's. A caller that needs the
     whole matrix inside a SINGLE test falls between them —
-    `tests/unit/test_support_matrix.py`'s `_run_conformance` builds the entire
+    `tests/unit/test_conformance_obligations.py` collects the entire
     hermetic space in one subprocess, so a dead source costs it 5 x 60 = 300s
     against a 180s SIGALRM. It is killed as a bare timeout and reports
     "Timeout (>180.0s)" instead of the `make busybox-cache` instructions this

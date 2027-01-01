@@ -53,11 +53,6 @@ def findings_in(place: str, text: str, ids: "Iterable[str]") -> "list[Finding]":
     return [Finding(place, marker, quote, kind) for marker, kind, quote in frame_kinds(text, ids)]
 
 
-def place_of(line: str) -> str:
-    """The place a :meth:`Watch.leaks` line names: the text before its first ``": "``."""
-    return line.partition(": ")[0]
-
-
 @dataclass(frozen=True)
 class KnownLeak:
     """A known product defect's frame leak, as an entry of ``tests/conformance/expected.toml``

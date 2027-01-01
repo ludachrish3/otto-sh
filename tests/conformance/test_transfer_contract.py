@@ -230,10 +230,6 @@ def _transfer_backend(host: BaseHost, cell: Cell) -> BaseFileTransfer:
     )
 
 
-@pytest.mark.observable(
-    "the bytes get() reads back over `{cell.transfer}` after put() of a known payload "
-    "to this host's own scratch directory"
-)
 async def test_put_get_roundtrip_preserves_content(
     resolved_cell: ResolvedCell, remote_scratch: Path, tmp_path: Path, worker_id: str
 ) -> None:
@@ -255,29 +251,17 @@ async def test_put_get_roundtrip_preserves_content(
         )
 
 
-@pytest.mark.observable(
-    "what a small tree put and got back over `{cell.transfer}` leaves behind -- which of "
-    "the two observables that is depends on whether otto walks a tree for this host at all"
-)
 async def test_put_get_roundtrip_recursive_tree(
     resolved_cell: ResolvedCell,
     remote_scratch: Path,
     tmp_path: Path,
     worker_id: str,
-    note_observable: "Callable[[str], None]",
 ) -> None:
     """``put -r`` then ``get -r``: a tree with nesting, an empty directory and
     the tripwire payload, on every cell the transfer contract is about. An
     embedded cell refuses rather than degrades -- that refusal IS its contract.
 
-    THE SAME TWO-OBSERVABLE SHAPE THE MODE CONTRACT HAS, and for the same
-    reason: which of them a cell offers differs by route, and the marker's template
-    cannot express it. A cell that watched the refusal must
-    never be published as a device you can put a tree on, so the branch is
-    RECORDED (``tests/conformance/_observable.py``) rather than aggregated
-    away.
-
-    Which of them a route owes is in the expected results
+    Which of the two a route owes is in the expected results
     (``tests/conformance/expected.toml``, ``transfer-recursive``): otto declares nothing that
     says whether a host can be sent a directory, so nothing here can ask it.
     """
@@ -293,20 +277,6 @@ async def test_put_get_roundtrip_recursive_tree(
     cell = resolved_cell.cell
     refused = refusal(resolved_cell, "transfer-recursive") is not None
     async with resolved_cell.open_host() as host:
-        # THE BRANCH THE MARKER'S TEMPLATE CANNOT EXPRESS, decided by the
-        # expected results, as the mode contract's branch is.
-        #
-        # SAYS ONLY WHAT THE ARM ASSERTS. The assertion below is a `raises`, so
-        # the observable names the raise and stops: whether anything transferred
-        # first, and whether the tree was walked at all, are claims this arm
-        # never makes and an observable is read as evidence.
-        note_observable(
-            f"the NotImplementedError {type(host).__name__} raises for recursive=True"
-            if refused
-            else f"the bytes, nesting and empty directory get(recursive=True) reads back "
-            f"over `{cell.transfer}` after put(recursive=True) of a small tree into this "
-            f"host's scratch directory",
-        )
         if refused:
             with pytest.raises(RECURSION_REFUSAL, match="recursive=True"):
                 await host.put(tree, remote_scratch, recursive=True)
@@ -332,10 +302,6 @@ async def test_put_get_roundtrip_recursive_tree(
     assert (back / "empty").is_dir(), f"{cell}: the empty directory did not round-trip"
 
 
-@pytest.mark.observable(
-    "the bytes of every file in a batch larger than the transfer's concurrency cap, read back "
-    "over `{cell.transfer}` after put() of the batch, once concurrent and once one at a time"
-)
 async def test_put_get_batch_lands_every_file_in_both_modes(
     resolved_cell: ResolvedCell, remote_scratch: Path, tmp_path: Path, worker_id: str
 ) -> None:
@@ -432,16 +398,11 @@ async def test_put_get_batch_lands_every_file_in_both_modes(
                 assert_bed_left_clean(result, path, cell, words)
 
 
-@pytest.mark.observable(
-    "what put(mode=...) leaves behind over `{cell.transfer}` -- which of the two "
-    "observables that is depends on whether the backend carries a permission model"
-)
 async def test_put_lands_the_documented_mode_on_the_host(
     resolved_cell: ResolvedCell,
     remote_scratch: Path,
     tmp_path: Path,
     worker_id: str,
-    note_observable: "Callable[[str], None]",
 ) -> None:
     """Mode survives the transfer where the backend claims to carry it.
 
@@ -479,18 +440,6 @@ async def test_put_lands_the_documented_mode_on_the_host(
     refused = refusal(resolved_cell, "transfer-mode") is not None
     async with resolved_cell.open_host() as host:
         backend = _transfer_backend(host, cell)
-        # THE BRANCH THE MARKER'S TEMPLATE CANNOT EXPRESS. Which observable
-        # this cell offers is what the expected results say of its route, and
-        # only the running test knows it -- so the matrix cell records
-        # what was actually watched rather than the surface's generic name.
-        # See `tests/conformance/_observable.py`.
-        note_observable(
-            f"the mode `stat -c %a` reads back on the host after put(mode=0o{_MODE:o}) "
-            f"over `{cell.transfer}`"
-            if not refused
-            else f"the pre-flight refusal {type(backend).__name__} returns for a non-None "
-            f"mode -- aggregate and per file -- because it declares no permission model",
-        )
         put = await host.put(source, remote_scratch, mode=_MODE)
 
         if refused:
@@ -619,10 +568,6 @@ async def _clear_missing_dir(host: BaseHost, missing_dir: Path, name: str) -> No
     await host.rm(missing_dir, recursive=True, force=True)
 
 
-@pytest.mark.observable(
-    "what put() and get() over `{cell.transfer}` into a directory that does not exist report, "
-    "and whether a regular file then sits at the directory's path"
-)
 async def test_put_and_get_into_a_missing_directory_tell_the_truth(
     resolved_cell: ResolvedCell, remote_scratch: Path, tmp_path: Path, worker_id: str
 ) -> None:

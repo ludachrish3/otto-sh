@@ -1313,7 +1313,7 @@ def test_a_workflow_whose_readers_are_gone_is_a_full_gate():
     ("path", "cls"),
     [
         (".github/workflows/nightly.yml", gs.WORKFLOW),
-        ("schemas/support_matrix.json", gs.TESTS_LEAF),
+        ("schemas/kmodcov_matrix.json", gs.TESTS_LEAF),
     ],
 )
 def test_a_reader_row_with_no_readers_is_no_surviving_reader(monkeypatch, path, cls):
@@ -2296,9 +2296,9 @@ def test_a_measured_matrix_routes_its_readers_as_tests_leaf_changes():
     for path in gs.MEASURED_ROWS:
         assert gs.classify_path(path) == gs.TESTS_LEAF
     scope = _scope(
-        [gs.Change("schemas/support_matrix.json", "M")],
+        [gs.Change("schemas/kmodcov_matrix.json", "M")],
         _real_reader_sources(),
-        head_paths=set(gs.MATRIX_READERS) | {"schemas/support_matrix.json"},
+        head_paths=set(gs.MATRIX_READERS) | {"schemas/kmodcov_matrix.json"},
     )
     assert scope.classes == [gs.TESTS_LEAF]
     family = [
@@ -2319,9 +2319,9 @@ def test_a_measured_matrix_routes_its_readers_as_tests_leaf_changes():
 
 def test_a_measured_matrix_whose_readers_are_gone_is_a_full_gate():
     scope = _scope(
-        [gs.Change("schemas/support_matrix.json", "M")],
+        [gs.Change("schemas/kmodcov_matrix.json", "M")],
         {},
-        head_paths={"schemas/support_matrix.json"},
+        head_paths={"schemas/kmodcov_matrix.json"},
     )
     assert scope.quick_paths == []
     assert scope.guard_files == []
@@ -2329,19 +2329,18 @@ def test_a_measured_matrix_whose_readers_are_gone_is_a_full_gate():
 
 
 def test_the_matrix_reader_census_separates_readers_from_gate_pins():
-    support = 'X = "schemas/support_matrix.json"\n'
     kmodcov = 'X = "schemas/kmodcov_matrix.json"\n'
     sources = {
         "tests/unit/test_new_reader.py": "import json\n" + kmodcov,
-        "tests/unit/scripts/test_gate_pin.py": "from scripts import gate_scope\n" + support,
-        "tests/unit/scripts/test_runner_pin.py": "from scripts.gate_tip import goals\n" + support,
+        "tests/unit/scripts/test_gate_pin.py": "from scripts import gate_scope\n" + kmodcov,
+        "tests/unit/scripts/test_runner_pin.py": "from scripts.gate_tip import goals\n" + kmodcov,
         "tests/unit/scripts/test_both_pin.py": (
-            "from scripts import gate_stamp_common, gate_scope as gs, gate_tip as gt\n" + support
+            "from scripts import gate_stamp_common, gate_scope as gs, gate_tip as gt\n" + kmodcov
         ),
         "tests/unit/scripts/test_dotted_pin.py": "import scripts.gate_tip\n" + kmodcov,
-        "tests/unit/test_unparsable.py": 'def test_a(:\n    "schemas/support_matrix.json"\n',
+        "tests/unit/test_unparsable.py": 'def test_a(:\n    "schemas/kmodcov_matrix.json"\n',
         "tests/unit/test_unrelated.py": "def test_a(): pass\n",
-        "tests/_fixtures/matrix.py": support,
+        "tests/_fixtures/matrix.py": kmodcov,
     }
     assert gs.matrix_readers(sources) == [
         "tests/unit/test_new_reader.py",
@@ -2350,7 +2349,7 @@ def test_the_matrix_reader_census_separates_readers_from_gate_pins():
 
 
 def test_the_matrix_readers_row_is_every_reader_in_the_test_tree():
-    """A new reader of either matrix must join the row, or the row under-gates it."""
+    """A new reader of the matrix must join the row, or the row under-gates it."""
     sources = {
         p: (CHECKOUT_ROOT / p).read_text()
         for p in _head_paths()
@@ -2406,8 +2405,8 @@ def test_head_tree_and_tip_commands_read_the_given_revision(tmp_path):
 def test_tip_commands_read_the_tree_at_the_given_revision(tmp_path):
     """The tip's paths decide routing: a reader deleted after the tip still routes at the tip."""
     repo = tmp_path / "mrepo"
-    reader = "tests/unit/test_support_matrix.py"
-    matrix = "schemas/support_matrix.json"
+    reader = "tests/unit/test_kmodcov_matrix.py"
+    matrix = "schemas/kmodcov_matrix.json"
     (repo / "tests/unit").mkdir(parents=True)
     (repo / "schemas").mkdir()
     _git(repo, "init", "-q", "-b", "main")
@@ -2564,17 +2563,17 @@ _MATRIX_IMPROVED = _MATRIX_REDATED.replace("measured-ok", "measured-broken")
 
 def test_a_matrix_re_dated_and_nothing_else_needs_no_lane():
     base = _MATRIX_BASE
-    scope = _one("schemas/support_matrix.json", base, _MATRIX_REDATED)
+    scope = _one("schemas/kmodcov_matrix.json", base, _MATRIX_REDATED)
     assert scope.classes == [gs.NONE]
     changed_verdict = _MATRIX_IMPROVED
     scope = _scope(
-        [gs.Change("schemas/support_matrix.json", "M")],
+        [gs.Change("schemas/kmodcov_matrix.json", "M")],
         {
-            ("base", "schemas/support_matrix.json"): base,
-            ("head", "schemas/support_matrix.json"): changed_verdict,
+            ("base", "schemas/kmodcov_matrix.json"): base,
+            ("head", "schemas/kmodcov_matrix.json"): changed_verdict,
             **_real_reader_sources(),
         },
-        head_paths=set(gs.MATRIX_READERS) | {"schemas/support_matrix.json"},
+        head_paths=set(gs.MATRIX_READERS) | {"schemas/kmodcov_matrix.json"},
     )
     assert scope.classes == [gs.TESTS_LEAF], "a verdict change still runs the matrix readers"
 
@@ -2622,8 +2621,6 @@ def test_a_whole_release_range_needs_only_live_lanes():
         ("head", "uv.lock"): _bump_lock(_LOCK),
         ("base", "CHANGELOG.md"): "# Changelog\n",
         ("head", "CHANGELOG.md"): "# Changelog\n\n## [99.0.0]\n",
-        ("base", "schemas/support_matrix.json"): base_matrix,
-        ("head", "schemas/support_matrix.json"): head_matrix,
         ("base", "schemas/kmodcov_matrix.json"): base_matrix,
         ("head", "schemas/kmodcov_matrix.json"): head_matrix,
     }
@@ -2732,7 +2729,8 @@ def test_goal_classification_lives_in_the_oracle():
         "chaos-embedded",
     ]
     assert gs.LIVE_GOALS == gs.RANGE_TARGETS == ["check-breaking"]
-    assert gs.STAMPED_GOALS == gs.BED_GOALS, "only a bed lane is stamped (#2439)"
+    assert gs.RESULT_GOALS == ["conformance-results"]
+    assert gs.STAMPED_GOALS == gs.BED_GOALS + gs.RESULT_GOALS, "a bed lane or its judge (#2439)"
     for goal in gs.ALWAYS_GOALS + gs.STATIC_GOALS:  # working checks: classified, never stamped
         assert gs.goals(f"make {goal}") == [goal]
         assert goal not in gs.STAMPED_GOALS
@@ -2915,6 +2913,7 @@ def test_the_guest_row_names_every_lane_that_runs_on_a_guest_and_no_other():
     assert gs.BED_SCRIPT_ROWS == (
         (gs.PROVISION_PATHS, gs.PROVISION_LANES),
         (gs.GUEST_PATHS, gs.GUEST_LANES),
+        (("scripts/conformance_results.py",), ["make conformance-bed"]),
     )
     assert not "scripts/bed/provision/base.sh".startswith(gs.GUEST_PATHS), "a role is no guest's"
     shared = [path for path in gs.GUEST_PATHS if path.startswith(gs.PROVISION_PATHS)]
@@ -3184,7 +3183,7 @@ def test_the_commit_full_column_is_static_lanes_then_the_bed_half():
 def test_an_improving_matrix_is_a_tests_leaf_change_that_names_no_tip_lane():
     # a re-dated matrix is release-owned (class none, the live line alone); a changed verdict
     # is an ordinary tests-leaf change whose readers are hostless unit tests
-    path = "schemas/support_matrix.json"
+    path = "schemas/kmodcov_matrix.json"
     redated = _one(path, _MATRIX_BASE, _MATRIX_REDATED)
     assert redated.classes == [gs.NONE]
     # TIP's base is "origin/main": the display pair, a bare live line
@@ -3536,10 +3535,6 @@ def test_the_host_record_flag_runs_the_lane_only_for_a_diff_reaching_an_input(
     [
         (".github/required_contexts.json", ["required_contexts.json", "REQUIRED_CONTEXTS_FILE"]),
         (".python-versions", [".python-versions"]),
-        (
-            "schemas/support_matrix_changes.json",
-            ["support_matrix_changes.json", "check_matrix_downgrades"],
-        ),
     ],
 )
 def test_a_config_row_is_every_reader_of_its_file(path, names):
@@ -3583,16 +3578,17 @@ _SPLITS = {
         "make coverage-bed-modules",
         "make coverage-bed-guests",
     ],
-    "make conformance-bed": ["make conformance-bed-unix", "make conformance-bed-guests"],
+    "make conformance-bed": [
+        "make conformance-bed-unix",
+        "make conformance-bed-guests",
+        "make conformance-results",
+    ],
 }
 
 
 def _patch_split(monkeypatch):
-    """Give both lanes their parts, known bed goals, and host the first part of each."""
-    part_goals = [line.split()[1] for parts in _SPLITS.values() for line in parts]
+    """Give both lanes their parts, and host the first part of each."""
     monkeypatch.setattr(gs, "LANE_PARTS", _SPLITS)
-    monkeypatch.setattr(gs, "BED_GOALS", [*gs.BED_GOALS, *part_goals])
-    monkeypatch.setattr(gs, "STAMPED_GOALS", [*gs.STAMPED_GOALS, *part_goals])
     monkeypatch.setattr(gs, "SUSPENDED_LANES", {})
     monkeypatch.setattr(gs, "HOSTED_LANES", {parts[0]: "bed-job" for parts in _SPLITS.values()})
 
@@ -3651,7 +3647,8 @@ def test_the_real_split_table_is_made_of_single_bed_goal_lines(monkeypatch):
         assert found, f"{whole} is split into nothing"
         for line in [whole, *found]:
             assert len(gs.goals(line)) == 1
-            assert gs.goals(line)[0] in gs.BED_GOALS
+            assert gs.goals(line)[0] in gs.STAMPED_GOALS
+        assert gs.is_bed(whole)
         assert whole not in parts, "a part is never itself a whole lane"
         assert gs.held_back(whole) is None or not any(map(gs.held_back, found)), (
             "a lane is held back whole or by its parts, not both"
@@ -3765,9 +3762,8 @@ def test_a_part_named_beside_its_whole_lane_is_listed_once(part_first, monkeypat
         special_tip=["make conformance-bed"] if part_first else [part],
     )
     lines = gs.commands(scope, tip=True, base="origin/main")
-    conformance = [line for line in lines if "conformance-bed" in line]
+    conformance = [line for line in lines if "make conformance-" in line]
     assert sorted(conformance) == sorted(_SPLITS["make conformance-bed"])
-    assert len(conformance) == 2, "each part once"
     assert conformance[0] == (part if part_first else "make conformance-bed-unix")
 
 
@@ -3841,6 +3837,7 @@ def test_a_provisioning_change_plans_the_hosted_lanes_for_github_and_the_rest_he
     assert p.hosted == [
         "make conformance-bed-unix",
         "make conformance-bed-guests",
+        "make conformance-results",
         "make coverage-bed-unix",
         "make coverage-bed-modules",
         "make coverage-bed-guests",
@@ -3908,6 +3905,16 @@ def test_every_file_the_unix_job_starts_from_reaches_a_hosted_lane(monkeypatch):
     assert [path for path in sorted(files) if not _tip_hosted(path)] == []
 
 
+@pytest.mark.parametrize(
+    "path", ["scripts/conformance_results.py", "tests/conformance/expected.toml"]
+)
+def test_the_expected_results_and_their_judge_each_need_both_halves_and_the_judge(
+    monkeypatch, path
+):
+    monkeypatch.setattr(gs, "HOSTED_LANES", PRODUCTION_HOSTED)
+    assert _tip_hosted(path) >= set(_SPLITS["make conformance-bed"])
+
+
 def test_a_suspended_lane_is_not_added_for_what_it_runs_on(monkeypatch):
     monkeypatch.setattr(gs, "HOSTED_LANES", PRODUCTION_HOSTED)
     monkeypatch.setattr(gs, "SUSPENDED_LANES", {gs.STABILITY_TUNNEL: "why"})
@@ -3922,10 +3929,10 @@ def test_a_change_beside_what_the_hosted_lanes_run_on_needs_none_of_them(monkeyp
     assert _tip_hosted(path) == set()
 
 
-def test_with_both_conformance_parts_hosted_the_tip_names_no_local_part_of_it(monkeypatch):
+def test_with_every_conformance_part_hosted_the_tip_names_no_local_part_of_it(monkeypatch):
     monkeypatch.setattr(gs, "HOSTED_LANES", PRODUCTION_HOSTED)
     parts = gs.expand_parts(["make conformance-bed"])
-    assert parts == ["make conformance-bed-unix", "make conformance-bed-guests"]
+    assert parts == _SPLITS["make conformance-bed"]
     assert all(gs.held_back(part) is not None for part in parts)
 
 

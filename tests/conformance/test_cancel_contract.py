@@ -178,14 +178,6 @@ async def _cancel_once_started(host, resolved: ResolvedCell, cmd: str) -> None:
 
 
 @pytest.mark.entries("exec")
-@pytest.mark.observable(
-    "after cancelling a witnessed `{words.long_running_command}`, in the form only its "
-    "route's cancel stop can end, once the route under test relayed its start token: "
-    "whether the process it recorded (its pid and start time) is read as stopped, read "
-    "again, if it is not yet, for as long as otto's stop waits for a signalled command to "
-    "exit, and whether the same host answers "
-    "`{words.single_line_command}` afterwards"
-)
 async def test_cancelling_an_exec_stops_its_command_and_leaves_the_host_usable(
     resolved_cell: ResolvedCell,
 ) -> None:

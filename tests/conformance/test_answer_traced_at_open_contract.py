@@ -84,11 +84,6 @@ def asked_parts(resolved: ResolvedCell, test_name: str) -> "list[str]":
 
 @pytest.mark.entries("run", "session")
 @pytest.mark.landings("hooked")
-@pytest.mark.observable(
-    "on the entry's shell, traced from its setup, four calls each completing "
-    "with its own exit code and its own answer as a line of its value, and no marker of otto's "
-    "frame in any value; the trace lines are not judged"
-)
 async def test_a_shell_traced_at_open_leaves_each_answer_its_own(
     resolved_cell: ResolvedCell,
 ) -> None:

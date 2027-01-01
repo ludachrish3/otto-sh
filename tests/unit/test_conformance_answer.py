@@ -292,7 +292,7 @@ def _rounds_module(monkeypatch, reads: "list[str | None]"):
 async def _rounds_failed(monkeypatch, reads: "list[str | None]") -> "frozenset[str]":
     module = _rounds_module(monkeypatch, reads)
     try:
-        await module.test_each_expect_returns_its_own_round(_cell(), lambda note: None)
+        await module.test_each_expect_returns_its_own_round(_cell())
     except PartsFailed as failure:
         return type(failure).parts
     return frozenset()

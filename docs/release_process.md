@@ -141,12 +141,12 @@ does not ship a bound below a version that was already out.
       `make coverage`'s selection on the canary Python, pass/fail. The
       canary's and the middle Pythons' hostless halves are CI's, and the
       primary's session is what `make coverage` just ran.
-   8. The two **matrix stages**, `release-matrix` and `release-kmodcov-matrix`.
-      Each runs its verify lane (`make conformance-bed`, `make kmodcov`),
+   8. The **matrix stage**, `release-kmodcov-matrix`.
+      It runs its verify lane (`make kmodcov`),
       which refuses a downgrade against the committed matrix, then copies the
-      judged candidate over `schemas/support_matrix.json` or
-      `schemas/kmodcov_matrix.json` and commits it when it differs. These are
-      the only stages that write a matrix on their own. A cell's `as_of` is the date the cell was last measured; since only the release's matrix stages write a matrix on their own, that is normally the release that certified it (a by-hand fold or edit re-dates it in its own commit).
+      judged candidate over
+      `schemas/kmodcov_matrix.json` and commits it when it differs. This is
+      the only stage that writes the matrix on its own. A cell's `as_of` is the date the cell was last measured; since only this stage writes the matrix on its own, that is normally the release that certified it (a by-hand fold or edit re-dates it in its own commit).
    9. The **release campaign** (`release-campaign`: every lane the default
       gates exclude, once each; its contents are described under
       [the last two rows are the point](architecture/quality-gates.md#the-last-two-rows-are-the-point)).
@@ -155,17 +155,19 @@ does not ship a bound below a version that was already out.
        each long stage the same judgement is made once without waiting
        (`release_bed.py check`), so a red lane, or a file changed since the
        start, does not cost the stages after it. At the end the checkout must still be the code GitHub tested: HEAD
-       is the commit the record trusts, or differs from it in nothing but the two
-       matrix files the matrix stages commit; the tree has no change and no
+       is the commit the record trusts, or differs from it in nothing but the
+       matrix file the matrix stage commits; the tree has no change and no
        untracked file in the roots the preflight names. When all is green,
-       `wait` writes the judged `HEAD` into the record (`bed_head`).
-   11. **`docs`**, built once, after the matrix stages, so it renders the
-       matrices the release just certified.
+       `wait` writes the judged `HEAD` into the record (`bed_head`), and the
+       artifact that holds what the run measured of the host conformance
+       contracts (`bed_results`).
+   11. **`docs`**, built once, after the matrix stage, so it renders the
+       matrix the release just certified.
    12. The changelog is regenerated at the new version, the version in
        `pyproject.toml` and `uv.lock` is bumped and committed (no tag: the
        tag waits for the merge), and `wheel-check` builds `dist/`.
    13. **Certification** (`release_record.py certify`) needs the judgement: it
-       refuses a record without GitHub's run or without the judged `HEAD`, and a
+       refuses a record without GitHub's run, its measured results or the judged `HEAD`, and a
        `HEAD` that differs from the judged one in more than what the release
        writes after it (`CHANGELOG.md` and the files bump-my-version changes,
        read from `[[tool.bumpversion.files]]` as they stood at the judged
@@ -182,7 +184,7 @@ does not ship a bound below a version that was already out.
    **exclusive use of the bed** (the campaign holds it), and the campaign
    adds about 25 minutes (the chaos lanes are not in it: the nightly runs
    them). A red lane before the bump stops the release before any version
-   commit (the two matrix stages may already have committed a refreshed
+   commit (the matrix stage may already have committed a refreshed
    matrix on the branch; that commit is correct, but `release-preflight`
    refuses a branch that is not `main`'s tip, so land it through its own
    pull request and start the release again from the new tip). `wheel-check`
@@ -198,14 +200,14 @@ does not ship a bound below a version that was already out.
 
    On green the run certifies its head in the record (the commit, its tree
    and the version) and lands the branch like any branch: `make gate-tip`
-   (it runs no lane, since the re-dated matrices and the bump stamp none: it posts
+   (it runs no lane, since the re-dated matrix and the bump stamp none: it posts
    `local-gate` and says that no local gate was needed), `git push -u origin <branch>`, `make gate-status`, and `gh pr
    create --title "chore(release): vX.Y.Z"` with the changelog section as its
    body. It records the pull request's URL (the record's `landed` state) and
    prints `opened <url>: rebase-merge it, then run: make release-tag`.
 
 3. **Merge the release pull request.** The maintainer reviews the diff (the
-   changelog, the bump, the certified matrices) and presses **Rebase and
+   changelog, the bump, the certified matrix) and presses **Rebase and
    merge** once its CI and the `local-gate` status are green. Nothing else
    should land while the release pull request is open, and until the tag is
    pushed: `make release-tag` tags only the tree the run certified.
@@ -227,7 +229,10 @@ does not ship a bound below a version that was already out.
    any other. Another run on `main` would test the same files again.
 
    The tag's name and message are `[tool.bumpversion]`'s `tag_name` and
-   `tag_message` in `pyproject.toml`. When an earlier run tagged and then
+   `tag_message` in `pyproject.toml`, and the message's last line names the
+   run, the artifact and the commit of the measured conformance results.
+   GitHub keeps that artifact for 90 days; if it is gone before the tag, run
+   `make release` again (a [recertification](#release-recertification)). When an earlier run tagged and then
    failed to push, the local tag is pushed again if it names `main`'s tip
    with that message; a local tag of that name on anything else is refused,
    with `git tag -d` as the remedy.
@@ -257,8 +262,8 @@ untagged, so the release cannot simply be repeated. Branch from `main`'s tip
 again (step 1, under another name such as `release/recert`) and run `make
 release`: it sees that the remote has no tag for the current version and that
 the census names that same version, and runs in **recertification mode**:
-every validation stage as usual, the matrices certified and committed when
-they changed, the changelog regenerated for the same version and committed
+every validation stage as usual, the matrix certified and committed when
+it changed, the changelog regenerated for the same version and committed
 when it changed, and **no bump**. When the run committed nothing, there is
 nothing to merge: it certifies `main`'s tip itself (`tip-certified`) and
 prints `main's tip is certified; run: make release-tag`. When it committed,
@@ -368,11 +373,20 @@ Pushing a `v*` tag fires [`.github/workflows/release.yml`](https://github.com/lu
 - A **guard** job inspects the tag. Only final-version tags (`vX.Y.Z`)
   proceed to PyPI. Prerelease tags (`v0.4.0rc1`, `a2`, `b1`, `.dev0`) are
   skipped here — those are for the TestPyPI dry-run workflow instead. For a
-  final tag it then checks that the tag's commit is on `main` (an ancestor
-  of `origin/main`). It does not read `main`'s CI on that commit:
+  final tag it then fetches the tag and checks that it is an annotated tag
+  of the commit the run checked out, and that this commit is on `main` (an
+  ancestor of `origin/main`). It does not read `main`'s CI on that commit:
   `make release-tag` tags only the certified tree, which passed its local
   gate and its pull request's CI before the merge. A tag made by hand off
-  `main` publishes nothing.
+  `main` publishes nothing. Last, it fetches the
+  measured conformance results the tag's message names, and requires them to
+  be green, whole and of the commit GitHub tested for this release. From that
+  commit to the tag, only what a release writes may have changed: the
+  changelog, the version and the kernel module library's matrix. The docs
+  show them as a table, and the release carries them as
+  `conformance-results.json`. If **guard** fails, nothing was published:
+  delete the tag (`git push origin :refs/tags/vX.Y.Z` and `git tag -d
+  vX.Y.Z`), run the recertification, and tag again.
 - **build** produces the sdist and wheel via `make wheel-check`: it builds
   the web frontends first (they ship inside the wheel for air-gapped labs),
   runs the air-gap/brand gates, then `uv build` plus embed assertions —
@@ -437,37 +451,62 @@ Pushing a `v*` tag fires [`.github/workflows/release.yml`](https://github.com/lu
   `scripts/relativize_docs_links.py`, for readers inside an air gap). It runs
   in parallel with **build** and **publish**.
 - **github-release** creates the GitHub Release, attaching the artifacts, the
-  two docs tarballs, and release notes generated by git-cliff.
+  two docs tarballs, `conformance-results.json`, and release notes generated
+  by git-cliff.
 
 ### If the docs job fails
 
-`make release` builds the docs twice before it bumps the version (once among
-its first stages and once after the matrices), so a docs failure normally stops
+`make release` builds the docs before it bumps the version, so a docs failure normally stops
 the release locally and no tag is ever cut. A failure on the
 runner therefore means an environment problem there (npm, apt, the Chromium
 install, a network blip), not broken documentation.
 
 **publish does not depend on docs, deliberately** — a hiccup packing a docs
-tarball must not block the one irreversible step of the release. The cost is
-that such a run publishes to PyPI without creating the GitHub Release. Nothing
-is stuck; recover with whichever of these fits:
+tarball must not block the one irreversible step of the release. The measured
+results are no reason to wait either: **guard** has judged them before anything
+is published. The cost is that such a run publishes to PyPI without creating
+the GitHub Release. Nothing is stuck; recover with whichever of these fits:
 
 1. **Re-run the failed jobs** — `gh run rerun <run-id> --failed`, or the button
    in the Actions tab. The re-run targets the same tag, and **publish** is not
    re-run because it already succeeded, so PyPI is never uploaded to twice.
    When **docs** passes, **github-release** creates the release.
 2. **Create the release by hand.** The tag already exists on GitHub, so this
-   creates the missing release rather than editing anything:
-   `gh release create vX.Y.Z --verify-tag --notes-file <notes> dist/*.whl dist/*.tar.gz`.
-3. **Attach the tarballs to an existing release** — build them locally with the
-   same commands the job runs, then upload:
+   creates the missing release rather than editing anything. The run keeps the
+   packages and the measured results as artifacts; the docs tarballs follow
+   with the next step:
 
    ```bash
-   make docs
-   uv run python scripts/relativize_docs_links.py docs/_build/html docs/_build/offline
-   tar -C docs/_build -czf otto-docs-X.Y.Z.tar.gz --transform 's,^html,otto,' html
-   tar -C docs/_build -czf otto-docs-offline-X.Y.Z.tar.gz --transform 's,^offline,otto,' offline
-   gh release upload vX.Y.Z otto-docs-*.tar.gz
+   gh run download <run-id> --name dist --dir dist
+   gh run download <run-id> --name conformance-results
+   gh release create vX.Y.Z --verify-tag --notes-file <notes> \
+     dist/*.whl dist/*.tar.gz conformance-results.json
+   ```
+
+3. **Attach the tarballs to an existing release** — build them locally, at the
+   tag, with the same commands the job runs, then upload. The docs show the
+   measured results as a table, so that file is fetched first: from the release
+   when it exists, since GitHub deletes a run's artifacts after a time, else from
+   the run. `make docs` does not do here: it keeps pages that were built without
+   the table. Everything goes into a fresh directory, and the parentheses with
+   `set -e` stop at the first command that fails, so nothing half built is
+   uploaded:
+
+   ```bash
+   (
+     set -e
+     V=X.Y.Z
+     out="$(mktemp -d)"
+     gh release download "v$V" --pattern conformance-results.json --dir "$out" ||
+       uv run python -m scripts.conformance_results release --tag "v$V" --out "$out/conformance-results.json"
+     make web
+     OTTO_CONFORMANCE_RESULTS="$out/conformance-results.json" \
+       uv run sphinx-build -E -a -W -b html docs/ "$out/html"
+     uv run python scripts/relativize_docs_links.py "$out/html" "$out/offline"
+     tar -C "$out" -czf "$out/otto-docs-$V.tar.gz" --transform 's,^html,otto,' html
+     tar -C "$out" -czf "$out/otto-docs-offline-$V.tar.gz" --transform 's,^offline,otto,' offline
+     gh release upload "v$V" "$out/otto-docs-$V.tar.gz" "$out/otto-docs-offline-$V.tar.gz"
+   )
    ```
 
 Never move a pushed tag to retry a release. If a tagged commit really does

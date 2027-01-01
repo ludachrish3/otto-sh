@@ -1,12 +1,11 @@
 """The POSITIVE CONTROLS: per surface, the test that proves its observable can go red.
 
-Spec 2026-08-22 §5 refuses a ``measured-ok`` cell that does not name one. Its
-reason is the whole of this module's job: run an assertion across profiles
-without asking whether its observable can even MOVE on those profiles, and
-"the matrix publishes ``measured-ok`` for cells that proved nothing -- the
-guards-that-cannot-fail defect promoted to a *published* artifact, which is
-worse than the silent version because the matrix is what people read instead
-of the tests."
+Run an assertion across profiles without asking whether its observable can even
+MOVE on those profiles, and the results page says "worked" of routes that proved
+nothing: a guard that cannot fail, published, which is worse than a silent one
+because the page is what people read instead of the tests. So a route counts as
+measured only where the control beside the contract left its record too
+(``scripts/conformance_results.py``).
 
 This is not a hypothetical failure in this tree. Three consecutive tasks of
 this workstream each caught a guard that stayed green under mutation -- a
@@ -34,18 +33,10 @@ is only as applicable as the contract it is about. An entry of
 ``tests/conformance/expected.toml`` names the item it breaks, so a control
 beside a known failure is not marked and still has to pass.
 
-**A CONTROL IS NOT A CONTRACT, AND THE ARTIFACT MUST NOT CONFUSE THE TWO.**
-Both take ``resolved_cell``, so signature alone cannot tell them apart. The
-:data:`CONTROL_MARK` marker is what does, in three places that would otherwise
-each get it wrong:
-
-* ``tests/_fixtures/support_matrix.py`` would file a control as an eighth
-  matrix ROW (it discovers contracts by their ``resolved_cell`` parameter);
-* ``tests/conformance/_observation.py`` would emit an observation record for
-  it, with ``surface: null``, which the collator must refuse -- a control's
-  result is evidence about the instrument and never about the host;
-* a reader of the rendered page would have no way to tell which nodeids are
-  the evidence and which are the thing being evidenced.
+**A CONTROL IS NOT A CONTRACT.** Both take ``resolved_cell``, so signature alone
+cannot tell them apart. The :data:`CONTROL_MARK` marker does: without it
+``tests/_fixtures/support_matrix.py`` would file a control as a behaviour of its
+own, and its record would name no behaviour.
 
 THE MARKER CARRIES THE SURFACE IT VOUCHES FOR, rather than a hand-written
 table mapping one to the other. A table is a second copy of a fact the tree
@@ -149,11 +140,6 @@ def mark_string_argument(node: ast.expr, mark_name: str) -> "str | None":
     A marker whose argument is computed puts its value somewhere an AST read
     cannot follow, and the honest answer to that is to fail the tree's
     cross-check rather than to guess.
-
-    Shared with ``tests/conformance/_observable.py``, which reads a second
-    marker of exactly this shape off the CONTRACTS; both go through
-    :func:`mark_string_arguments`, so no two markers can disagree about what
-    ``@pytest.mark.X("y")`` means.
     """
     arguments = mark_string_arguments(node, mark_name)
     if arguments is None:
@@ -171,7 +157,7 @@ def control_surface_of(node: "ast.FunctionDef | ast.AsyncFunctionDef") -> "str |
 
     ``None`` means "not a control at all", which is what
     ``tests/_fixtures/support_matrix.py`` reads to keep a control out of the
-    matrix's surface rows. The empty string means "a control whose marker
+    rows. The empty string means "a control whose marker
     this cannot read", which is a loud failure there rather than a silent
     demotion to contract.
     """
@@ -188,7 +174,7 @@ def walk_test_functions(
     """Every ``test*`` function *path* defines, as ``(nodeid, node)``, in source order.
 
     Walks classes too, so a future ``class TestX`` module is not silently
-    dropped -- and a dropped module would REMOVE matrix rows rather than fail,
+    dropped -- and a dropped module would REMOVE rows rather than fail,
     which is the direction that goes unnoticed.
 
     Shared with ``tests/_fixtures/support_matrix.py``'s contract discovery
@@ -246,8 +232,7 @@ def discover_controls() -> "list[Control]":
     Read from the tree rather than tabulated, for the reason the module
     docstring gives. ``tests/unit/test_support_matrix.py`` asserts the set
     covers every surface exactly once, so a control deleted, renamed or
-    pointed at a surface that no longer exists fails loudly instead of leaving
-    a ``measured-ok`` cell citing a nodeid nothing collects.
+    pointed at a surface that no longer exists fails loudly.
     """
     return [
         Control(surface=surface, nodeid=nodeid)
@@ -363,20 +348,13 @@ def frame_leak_expected_users() -> "list[str]":
 def positive_control_for(surface: str) -> str:
     """The nodeid of the control that proves *surface*'s observable can go red.
 
-    The interface collation consumes: a cell it writes ``measured-ok`` cites
-    this, parametrized on one of that profile's own cells.
-
-    RAISES on a surface with no control, and never answers a default. A
-    default would be a ``measured-ok`` cell citing a plausible-looking nodeid
-    that vouches for nothing, which is precisely the artifact §5 exists to
-    refuse.
+    RAISES on a surface with no control, or with two.
     """
     matches = [control for control in discover_controls() if control.surface == surface]
     if len(matches) != 1:
         raise KeyError(
             f"surface {surface!r} has {len(matches)} positive controls, not 1: "
-            f"{[control.nodeid for control in matches]} -- a `measured-ok` cell for it "
-            f"could not name the test that proves its observable can go red"
+            f"{[control.nodeid for control in matches]}"
         )
     return matches[0].nodeid
 
@@ -400,13 +378,8 @@ def marks_a_positive_control(item: "pytest.Item") -> bool:
 def control_surface_of_item(item: "pytest.Item") -> "str | None":
     """The surface *item* vouches for, read off its marker at RUN time.
 
-    The runtime twin of :func:`control_surface_of`, and the reason it exists is
-    the CONTROL RECORD (``tests/conformance/_observation.py``): a control's
-    outcome never becomes a cell's verdict, but the collator must be able to
-    ask *did the instrument for this surface actually prove itself on this very
-    cell?* before writing ``measured-ok``. A record that could not name its
-    surface would be unanswerable, so this reads the marker rather than
-    guessing from the module the control happens to live in.
+    The runtime twin of :func:`control_surface_of`: a control's record names the
+    behaviour it vouches for (``tests/conformance/_observation.py``).
 
     ``None`` for an item that is not a control, and for a control whose marker
     carries no readable surface -- which

@@ -1,68 +1,39 @@
-"""Render ``schemas/support_matrix.json`` into ``docs/architecture/support-matrix.md``.
+"""Render the host conformance results page, the host families page and the command contract pages.
 
-**A LOOKUP REFERENCE, NOT TEST BOOKKEEPING** (Chris, 2026-08-24). A reader arrives
-asking *can otto do X against a device like mine?*, not *what did the suite measure on
-Tuesday*. So every cell answers that question first, in plain language, and carries its
-provenance second -- the shape
-``docs/architecture/subsystems/busybox-support.md`` already uses for the gap registry,
-whose third column is "What it means for you".
+Run from the root of the checkout::
 
-Run from the checkout root::
-
-    uv run python -m scripts.render_support_matrix           # write the page
+    uv run python -m scripts.render_support_matrix           # write the pages
     uv run python -m scripts.render_support_matrix --check   # report only, write nothing
 
-``-m`` and not a path, for the reason ``scripts/collate_support_matrix.py`` gives at
-length: run as a path, ``sys.path[0]`` is ``scripts/`` and the ``tests`` imports below
-would need a bootstrap above them, which is three ``# noqa: E402`` suppressions for a
-problem the invocation shape does not have.
+(``-m`` and not a path, so that the ``tests`` imports below resolve.)
 
-═══════════════════════════════════════════════════════════════════════════
-WHAT THIS FILE IS ALLOWED TO SAY, AND WHAT IT IS NOT
-═══════════════════════════════════════════════════════════════════════════
-
-**The artifact stores no prose about a verdict, deliberately** -- a hand-written
-sentence beside a machine-written verdict is the fabrication path spec §5's guards
-exist to close, and ``tests/_fixtures/support_matrix.py``'s ``CellCoverage`` docstring
-says so: *the phrasing lives in the renderer*. :data:`VOICE` is that phrasing. It
-describes a **surface** -- what the promise is, and what a contract narrowing its own
-domain means for someone holding the device -- and it never describes a **verdict**.
-Which state a cell is in, which devices it rests on and which transports moved are read
-from the artifact's fields every time.
-
-**NO FIELD IS RECOVERED BY PARSING ENGLISH.** The transport split is read from
-``observed_cells``' own ``element`` / ``term`` / ``transfer`` keys (Task 4b made it
-structural precisely so a renderer would not have to split a ``cell_label`` on brackets,
-or a pipe-joined ``observable`` on ``" | "``). ``observable`` and ``failure_summary`` are
-reproduced VERBATIM and never taken apart.
-
-**THREE STATES, NOT TWO.** ``unaccounted`` -- profile elements minus ``observed_on``
-minus ``not_observable`` -- is DERIVED, never stored, and it is rendered separately from
-``not_observable``. "Measured on 2 of 4, one device cannot express the observable, one
-has never been drawn" and "2 of 4, two cannot express it" are materially different
-claims about someone's hardware.
+The conformance page has two tables of one shape, a promise by a kind of host. What is expected
+comes from the tree alone (``tests/conformance/expected.toml``, through ``_promise.py``); what was
+measured comes from one run's results file (``scripts/conformance_results.py``), which a release
+carries and no commit does. :data:`VOICE` is how each promise is said to a reader. The other pages
+are declarations of the tree, committed and compared byte for byte.
 """
 
 import argparse
 import ast
-import datetime as dt
 import functools
 import json
+import os
 import sys
+from collections import Counter, defaultdict
 from dataclasses import dataclass
 from dataclasses import field as dataclass_field
+from importlib import metadata
 from pathlib import Path
-from typing import TYPE_CHECKING, cast, get_args
+from typing import TYPE_CHECKING, Any, cast, get_args
 
-from scripts.collate_support_matrix import FAILURE_SUMMARY_LIMIT
+from scripts.conformance_results import FAILED, NOT_ASKED, NOT_COVERED, REFUSED, WORKED
+from scripts.docs_build_stamp import BuildStamp, build_stamp
+from scripts.release_bed import RESULTS_FILE
 from tests._fixtures.paths import CHECKOUT_ROOT
 from tests._fixtures.support_matrix import (
-    MATRIX_PATH,
     SURFACES,
-    CellCoverage,
-    cell_coverage,
     discover_contracts,
-    discover_profiles,
 )
 from tests.conformance._entry import entries_declared
 
@@ -78,7 +49,11 @@ if TYPE_CHECKING:
     from otto.host.limitation import Limitation
     from otto.result import CommandResult
     from tests.conformance._expected import Entry
+    from tests.conformance._promise import PromisedItem, RoutePromise
     from tests.conformance._resolved import ResolvedCell
+
+RESULTS_VARIABLE = "OTTO_CONFORMANCE_RESULTS"
+"""Names the results file whose table the page shows: a release's offline documentation sets it."""
 
 PAGE_PATH = CHECKOUT_ROOT / "docs" / "architecture" / "support-matrix.md"
 """The rendered page.
@@ -115,72 +90,28 @@ console setting), they carry no date and no measurement, and
 
 @dataclass(frozen=True)
 class Branch:
-    """ONE of the observables a surface can offer, and what it lets this page say.
+    """A narrower form of a surface's promise, on the cells it holds for.
 
-    ★ A SURFACE DOES NOT ALWAYS HAVE ONE PROMISE, and that is spec §5's whole
-    argument rather than an edge case: *a surface's observable differs by
-    ENVIRONMENT*. ``tests/conformance/_observable.py`` implements it -- a contract
-    may narrow its declared observable from inside its own body, because only the
-    running test knows which arm the device offered it. ``transfer-mode`` takes such
-    an arm: it watches the mode ``stat -c %a`` reads back where the backend carries a
-    permission model, and it watches the pre-flight REFUSAL where it does not.
-
-    **Those two are not two spellings of one promise, and a cell whose contract
-    watched a refusal must not render as a capability.** MEASURED 2026-08-25: all
-    three Zephyr ``transfer-mode`` rows said *"**Yes.** You can put a file and have
-    the permission mode you asked for land on it"* about devices on which otto refuses
-    a mode outright -- the answer column promising the exact opposite of what the cell
-    stored one column over. The observable machinery had captured the branch
-    correctly; a CONSTANT :attr:`Voice.capability` then re-aggregated it away, and
-    nothing tied the sentence to the field it contradicted.
-
-    ``marker``
-        A literal fragment of the observable the contract writes ON THIS ARM, and the
-        one question this file ever asks of an ``observable``. **It is not a parse**:
-        no field is recovered from it, nothing is split, the text is still reproduced
-        verbatim in the evidence, and the answer is a yes/no about which arm ran.
-        PINNED -- :func:`promise_mismatch` requires it to appear verbatim in that
-        contract's own module, so rewording the arm fails the docs build instead of
-        quietly returning the page to the wrong promise.
-    ``capability``
-        The verb phrase completing "you can ..." on this arm. **Empty means this arm
-        watched a refusal**, and no promise may be composed from such a cell.
-    ``headline`` / ``instead``
-        What the row says in place of a promise, on a refusal arm: the bolded lead,
-        and the clause behind it. ``instead``'s code spans are pinned to the contract
-        module the same way :attr:`Voice.narrowed`'s are to the domain rule.
-    ``grid_word``
-        The at-a-glance word for a refusal arm. The grid is read first and by people
-        in a hurry, so it may not publish ``works`` for a cell whose row says otto
-        refuses -- that is the same false promise one level up.
-    ``declared_by``
-        The declaration this arm publishes, as ``module:attr.path``
-        (``otto.host.command_frame:ZephyrFrame.exact_output``). Empty for an arm no
-        :class:`~otto.host.limitation.Limitation` stands behind. When set it must
-        resolve to one: :func:`promise_mismatch` reports a name that does not, so a
-        renamed or deleted declaration fails the build instead of leaving the page
-        citing nothing. The arm's ``capability`` then states the promise WITHOUT the
-        exception, and :func:`branch_capability` appends the declaration's own
-        ``affects`` and ``reason``, so correcting the declaration corrects the promise.
-    ``kinds``
-        The cell kinds (:data:`HOST_KIND_VOICE`'s keys) this arm is watched on, for an
-        arm no ``declared_by`` places: the contract page names the device from it.
-        PINNED to the matrix: ``tests/unit/test_support_matrix.py`` requires it to be
-        exactly the kinds of the drawn cells whose observable carries ``marker``.
-    ``where``
-        The devices this arm covers, in a reader's words, for an arm with no
-        ``kinds`` and no ``declared_by``: without it the bullet says "some
-        devices", and two such arms read as one.
+    A command page prints each one under "Where a device gets a narrower promise".
     """
 
-    marker: str
-    capability: str = ""
-    headline: str = ""
-    instead: str = ""
-    grid_word: str = ""
+    when: "Callable[[ResolvedCell], bool]"
+    """Whether it is this form that holds on a cell the contract is asked of."""
+
+    capability: str
+    """The verb phrase completing "you can ...", without the exception :attr:`declared_by` names."""
+
     declared_by: str = ""
+    """The declaration behind it, as ``module:attr.path``
+    (``otto.host.command_frame:ZephyrFrame.exact_output``); empty where none is. It must resolve
+    to a :class:`~otto.host.limitation.Limitation` (:func:`declaration_problems`), whose own
+    ``affects`` and ``reason`` :func:`branch_capability` appends."""
+
     kinds: "tuple[str, ...]" = ()
+    """The cell kinds (:data:`HOST_KIND_VOICE`'s keys) it holds on, where they name the device."""
+
     where: str = ""
+    """The devices it covers, in a reader's words, where neither of the other two says it."""
 
 
 @dataclass(frozen=True)
@@ -208,62 +139,18 @@ class Unproven:
 
 @dataclass(frozen=True)
 class Voice:
-    """How to talk about ONE SURFACE to someone holding a device.
+    """How to say one surface's promise to someone holding a device."""
 
-    Three strings, none of which may mention a state:
-
-    ``short``
-        the column head in the at-a-glance grid.
-    ``capability``
-        a verb phrase completing "you can ..." -- the promise itself. **Only the
-        promise a surface makes UNCONDITIONALLY belongs here**; a surface whose
-        contract watches a different observable depending on the device declares
-        :attr:`branches` instead, and :func:`promise_of` reads the cell's own
-        ``observable`` to pick between them.
-    ``narrowed``
-        ONE CLAUSE saying what it means that a contract declared some drawn cell
-        **outside its own domain**. This is the phrase that keeps ``not-observable``
-        from reading as ``broken``, and it is surface-specific because the two live
-        narrowings are not the same kind of claim: the transfer contract reads OTTO'S
-        answer (``remote_scratch is None`` for exactly the hosts whose filesystem
-        reports ``supports_transfer`` False), while the timeout contract reads THIS
-        SUITE's (no Zephyr vocabulary declares a ``long_running_command``). The page
-        prints the probe beside the claim so a reader can check it rather than trust
-        it.
-
-        ★ PINNED TO THE RULE, NOT TO THE DOCSTRING IT READS LIKE. These are
-        hand-written sentences, and the drift that matters is a contract's DOMAIN RULE
-        changing while the page keeps publishing the old reason. So
-        ``tests/unit/test_support_matrix.py`` requires every ``code token`` in this
-        clause to appear in that contract's own ``applicable_cell`` source, and
-        requires the clause (with ``narrowed_detail``) to name at least one identifier
-        the predicate's BODY reads -- ``remote_scratch`` for transfer,
-        ``long_running_command`` for timeout. Rename or replace what the rule consults
-        and the guard reddens.
-
-        WHAT IS DELIBERATELY NOT PINNED IS THE PROSE ITSELF, and
-        ``tests/unit/test_docs_gap_sync.py`` is the precedent rather than the
-        counter-example: it says in its own docstring that pinning paragraphs verbatim
-        "would buy a copying ritual rather than a check -- it would redden on a typo
-        fix and stay green on a lie". The compulsory part is the mechanism named; the
-        wording is review's job.
-
-        A SURFACE WHOSE CONTRACT MODULE DECLARES NO ``applicable_cell`` NARROWS
-        NOTHING, so its clause can never be rendered -- the three ``exec`` surfaces
-        today. Their clause names no mechanism, and the same guard requires that (a
-        surface-specific reason from a contract with no domain rule would be a claim
-        nothing produced) and that no cell of theirs carries a ``not_observable`` entry.
-    ``narrowed_detail``
-        the rest of that story, rendered once in the evidence rather than in every
-        table cell it applies to. Short by construction is not the same as complete:
-        a table sentence that carried the whole explanation crowded out the verdict it
-        was explaining.
-    """
-
-    short: str
-    capability: str
     narrowed: str
-    narrowed_detail: str = ""
+    """Why the contract leaves out the devices outside its domain.
+
+    Held to the rule it explains (:func:`narrowing_mismatch`): each code token must appear in the
+    contract's ``applicable_cell``, and one must be something that function's body reads."""
+
+    capability: str = ""
+    """A verb phrase completing "you can ...": the promise where no :attr:`branches` form holds.
+    Empty where no page prints one: of a transfer, and where each entry has its own words."""
+
     reader_narrowed: str = ""
     """:attr:`narrowed` for a first-time user, on the command contract page, where
     the suite's own vocabulary means nothing; empty when :attr:`narrowed` already
@@ -273,10 +160,6 @@ class Voice:
     entry_capabilities: "dict[str, str]" = dataclass_field(default_factory=dict)
     """:attr:`capability` as the page of one entry says it, by entry, where the entry's items
     ask only a part of it: a page promises through an entry what is checked through it."""
-    asked_in_parts: bool = False
-    """Whether the items of one profile ask different parts of :attr:`capability`, by the leg
-    their login takes or the user they name. A passing item then proves its parts and not the
-    whole, which a mixed row says (:func:`_passing_sentence`)."""
     reader_entry_narrowed: "dict[str, str]" = dataclass_field(default_factory=dict)
     """Why the domain drops an ENTRY on hosts that entry reaches, for the same reader, by entry;
     one not here has :attr:`reader_narrowed`'s reason (:func:`reader_entry_narrowed`)."""
@@ -287,22 +170,7 @@ class Voice:
     promise on some device. A known failure of the row links to them
     (:func:`known_failure_lines`)."""
     branches: "tuple[Branch, ...]" = ()
-    """The observables this surface can offer, when it offers more than one.
-
-    Empty for a surface with a single observable, which is most of them
-    (``tests/unit/test_support_matrix.py`` pins how many).
-    Non-empty means :attr:`capability` is never used for a MEASURED cell: the cell's
-    own stored ``observable`` decides which arm ran, and an observable matching no arm
-    -- or more than one -- publishes NO promise and fails the docs build.
-    """
-    not_observable_here: "dict[str, str]" = dataclass_field(default_factory=dict)
-    """What a ``not-observable`` row says, by profile family (a :data:`FAMILY_BLURB`
-    key), in place of the shared sentence :func:`meaning` composes from :attr:`narrowed`.
-
-    For a family where the surface's promise is not merely unwatchable but has no
-    command behind it at all: the shared sentence says otto refuses nothing there,
-    which would be false. Each sentence is the whole of the row's explanation; the
-    never-drawn remainder still follows it."""
+    """The narrower forms of :attr:`capability`, at most one on any cell."""
     unpaged_not_checked: "tuple[str, ...]" = ()
     """Where the promise is not checked through an entry that has no command page
     (:func:`unpaged_entry_paragraphs`), in a reader's words: what the hosts the
@@ -376,36 +244,55 @@ _HIDDEN_FRAME_OF_A_CALL = _hidden_frame_capability("with `user=`, inside `as_use
 """What `run` and `exec` promise of it."""
 
 
-_EMBEDDED_NO_USERS = (
-    "**Refused here.** An embedded board has no other user to run a command as: otto "
-    "refuses `user=` and `sudo=` on it with `UnsupportedOptionError`, "
-    'declaring "no user accounts on the device shell" and "no `sudo` or `su` on the '
-    'device shell", and entering `as_user()` on it raises `NotImplementedError`.'
-)
-"""What a Zephyr row of a surface about other users says: otto's own refusal, never
-"otto refuses nothing here"."""
+def _output_arm(name: str) -> "Callable[[ResolvedCell], bool]":
+    """Whether a cell's output cases are those of the arm *name* (``OutputArm``)."""
+
+    def holds(cell: "ResolvedCell") -> bool:
+        from tests.conformance._frame_stimuli import cases_of
+
+        return cases_of(cell).arm.name == name
+
+    return holds
+
+
+def _asked_terminal(value: "bool | None", family: str) -> "Callable[[ResolvedCell], bool]":
+    """Whether a cell of the host family *family* is asked for a terminal by *value*."""
+    return lambda cell: cell.terminal is value and cell.family == family
+
+
+def _asked_for_none(offered: bool) -> "Callable[[ResolvedCell], bool]":
+    """Whether a cell is asked for no terminal, and its host is or is not one that offers that."""
+
+    def holds(cell: "ResolvedCell") -> bool:
+        from tests.conformance._entry import offers_no_terminal
+
+        return cell.terminal is False and offers_no_terminal(cell) is offered
+
+    return holds
+
+
+def _on_a_console(cell: "ResolvedCell") -> bool:
+    """Whether the cell's host is reached over a console, whose one shell `exec` shares."""
+    from tests.conformance._entry import on_console
+
+    return on_console(cell)
 
 
 #: surface id -> how to say it in plain language. Keyed by the ids
-#: :data:`tests._fixtures.support_matrix.SURFACES` declares, and
-#: ``tests/unit/test_support_matrix.py`` requires the two key sets to be EQUAL -- a
-#: surface added to the tree with no voice here fails the docs build rather than
-#: rendering as a blank column, which is this item's own defect shape.
+#: :data:`tests._fixtures.support_matrix.SURFACES` declares: a surface with no voice here
+#: fails the docs build (:func:`tree_mismatch`).
 VOICE: "dict[str, Voice]" = {
     "exec-exit-code": Voice(
-        short="exit code",
         capability="run a command and trust the exit code otto hands back",
         narrowed="the contract declares such a device outside its own domain",
     ),
     "exec-framing": Voice(
-        short="output framing",
         capability=(
             "read a command's output without otto's own prompts, echo and markers mixed into it"
         ),
         narrowed="the contract declares such a device outside its own domain",
     ),
     "exec-output-exact": Voice(
-        short="exact output",
         capability=(
             "read a command's output exactly as the command wrote it -- blank lines, "
             "spaces, tabs and carriage returns intact -- with only the one final "
@@ -416,15 +303,7 @@ VOICE: "dict[str, Voice]" = {
         # the stock commands its firmware fixes.
         branches=(
             Branch(
-                marker="every row of the table",
-                capability=(
-                    "read a command's output exactly as the command wrote it -- blank "
-                    "lines, spaces, tabs and carriage returns intact -- with only the one "
-                    "final newline removed"
-                ),
-            ),
-            Branch(
-                marker="as a console that does not escape 0xFF carries them",
+                when=_output_arm("UNESCAPED_IAC"),
                 # The exception is NOT worded here: :func:`branch_capability`
                 # appends the declaration's own `affects` and `reason`.
                 capability=(
@@ -435,7 +314,7 @@ VOICE: "dict[str, Voice]" = {
                 declared_by="otto.host.options:UNESCAPED_IAC",
             ),
             Branch(
-                marker="the stock commands whose output this firmware fixes",
+                when=_output_arm("FIRMWARE_OUTPUT"),
                 capability=(
                     "read a command's output exactly as the device's firmware wrote it, "
                     "with only the one final newline and the colour codes the shell puts "
@@ -449,7 +328,6 @@ VOICE: "dict[str, Voice]" = {
         narrowed="the contract declares such a device outside its own domain",
     ),
     "frame-output": Voice(
-        short="frame hidden",
         capability=(
             "read a command's output -- none, one line or many, or a line that only looks "
             "like one of otto's markers -- with none of the markers otto frames each "
@@ -458,7 +336,6 @@ VOICE: "dict[str, Voice]" = {
         narrowed="the contract declares such a device outside its own domain",
     ),
     "frame-session": Voice(
-        short="session frame hidden",
         capability=(
             "open a named session with `open_session` and read its commands' output with "
             "none of otto's markers in it, on the console or in `console.log` and "
@@ -475,15 +352,6 @@ VOICE: "dict[str, Voice]" = {
         ),
     ),
     "frame-identity": Voice(
-        short="identity frame hidden",
-        not_observable_here={
-            # The words otto declares: tests/unit/test_support_matrix.py holds them to
-            # otto.host.embedded_host's own limitations.
-            "zephyr-": _EMBEDDED_NO_USERS,
-        },
-        capability=_hidden_frame_capability(
-            "with `user=`, inside `as_user()`, on a named session after `switch_user`"
-        ),
         entry_capabilities={
             "run": _HIDDEN_FRAME_OF_A_CALL,
             "exec": _HIDDEN_FRAME_OF_A_CALL,
@@ -524,7 +392,6 @@ VOICE: "dict[str, Voice]" = {
         ],
     ),
     "frame-app-shell": Voice(
-        short="app shell frame hidden",
         capability=(
             "drive an application shell with `AppShell.cmd`, on a session of its own, and read "
             "exactly its replies, with none of otto's markers in any reply, on the console or in "
@@ -542,7 +409,6 @@ VOICE: "dict[str, Voice]" = {
         ),
     ),
     "frame-app-shell-borrowed": Voice(
-        short="borrowed app shell frame hidden",
         capability=(
             "drive an application shell with `AppShell.cmd` on a named session you opened, and "
             "read exactly its replies, with none of otto's markers in any reply, on the console "
@@ -560,32 +426,12 @@ VOICE: "dict[str, Voice]" = {
         ),
     ),
     "login-frame": Voice(
-        short="login frame hidden",
         capability=(
             "log in to a host with `otto host <id> login` and see none of otto's markers on "
             "your terminal or in the run's `session.log`"
         ),
         # The contract notes which login its cell made: a direct one, or one as a
         # user reached through a login proxy (`--user`), which only some hosts have.
-        branches=(
-            Branch(
-                marker="; logged in directly",
-                where="a host you log in to directly",
-                capability=(
-                    "log in to a host with `otto host <id> login` and see none of otto's "
-                    "markers on your terminal or in the run's `session.log`"
-                ),
-            ),
-            Branch(
-                marker="; logged in through a login proxy",
-                where="a host whose lab entry declares a user reached through a login proxy",
-                capability=(
-                    "log in to a host with `otto host <id> login`, also as a user reached "
-                    "through a login proxy (`--user`), and see none of otto's markers on your "
-                    "terminal or in the run's `session.log`"
-                ),
-            ),
-        ),
         unpaged_not_checked=(
             (
                 "Not checked on a BusyBox device's console served by QEMU's raw telnet bridge, "
@@ -604,7 +450,6 @@ VOICE: "dict[str, Voice]" = {
         ),
     ),
     "exec-failure-in-sequence": Voice(
-        short="failure in a sequence",
         capability=(
             "trust that a command that failed part-way through a sequence is reported "
             "as a failure rather than as success"
@@ -612,7 +457,6 @@ VOICE: "dict[str, Voice]" = {
         narrowed="the contract declares such a device outside its own domain",
     ),
     "exec-signal-exit": Voice(
-        short="signal exit",
         capability=(
             "read `retcode` 128+N for a command killed by signal N, as a shell reports it, "
             "and keep using the host afterwards"
@@ -624,7 +468,6 @@ VOICE: "dict[str, Voice]" = {
         ),
     ),
     "exec-isolated": Voice(
-        short="exec isolation",
         capability=(
             "run an `exec` that starts from the state its session was set up with (a "
             "console's narrower promise is linked below the table), and trust that its "
@@ -634,16 +477,7 @@ VOICE: "dict[str, Voice]" = {
         ),
         branches=(
             Branch(
-                marker="; no terminal on this session",
-                where="the local host, whose `exec` session has no terminal",
-                capability=(
-                    "run an `exec` that starts from the state its session was set up with "
-                    "-- nothing a `run` or an earlier `exec` changed -- and trust that its "
-                    "`cd`, variables, options and `exit` reach no later `exec`"
-                ),
-            ),
-            Branch(
-                marker="and a 1,400-character exec: the terminal kept",
+                when=lambda cell: cell.family == "unix" and not _on_a_console(cell),
                 where="a host whose `exec` goes through a pooled shell",
                 capability=(
                     "run an `exec` that starts from the state its session was set up with "
@@ -653,7 +487,7 @@ VOICE: "dict[str, Voice]" = {
                 ),
             ),
             Branch(
-                marker="on run's shell, whose directory and variables exec sees",
+                when=_on_a_console,
                 where="a console",
                 capability=(
                     "run an `exec` on the console's one shell, the one `run` uses: it starts "
@@ -671,7 +505,6 @@ VOICE: "dict[str, Voice]" = {
         ),
     ),
     "run-after-exec": Voice(
-        short="run after exec",
         capability=(
             "issue an `exec` between two `run` calls and have the second `run` start where the "
             "first left off: the `exec`'s `cd`, variables, options and `exit` do not reach it"
@@ -683,7 +516,6 @@ VOICE: "dict[str, Voice]" = {
         ),
     ),
     "run-keeps-state": Voice(
-        short="run keeps state",
         capability=(
             "`cd`, `export` or `set` in one `run` and have the next `run` on that host start there"
         ),
@@ -694,7 +526,6 @@ VOICE: "dict[str, Voice]" = {
         ),
     ),
     "exec-stdin": Voice(
-        short="exec stdin",
         # One promise. Its elevated arm (under `sudo=True`, after a password
         # otto answers) runs on no device: no cell this contract runs on has a
         # sudo that asks a password (tests/conformance/_bed.py, BED_SUDO), so
@@ -710,7 +541,6 @@ VOICE: "dict[str, Voice]" = {
         ),
     ),
     "exec-concurrent": Voice(
-        short="concurrent exec",
         capability=(
             "gather several `exec` calls on one host and have each return its own "
             "command's output, never another call's"
@@ -718,7 +548,6 @@ VOICE: "dict[str, Voice]" = {
         narrowed="the contract declares such a device outside its own domain",
     ),
     "exec-cancel": Voice(
-        short="cancelled exec",
         capability=(
             "cancel an `exec` and have otto stop its command before the cancellation "
             "reaches you (on the local machine: its process group terminated, and what is left "
@@ -738,14 +567,8 @@ VOICE: "dict[str, Voice]" = {
             "#260); and a console takes one client, so otto cannot watch the command from a "
             "second connection while it cancels it"
         ),
-        narrowed_detail=(
-            "**None of this says a cancel is broken on such a device** -- it says the "
-            "surface has no observable there, which is why the cell is `not-observable` "
-            "rather than `measured-broken`."
-        ),
     ),
     "exec-log": Voice(
-        short="host log",
         capability=(
             "read the host log and find the lines of each command's `output`, one record "
             "per line, blank lines and a program's own `\\r` kept, under `log=NORMAL` and "
@@ -754,7 +577,6 @@ VOICE: "dict[str, Voice]" = {
         narrowed="the contract declares such a device outside its own domain",
     ),
     "exec-dry-run": Voice(
-        short="dry run",
         capability=(
             "run a command under a dry run and have it reach no device, getting back a "
             "`NotRun` result with `retcode == -1`, `command` the line a live call "
@@ -765,11 +587,6 @@ VOICE: "dict[str, Voice]" = {
             "nothing on the device could show whether a command ran; there the dry run is "
             "checked by a unit test that drives an open Zephyr session"
         ),
-        narrowed_detail=(
-            "**None of this says a dry run reaches such a device** -- a dry run is otto's own "
-            "code on every host; the surface has no device-side witness there, which is why "
-            "the cell is `not-observable` rather than `measured-broken`."
-        ),
         reader_narrowed=(
             "the Zephyr shell has no stock command that leaves an effect a later command can "
             "read back, so nothing on the device could show whether a command ran; a unit "
@@ -777,7 +594,6 @@ VOICE: "dict[str, Voice]" = {
         ),
     ),
     "exec-options": Voice(
-        short="options",
         capability=(
             "pass `expects=`, `sudo=` or `user=` to `run` or `exec`, alone or together, on a "
             "`ShellCommand` or inside `as_user()`, and get the same effect on every entry; "
@@ -806,12 +622,6 @@ VOICE: "dict[str, Voice]" = {
         ],
     ),
     "identity-command": Voice(
-        short="runs as the user",
-        not_observable_here={
-            # The words otto declares: tests/unit/test_support_matrix.py holds them to
-            # otto.host.embedded_host's own limitations.
-            "zephyr-": _EMBEDDED_NO_USERS,
-        },
         capability=_IDENTITY_CAPABILITY,
         entry_capabilities={
             "run": _IDENTITY_OF_A_CALL,
@@ -824,9 +634,8 @@ VOICE: "dict[str, Voice]" = {
             ),
         },
         branches=(
-            Branch(marker="for each user the cell can reach", capability=_IDENTITY_CAPABILITY),
             Branch(
-                marker="no user to reach from the login",
+                when=lambda cell: not cell.targets,
                 capability=(
                     "send a command naming no user and have it run as the login, root on "
                     "these devices (they log in as root and declare no other user, so "
@@ -839,10 +648,6 @@ VOICE: "dict[str, Voice]" = {
             "the contract declares a host with no user to reach (`targets`) and no "
             "`ROOT_LOGIN` login, or no `whoami_command`, or no `remote_scratch`, outside its "
             "own domain (`has_a_user_to_ask`)"
-        ),
-        narrowed_detail=(
-            "A host whose login has no other user to become, and is not root, has nothing "
-            "to ask. The file checks need a directory on the host to put the file in."
         ),
         reader_narrowed=(
             "the host declares no other user to run a command as and its login is not root, "
@@ -896,20 +701,12 @@ VOICE: "dict[str, Voice]" = {
         ],
     ),
     "identity-command-root-refused": Voice(
-        short="root by name refused",
         capability=(
             "rely on otto to refuse a command with "
             '`user="root"` where the host declares no password for root: it raises '
             "`LoginProxyError` naming root rather than answer the password prompt itself, and the "
             "next command answers as the login"
         ),
-        not_observable_here={
-            "zephyr-": _EMBEDDED_NO_USERS,
-            "busybox-": (
-                "**Cannot be measured here, and that is not the same as broken.** A BusyBox "
-                "device logs in as root, so there is no root for otto to become."
-            ),
-        },
         narrowed=(
             "the contract declares a host outside its own domain whose login may not become root "
             "(`root_target`) or whose lab entry declares root's password (`root_by_name`)"
@@ -922,46 +719,12 @@ VOICE: "dict[str, Voice]" = {
         ),
     ),
     "identity-login": Voice(
-        short="login lands as the user",
         capability=(
             f"{_IDENTITY_LOGIN}; a login reached by switching from an account that is not "
             "root ends when you type `exit`; where the host declares no credential "
             "for root, `--user root` shows you `su`'s password prompt for root, for you to "
             "answer"
         ),
-        branches=(
-            Branch(
-                marker="a login naming a user it lands as",
-                where="a user the login reaches",
-                capability=f"{_LOGIN_LANDS}, and, {_LOGIN_FILE_REFUSED}",
-            ),
-            Branch(
-                marker="a login naming no user",
-                where="a login with no `--user`",
-                capability=(
-                    "log in to a host with `otto host <id> login` and land in a shell that is the "
-                    "host's login"
-                ),
-            ),
-            Branch(
-                marker="a login naming a user whose login the server refuses",
-                where="a user whose own login the server refuses",
-                capability=(
-                    "name that user with `--user` and be denied by name, with no `su` started in "
-                    "their place"
-                ),
-            ),
-            Branch(
-                marker="a login naming root where no credential is declared for it",
-                where="root, where the host declares no credential for root",
-                capability=(
-                    "use `--user root` and get `su`'s password prompt for root, for you to answer"
-                ),
-            ),
-        ),
-        not_observable_here={
-            "zephyr-": _EMBEDDED_NO_USERS,
-        },
         narrowed=(
             "the contract declares a host outside its own domain that a person does not log "
             "in to by the command line (`cli_login_cell`), that is `hooked`, that cannot "
@@ -973,14 +736,8 @@ VOICE: "dict[str, Voice]" = {
                 "root and declares no other user."
             ),
         ),
-        reader_narrowed=(
-            "a person does not log in to the host with `otto host <id> login` over `ssh`, "
-            "`telnet` or a serial console otto can drive, or it has no way to say which user "
-            "you are, or nowhere to put a file, or it declares no login"
-        ),
     ),
     "identity-login-library": Voice(
-        short="login from Python",
         capability=(
             "open a login from Python with `host.login()` and land in a shell that is the user "
             "it is for. Where the host's own login is reached through a login proxy, by one "
@@ -991,22 +748,10 @@ VOICE: "dict[str, Voice]" = {
             "board has no accounts: there a login naming no user opens the board's shell, and a "
             "command typed at its prompt is answered"
         ),
-        not_observable_here={
-            "busybox-": (
-                "**Cannot be measured here, and that is not the same as broken.** A BusyBox "
-                "device logs in as root and declares no other user, so there is no one else for "
-                "a login to be for."
-            ),
-        },
         narrowed=(
             "the contract declares a host outside its own domain that is not `EMBEDDED` and on "
             "which no login from Python is asked (`logs_in_from_python`), or that has no proxied "
             "login and no login its server refuses (`login_of`)"
-        ),
-        reader_narrowed=(
-            "the host is a unix machine reached over a console, which serves one client, or has "
-            "no other user to log in as: a BusyBox device logs in as root and declares no second "
-            "user"
         ),
         unpaged_not_checked=(
             (
@@ -1016,28 +761,14 @@ VOICE: "dict[str, Voice]" = {
         ),
     ),
     "identity-login-library-as-user": Voice(
-        short="login from Python in as_user()",
         capability=(
             "open a login from Python with `host.login()` inside `as_user()`, and land in a shell "
             "that is the user the block names"
         ),
-        not_observable_here={
-            "zephyr-": _EMBEDDED_NO_USERS,
-            "busybox-": (
-                "**Cannot be measured here, and that is not the same as broken.** A BusyBox "
-                "device logs in as root and declares no other user, so there is no user for a "
-                "block to name."
-            ),
-        },
         narrowed=(
             "the contract declares a host outside its own domain on which no login from Python is "
             "asked (`logs_in_from_python`), or that has no second user who can log in, for a "
             "block to name (`block_user`)"
-        ),
-        reader_narrowed=(
-            "the host is reached over a console, which serves one client, or has no other user "
-            "with a login of their own: a BusyBox device logs in as root and declares no second "
-            "user, and an embedded board has no accounts"
         ),
         unpaged_not_checked=(
             (
@@ -1048,116 +779,20 @@ VOICE: "dict[str, Voice]" = {
         ),
     ),
     "identity-transfer": Voice(
-        short="transfer as the user",
-        asked_in_parts=True,
-        not_observable_here={
-            # The text otto raises: tests/unit/test_support_matrix.py holds it to
-            # otto.host.embedded_host's own message.
-            "zephyr-": (
-                "**Refused here.** An embedded board has no other user to move a file as: "
-                "otto refuses `user=` on a put or a get with `NotImplementedError`, saying "
-                '"transfer ownership follows the connection\'s own identity".'
-            ),
-            "busybox-": (
-                "**Cannot be measured here, and that is not the same as broken.** A BusyBox "
-                "device logs in as root and declares no other user, so no account's own "
-                "permissions are there to decide a put or a get; no run has been able to look."
-            ),
-        },
-        capability=(
-            "put a file to a host or get one from it as another user, with `user=`, and have "
-            "that user's own permissions decide it: a put lands where only that user may "
-            "write and a get reads what only that user may read, byte for byte; where that "
-            "user may not write or read, the call fails and changes nothing, on the host or "
-            "locally. Ownership follows: a new file belongs to that user, and another "
-            "account's file that a user other than root overwrites keeps its owner and its "
-            "mode. As root, a "
-            "place only root may reach is reached. With no user named, a put onto another "
-            "account's file obeys the login's own permissions. As a user whose own login the "
-            "server refuses, the call is denied by name and moves nothing. Through a "
-            "login proxy, a put or get naming no user is the proxied login's, not the account "
-            "you connected as, through one hop or two; and one naming a user is that user's. "
-            "Over `ftp`, which signs in with a credential of its own, the same holds; where "
-            "the host gives `ftp` a credential of another account, a put or get naming no "
-            "user is still the login's. Inside `as_user()`, one call that moves several files "
-            "moves every one of them as the user the block names"
-        ),
         narrowed=(
             "the contract declares a host outside its own domain whose files are not moved as "
             "users (`moves_files_as_users`), or that has no user to name (`subjects`) and no "
             "proxied login (`is_leg`)"
         ),
-        reader_narrowed=(
-            "the host has no other user to name: a BusyBox device logs in as root and "
-            "declares no second user; or it has no file permissions to check, as an "
-            "embedded board"
-        ),
-        unproven=[
-            Unproven(
-                short="the `shell` transfer with a second user",
-                text=(
-                    "The `shell` transfer is checked on no host with a user to name: only the "
-                    "BusyBox devices carry it, and they declare no second user."
-                ),
-            ),
-            Unproven(
-                short="several files inside `as_user()` for a proxied user or root, or on a "
-                "proxied login",
-                text=(
-                    "Inside `as_user()`, a call that moves several files is checked only for a "
-                    "user with a login of their own, not for one reached through a proxy, nor "
-                    "for root. It is not checked from a login that is itself reached through a "
-                    "proxy."
-                ),
-            ),
-            Unproven(
-                short="a login the server refuses, inside `as_user()`",
-                text=(
-                    "A put or get as a user the lab declares by login name alone, a login by "
-                    "ssh key or agent, must be denied by name and move nothing where the server "
-                    "refuses that login. That is checked with `user=`, not inside `as_user()`."
-                ),
-            ),
-            Unproven(
-                short="a declared user with no credential, reached through root (issue #2343)",
-                text=(
-                    "The lab format has no way yet to declare a user who has no credential and "
-                    "is to be reached through root (issue #2343), so no call as one is checked."
-                ),
-            ),
-        ],
     ),
     "identity-transfer-console-refused": Voice(
-        short="console refuses a transfer as the user",
-        capability=(
-            "rely on otto to refuse a transfer over a serial console as a user it would sign in "
-            "as, and as root where the host declares root's credential, since the console carries "
-            "every transfer as its login: a put or a get with `user=`, and one call that moves "
-            "several files inside that user's `as_user()` block, is refused naming the user, and "
-            "nothing is moved"
-        ),
-        not_observable_here={
-            "zephyr-": (
-                "**Not checked here.** An embedded board has no accounts, so there is no user to "
-                "name."
-            ),
-            "busybox-": (
-                "**Cannot be measured here, and that is not the same as broken.** A BusyBox "
-                "device logs in as root and declares no other user, so there is no user to refuse."
-            ),
-        },
         narrowed=(
             "the contract declares a host outside its own domain that is not a unix host whose "
             "files are moved as users (`moves_files_as_users`), or whose console owes no user a "
             "refusal (`console_refused_subjects`)"
         ),
-        reader_narrowed=(
-            "the host is not reached over a serial console, or declares no other user with a "
-            "login of their own"
-        ),
     ),
     "typed-input": Voice(
-        short="typed input",
         capability=(
             "type a command holding punctuation, a TAB, UTF-8 text or an unquoted `!word`, "
             "or one ending in a `#` comment, and have the shell receive it byte for byte, "
@@ -1172,7 +807,6 @@ VOICE: "dict[str, Voice]" = {
         ),
     ),
     "typed-input-bel": Voice(
-        short="typed control character",
         capability=(
             "send a command holding a control character a terminal would act on: it reaches a "
             "session without a terminal intact, and on a session with one is refused with "
@@ -1187,7 +821,6 @@ VOICE: "dict[str, Voice]" = {
         ),
     ),
     "terminal-switch": Voice(
-        short="terminal switch",
         capability=(
             "pass `terminal=True` or `terminal=False` and have the command run with a "
             "terminal or without one, as asked, or see otto refuse the value by name"
@@ -1196,37 +829,32 @@ VOICE: "dict[str, Voice]" = {
         # One arm per value and answer: each drawn cell asks for one value.
         branches=(
             Branch(
-                marker="terminal unset: a terminal",
-                where="a host whose commands have a terminal by default (any but the local host)",
-                capability="leave `terminal` unset and have the command run with a terminal",
-            ),
-            Branch(
-                marker="terminal unset: no terminal",
+                when=_asked_terminal(None, "local"),
                 where="the local host, whose commands have no terminal by default",
                 capability="leave `terminal` unset and have the command run without a terminal",
             ),
             Branch(
-                marker="terminal unset: answered",
+                when=_asked_terminal(None, "embedded"),
                 where="an embedded host, whose shell has no command that reads the mode",
                 capability="leave `terminal` unset and have the command answered",
             ),
             Branch(
-                marker="terminal=True: a terminal",
+                when=_asked_terminal(True, "unix"),
                 where="a host that gives a terminal and has a command that reads it (a unix host)",
                 capability="pass `terminal=True` and have the command run with a terminal",
             ),
             Branch(
-                marker="terminal=True: answered",
+                when=_asked_terminal(True, "embedded"),
                 where="an embedded host, whose shell has no command that reads the mode",
                 capability="pass `terminal=True` and have the command answered",
             ),
             Branch(
-                marker="terminal=True: refused by name",
+                when=_asked_terminal(True, "local"),
                 where="a host with one mode, no terminal (the local host)",
                 capability="pass `terminal=True` and see otto refuse the value by name",
             ),
             Branch(
-                marker="terminal=False: no terminal",
+                when=_asked_for_none(offered=True),
                 where=(
                     "a host that opens a session without a terminal (ssh, reached directly, "
                     "and the local host)"
@@ -1234,7 +862,7 @@ VOICE: "dict[str, Voice]" = {
                 capability="pass `terminal=False` and have the command run without a terminal",
             ),
             Branch(
-                marker="terminal=False: refused by name",
+                when=_asked_for_none(offered=False),
                 where=(
                     "a host with one mode, a terminal (telnet, a console, an embedded host, "
                     "an ssh host reached through a login proxy or with a session setup hook)"
@@ -1244,7 +872,6 @@ VOICE: "dict[str, Voice]" = {
         ),
     ),
     "terminal-switch-keeps-default": Voice(
-        short="default session kept",
         capability=(
             "pass `terminal=True` or `terminal=False` on some calls and have the calls that "
             "leave it unset still answered, and, where the device can tell, in the mode they had"
@@ -1263,483 +890,123 @@ VOICE: "dict[str, Voice]" = {
         ],
     ),
     "transfer-roundtrip": Voice(
-        short="file roundtrip",
-        capability="put a file on the device and get the same bytes back",
         narrowed=(
             "otto reports nowhere to put a file on such a device -- its filesystem "
             "backend answers `supports_transfer` False, so `remote_scratch` is `None` "
             "and there is no roundtrip to watch"
         ),
-        narrowed_detail=(
-            "That is a property of the device rather than a defect, and it is otto's own "
-            "answer rather than this suite's judgement. What such a target owes a caller "
-            "of `put` is a clear error rather than a half-written file, and "
-            "`tests/integration/host/test_host_contract.py::"
-            "test_no_filesystem_backend_surfaces_clear_error` asserts exactly that "
-            "against these same devices."
-        ),
     ),
     "transfer-mode": Voice(
-        short="file mode",
-        capability="put a file and have the permission mode you asked for land on it",
-        # ★ THE ONE SURFACE WHOSE CONTRACT WATCHES TWO DIFFERENT THINGS. Which arm a
-        # cell took is the cell's own `observable`, written by the run; see `Branch`.
-        branches=(
-            Branch(
-                marker="reads back on the host after put(mode=",
-                capability=("put a file and have the permission mode you asked for land on it"),
-            ),
-            Branch(
-                marker="because it declares no permission model",
-                headline="No -- and otto says so rather than pretending.",
-                instead=(
-                    "such a device carries no permission model at all: its transfer "
-                    "backend answers `supports_mode` False, so what a run watched here "
-                    "is otto's own refusal -- `put` fails before anything transfers, "
-                    "per file as well as overall, rather than landing the file with "
-                    "bits you did not ask for"
-                ),
-                grid_word="refused",
-            ),
-        ),
         narrowed=(
             "otto reports nowhere to put a file on such a device -- its filesystem "
-            "backend answers `supports_transfer` False -- so there is no landed file "
-            "whose mode could be read back"
-        ),
-        narrowed_detail=(
-            "That is a property of the device rather than a defect, and it is otto's own "
-            "answer rather than this suite's judgement: `remote_scratch` is `None` for "
-            "exactly the hosts whose filesystem reports `supports_transfer` False."
+            "backend answers `supports_transfer` False, so `remote_scratch` is `None` and "
+            "there is no landed file whose mode could be read back"
         ),
     ),
     "put-placement": Voice(
-        short="put onto a file",
-        capability=(
-            "put a file onto one that already exists and know what is left there: either the "
-            "existing file is written in place, so its owner, its mode and its other names "
-            "stay and a symbolic link leads on to the new bytes, or it is replaced by a new "
-            "file of the account that put it, so the owner and mode it had are gone, another "
-            "name of it keeps the old bytes, and a symbolic link becomes a plain file, its "
-            "target untouched. Which of the two is the promise for root and for the `shell` "
-            "transfer is not yet decided; this page shows what each does today"
-        ),
-        # Two results, both today's, neither a refusal: which arm a cell ran is the cell's
-        # own `observable`, written by the run from the contract's table (`TODAY`).
-        branches=(
-            Branch(
-                marker=(
-                    "a user's put is written in place; root, reached by elevation, replaces the "
-                    "file with a new one of its own"
-                ),
-                capability=(
-                    "put a file onto one that already exists and know what is left there "
-                    "today, though which result is the promise for root is not yet decided: a "
-                    "user's put writes the existing file in place, so its owner, its mode and "
-                    "its other names stay, a symbolic link leads on to the new bytes, and a "
-                    "program that is running is not overwritten (the put fails and changes "
-                    "nothing); root's put, reached by elevation, replaces the file with a new "
-                    "one of root's, mode 644, so another name of the old file keeps the old "
-                    "bytes and a symbolic link becomes a plain file, its target untouched"
-                ),
-                where="GNU/Linux machines over `scp`, `sftp` and `nc`",
-            ),
-            Branch(
-                marker=(
-                    "a user's put is written in place; root is not asked: this transfer takes "
-                    "no `user=`"
-                ),
-                capability=(
-                    "put a file onto one that already exists and know what is left there: a "
-                    "user's put writes the existing file in place, so its owner, its mode and "
-                    "its other names stay, a symbolic link leads on to the new bytes, and a "
-                    "program that is running is not overwritten (the put fails and changes "
-                    "nothing)"
-                ),
-                where=(
-                    "GNU/Linux machines over `ftp`, where root is not asked because the "
-                    "transfer takes no `user=`"
-                ),
-            ),
-            Branch(
-                marker="root's put replaces the file with a new one",
-                capability=(
-                    "put a file onto one that already exists and know what is left there "
-                    "today, though which result is the promise for the `shell` transfer is not "
-                    "yet decided: root's put replaces the file with a new one of root's, mode "
-                    "644, so the owner and mode it had are gone, another name of the old file "
-                    "keeps the old bytes, a symbolic link becomes a plain file, its target "
-                    "untouched, and a program that is running keeps running while the new file "
-                    "takes its name"
-                ),
-                where="BusyBox devices over the `shell` transfer",
-            ),
-            Branch(
-                marker="root's put is written in place",
-                capability=(
-                    "put a file onto one that already exists and know what is left there "
-                    "today, though which result is the promise for root is not yet decided: "
-                    "root's put writes the existing file in place, so its owner, its mode and "
-                    "its other names stay, a symbolic link leads on to the new bytes, and a "
-                    "program that is running is not overwritten (the put fails and changes "
-                    "nothing)"
-                ),
-                where="BusyBox devices over `nc`",
-            ),
-        ),
-        not_observable_here={
-            "zephyr-": (
-                "**Not checked here.** An embedded board has no accounts, modes or links for a "
-                "put onto an existing file to keep, so this contract does not run on it."
-            ),
-        },
         narrowed=(
             "the contract declares a host outside its own domain that is not a unix host, "
             "that has nowhere to put a file (`remote_scratch`), whose login is unknown, or "
             "whose file permissions are not real (`proves_files`)"
         ),
-        reader_narrowed=(
-            "the host has no file permissions, owners or links to keep, as an embedded board"
-        ),
-        unproven=[
-            Unproven(
-                short="other users, proxied logins, links that lead nowhere, an interrupted put",
-                text=(
-                    "A put onto an existing file is checked for the login and for root only: "
-                    "a user named with `user=` other than root, a login reached through a "
-                    "proxy, a sticky directory, a symbolic link that leads nowhere and a put "
-                    "interrupted part way are checked on no host."
-                ),
-            ),
-        ],
     ),
     "transfer-progress": Voice(
-        short="progress",
-        capability=(
-            "watch a transfer's progress bar and trust that it moves with the bytes -- "
-            "it never starts past one stride, never runs ahead of the total, and finishes"
-        ),
         narrowed=(
             "otto reports nowhere to put a file on such a device -- its filesystem "
-            "backend answers `supports_transfer` False -- so there is no transfer "
-            "whose progress could be watched"
-        ),
-        narrowed_detail=(
-            "The same narrowing as the two transfer surfaces above, read from the same "
-            "answer: `remote_scratch` is `None` for exactly those hosts."
+            "backend answers `supports_transfer` False, so `remote_scratch` is `None` and "
+            "there is no transfer whose progress could be watched"
         ),
     ),
     "transfer-recursive": Voice(
-        short="tree roundtrip",
-        capability=(
-            "put a whole directory tree on the device and get it back with its nesting, "
-            "its file contents and its empty directories intact"
-        ),
-        # ★ THE SECOND SURFACE WHOSE CONTRACT WATCHES TWO DIFFERENT THINGS, and the
-        # same shape as `transfer-mode`'s: a device otto walks no tree for is watched
-        # REFUSING, and a refusal is not a quiet spelling of the promise.
-        branches=(
-            Branch(
-                marker="get(recursive=True) reads back",
-                capability=(
-                    "put a whole directory tree on the device and get it back with its "
-                    "nesting, its file contents and its empty directories intact"
-                ),
-            ),
-            Branch(
-                marker="raises for recursive=True",
-                headline="No -- and otto says so rather than pretending.",
-                # SAYS ONLY WHAT THAT ARM ASSERTS, which is a `raises` and
-                # nothing else: what otto did or did not transfer first is not
-                # watched there, so this may not claim it.
-                instead=(
-                    "otto implements no recursive transfer for such a device: what a run "
-                    "watched here is `put(recursive=True)` raising "
-                    "`NotImplementedError` rather than a tree landing"
-                ),
-                grid_word="refused",
-            ),
-        ),
         narrowed=(
             "otto reports nowhere to put a file on such a device -- its filesystem "
-            "backend answers `supports_transfer` False -- so there is no tree to put "
-            "and nothing to read back"
-        ),
-        narrowed_detail=(
-            "The same narrowing as the three transfer surfaces above, read from the same "
-            "answer: `remote_scratch` is `None` for exactly those hosts."
+            "backend answers `supports_transfer` False, so `remote_scratch` is `None` and "
+            "there is no tree to put and nothing to read back"
         ),
     ),
     "transfer-concurrent": Voice(
-        short="batch",
-        capability=(
-            "put a batch of files larger than the protocol's concurrency cap and get every "
-            "one back, whether the files move together or one at a time"
-        ),
         narrowed=(
             "otto reports nowhere to put a file on such a device -- its filesystem "
-            "backend answers `supports_transfer` False -- so there is no batch to put "
-            "and nothing to read back"
-        ),
-        narrowed_detail=(
-            "The same narrowing as the transfer surfaces above, read from the same "
-            "answer: `remote_scratch` is `None` for exactly those hosts."
+            "backend answers `supports_transfer` False, so `remote_scratch` is `None` and "
+            "there is no batch to put and nothing to read back"
         ),
     ),
     "transfer-missing-dir": Voice(
-        short="missing dir",
-        capability=(
-            "put or get a file into a directory that does not exist and trust the answer -- "
-            "a refusal, or the file landed inside the directory, never the file standing in "
-            "for the directory under a success that names a path that is not there"
-        ),
         narrowed=(
             "otto reports nowhere to put a file on such a device -- its filesystem "
-            "backend answers `supports_transfer` False -- so there is no directory to "
-            "transfer into"
-        ),
-        narrowed_detail=(
-            "The same narrowing as the transfer surfaces above, read from the same "
-            "answer: `remote_scratch` is `None` for exactly those hosts."
+            "backend answers `supports_transfer` False, so `remote_scratch` is `None` and "
+            "there is no directory to transfer into"
         ),
     ),
     "transfer-path-checksum": Voice(
-        short="halves",
-        capability=(
-            "trust a put and a get separately: a put is read back by a checksum the "
-            "host computes, and a get fetches a file the host's own shell placed; on an "
-            "embedded host that read is the same shell command otto's get uses"
-        ),
         narrowed=(
             "`in_path_domain` keeps a host with somewhere to put a file, so a device "
             "with nowhere to put one is not asked; and of the rest it keeps a sample "
             "of each kind's cells, every cell of one host and one cell of each other host"
-        ),
-        narrowed_detail=(
-            "A device with no filesystem has no scratch directory, as for the transfer "
-            "surfaces above. A path means the same to a backend on every host of a "
-            "kind, so of the rest the surface runs every cell of the kind's host with "
-            "the most cells and the first cell of each other host."
         ),
     ),
     "transfer-path-space": Voice(
-        short="spaced name",
-        capability=(
-            "put or get a file whose name holds a space and get one file of exactly "
-            "that name, with nothing at either half of it"
-        ),
         narrowed=(
             "`in_path_domain` keeps a host with somewhere to put a file, so a device "
             "with nowhere to put one is not asked; and of the rest it keeps a sample "
             "of each kind's cells, every cell of one host and one cell of each other host"
-        ),
-        narrowed_detail=(
-            "A device with no filesystem has no scratch directory, as for the transfer "
-            "surfaces above. A path means the same to a backend on every host of a "
-            "kind, so of the rest the surface runs every cell of the kind's host with "
-            "the most cells and the first cell of each other host."
         ),
     ),
     "transfer-path-duplicate": Voice(
-        short="same name",
-        capability=(
-            "send two sources with one name in one put or get and have the later "
-            "refused, with the earlier's bytes left in place"
-        ),
         narrowed=(
             "`in_path_domain` keeps a host with somewhere to put a file, so a device "
             "with nowhere to put one is not asked; and of the rest it keeps a sample "
             "of each kind's cells, every cell of one host and one cell of each other host"
         ),
-        narrowed_detail=(
-            "A device with no filesystem has no scratch directory, as for the transfer "
-            "surfaces above. A path means the same to a backend on every host of a "
-            "kind, so of the rest the surface runs every cell of the kind's host with "
-            "the most cells and the first cell of each other host."
-        ),
     ),
     "transfer-path-relative": Voice(
-        short="relative path",
-        capability=(
-            "give a relative remote path and have a put land in the login's home, or "
-            "under `default_dest_dir` when the host sets one, and a get read from the home"
-        ),
         narrowed=(
             "`applicable_cell` keeps a unix host in `in_path_domain`: the local host and "
             "an embedded host are not asked, nor a host with nowhere to put a file; and of "
             "the rest it keeps a sample of each kind's cells, every cell of one host and "
             "one cell of each other host"
         ),
-        narrowed_detail=(
-            "A relative path, `~` and a `;` are read by a unix login's shell or its "
-            "transfer server, so only a unix host is asked: the local host copies on this "
-            "machine and an embedded host has no login home. A path means the same to a "
-            "backend on every host of a kind, so the surface runs every cell of the "
-            "kind's host with the most cells and the first cell of each other host."
-        ),
     ),
     "transfer-path-relative-user": Voice(
-        short="relative path as a user",
-        asked_in_parts=True,
-        capability=(
-            "give a relative remote path with a user named, with `user=` or inside "
-            "`as_user()`, and have the put land in that user's home, owned by them, and "
-            "nowhere else, and the get read that user's home, not the login's. What a user "
-            "whose home does not exist is owed is not yet decided: today a put and a get "
-            "with `user=` fail, naming the home, and nothing is left on the host or locally. "
-            "With no user named, through a login proxy, the home is the proxied login's, not that "
-            "of the account you connected as, through one hop or two; and where the host gives "
-            "`ftp` a credential of another account, it is still the login's. On both kinds of "
-            "login a path that starts with `~`, a put to `~` or a get of a file under it, means "
-            "that same home"
-        ),
-        not_observable_here={
-            "zephyr-": (
-                "**Not checked here.** An embedded board has no accounts and no homes, so "
-                "there is no user to name."
-            ),
-            "busybox-": (
-                "**Cannot be measured here, and that is not the same as broken.** A BusyBox "
-                "device logs in as root and declares no other user, so there is no other "
-                "home for a path to be taken from."
-            ),
-        },
         narrowed=(
             "the contract declares a host outside its own domain that is not a unix host in "
             "`in_path_domain`, whose accounts are not real, or whose login "
             "has no user to name (`asked`); and of the rest it keeps every cell of one host "
             "and one cell of each other host"
         ),
-        narrowed_detail=(
-            "A path means the same to a backend on every host of a kind, so the surface runs "
-            "every cell of the kind's host with the most cells and the first cell of each "
-            "other host."
-        ),
-        reader_narrowed=(
-            "the host has no other user to name: a BusyBox device logs in as root and "
-            "declares no second user, and an embedded board has no accounts"
-        ),
-        unproven=[
-            Unproven(
-                short="`as_user()` for a user reached through a proxy, or root",
-                text=(
-                    "Inside `as_user()`, a relative path is checked only for a user with a "
-                    "login of their own: one reached through a login proxy, and root, are "
-                    "checked on no host."
-                ),
-            ),
-            Unproven(
-                short="a login the server refuses, and `~` for a named user",
-                text=(
-                    "A relative path as a user the lab declares by login name alone, whose "
-                    "login the server refuses, is checked on no host. A path that spells the "
-                    "home `~` is checked with no user named, not with `user=` or inside "
-                    "`as_user()`."
-                ),
-            ),
-            Unproven(
-                short=(
-                    "a user named from a login reached through a proxy, or beside a "
-                    "transfer credential of its own"
-                ),
-                text=(
-                    "Where the login itself is reached through a login proxy, or the host gives "
-                    "`ftp` a credential of another account, a relative path is checked with no "
-                    "user named: with `user=`, or inside `as_user()`, it is checked there on no "
-                    "host."
-                ),
-            ),
-        ],
     ),
     "transfer-path-relative-user-console-refused": Voice(
-        short="console refuses a relative path as a user",
-        capability=(
-            "rely on otto to refuse a put or a get by a relative remote path inside `as_user()` "
-            "over a serial console, for a user it would sign in as: the call is refused naming "
-            "the user, and nothing is placed or fetched"
-        ),
-        not_observable_here={
-            "zephyr-": (
-                "**Not checked here.** An embedded board has no accounts, so there is no user to "
-                "name."
-            ),
-            "busybox-": (
-                "**Cannot be measured here, and that is not the same as broken.** A BusyBox "
-                "device logs in as root and declares no other user, so there is no user to refuse."
-            ),
-        },
         narrowed=(
             "the contract declares a host outside its own domain that is not a unix host in "
             "`in_path_domain`, or whose console refuses no user inside a block "
             "(`owes_a_block_refusal`)"
         ),
-        reader_narrowed=(
-            "the host is not reached over a serial console, or declares no other user with a "
-            "login of their own"
-        ),
     ),
     "transfer-path-tilde": Voice(
-        short="tilde",
-        capability=(
-            "put or get with a remote path that starts with `~` and have it taken as the "
-            "login's home, even when `default_dest_dir` is set"
-        ),
         narrowed=(
             "`applicable_cell` keeps a unix host in `in_path_domain`: the local host and "
             "an embedded host are not asked, nor a host with nowhere to put a file; and of "
             "the rest it keeps a sample of each kind's cells, every cell of one host and "
             "one cell of each other host"
-        ),
-        narrowed_detail=(
-            "A relative path, `~` and a `;` are read by a unix login's shell or its "
-            "transfer server, so only a unix host is asked: the local host copies on this "
-            "machine and an embedded host has no login home. A path means the same to a "
-            "backend on every host of a kind, so the surface runs every cell of the "
-            "kind's host with the most cells and the first cell of each other host."
         ),
     ),
     "transfer-path-named-home": Voice(
-        short="named home",
-        capability=(
-            "put or get with a remote path that starts with `~name` and see otto refuse it, "
-            "with nothing moved"
-        ),
         narrowed=(
             "`applicable_cell` keeps a unix host in `in_path_domain`: the local host and "
             "an embedded host are not asked, nor a host with nowhere to put a file; and of "
             "the rest it keeps a sample of each kind's cells, every cell of one host and "
             "one cell of each other host"
-        ),
-        narrowed_detail=(
-            "A relative path, `~` and a `;` are read by a unix login's shell or its "
-            "transfer server, so only a unix host is asked: the local host copies on this "
-            "machine and an embedded host has no login home. A path means the same to a "
-            "backend on every host of a kind, so the surface runs every cell of the "
-            "kind's host with the most cells and the first cell of each other host."
         ),
     ),
     "transfer-path-semicolon": Voice(
-        short="semicolon",
-        capability=(
-            "put or get a file whose name holds a `;` and get one file of exactly that "
-            "name, with nothing after the `;` run on the host"
-        ),
         narrowed=(
             "`applicable_cell` keeps a unix host in `in_path_domain`: the local host and "
             "an embedded host are not asked, nor a host with nowhere to put a file; and of "
             "the rest it keeps a sample of each kind's cells, every cell of one host and "
             "one cell of each other host"
         ),
-        narrowed_detail=(
-            "A relative path, `~` and a `;` are read by a unix login's shell or its "
-            "transfer server, so only a unix host is asked: the local host copies on this "
-            "machine and an embedded host has no login home. A path means the same to a "
-            "backend on every host of a kind, so the surface runs every cell of the "
-            "kind's host with the most cells and the first cell of each other host."
-        ),
     ),
     "failure-long-exec": Voice(
-        short="long exec",
         capability=(
             "send a 4,000-character command through `exec` and get its own answer and exit "
             "code back, then the next command's own answer"
@@ -1747,10 +1014,6 @@ VOICE: "dict[str, Voice]" = {
         narrowed=(
             "on the bed, only BusyBox reached over ssh, the one host whose long command has a "
             "known break, by `on_busybox_ssh`"
-        ),
-        narrowed_detail=(
-            "Every other host's long command is asked by no contract here. In the hermetic "
-            "venue every cell shows the check passing a host that answers."
         ),
         reader_narrowed=(
             "otto checks a long command on a BusyBox device reached over `ssh`, where otto "
@@ -1765,7 +1028,6 @@ VOICE: "dict[str, Voice]" = {
         gaps=("run-command-line-length",),
     ),
     "failure-container-stop": Voice(
-        short="container stop",
         capability=(
             "time out or cancel an `exec` in a docker container and find its command stopped "
             "inside the container, and the container answers the next command"
@@ -1774,21 +1036,12 @@ VOICE: "dict[str, Voice]" = {
             "only a `BED_CONTAINER` cell, by its `kind`: the two containers the suite starts, "
             "an Alpine one and a CentOS one, on the bed only"
         ),
-        narrowed_detail=(
-            "A container is in no profile column, so this surface draws no cell of the page."
-        ),
         reader_narrowed=(
             "otto checks this only in two containers its tests start, an Alpine one and a "
             "CentOS one, each on a GNU/Linux machine; no other host is a container"
         ),
     ),
     "answer-follow-up": Voice(
-        short="own answer",
-        capability=(
-            "issue a command and then another, and read each one's own answer and exit code "
-            "(an application shell gives none), with nothing of an earlier call's left on the "
-            "line"
-        ),
         entry_capabilities={
             **dict.fromkeys(
                 ("run", "exec", "session"),
@@ -1805,11 +1058,6 @@ VOICE: "dict[str, Voice]" = {
             "host and term, which differ only in how files move, are not asked; and "
             "`offers_the_form` leaves a named session out where the console serves one client"
         ),
-        reader_narrowed=(
-            "a named session and an application shell are a second connection, which a console "
-            "that serves one client refuses; and an application shell is asked only of a unix "
-            "host or a BusyBox device"
-        ),
         reader_entry_narrowed={
             "session": _ON_A_CONSOLE,
             "app_shell": (
@@ -1817,14 +1065,8 @@ VOICE: "dict[str, Voice]" = {
                 "client refuses, and is asked only of a unix host or a BusyBox device"
             ),
         },
-        narrowed_detail=(
-            "A command's answer does not depend on the transfer backend, so the surface "
-            "collapses that axis and still reaches every host over every term it offers. "
-            "A console that serves one client runs no named session and no application shell."
-        ),
     ),
     "answer-traced-prior": Voice(
-        short="traced answer",
         capability=(
             "turn on the shell's trace (`set -x`) and then read, "
             "for the next command and the three after it, each one's exit code and its own "
@@ -1839,7 +1081,6 @@ VOICE: "dict[str, Voice]" = {
         reader_entry_narrowed={"session": _ON_A_CONSOLE},
     ),
     "answer-traced-at-open": Voice(
-        short="traced at open",
         capability=(
             "take a session whose shell a setup hook already set to trace, and read each "
             "command's exit code and its own answer among the trace lines, with none of "
@@ -1856,12 +1097,6 @@ VOICE: "dict[str, Voice]" = {
         ),
     ),
     "answer-first-expect": Voice(
-        short="own round",
-        capability=(
-            "`send` a command and `expect` the shell's prompt, round after round on a host "
-            "just opened, and read each round's own text up to the prompt that followed it, "
-            "never the prompt that was already waiting"
-        ),
         narrowed=(
             "`in_answer_domain` keeps one cell per host and term, with two cells whose first "
             "expect was measured returning the waiting prompt and its own answer together "
@@ -1871,7 +1106,6 @@ VOICE: "dict[str, Voice]" = {
         ),
     ),
     "answer-backreference": Voice(
-        short="backreference",
         capability=(
             "answer a prompt with `expects` whose pattern names one of its own groups again by "
             "number, as in `(a)\\1`, have it matched and answered once, and read the next call's "
@@ -1884,7 +1118,6 @@ VOICE: "dict[str, Voice]" = {
         reader_narrowed="a Zephyr shell has no command that reads its input",
     ),
     "timeout": Voice(
-        short="timeout",
         capability=(
             "give a command a time budget and have a breach reported the same way on every "
             "host, with the process otto started stopped, the call returned once the budget "
@@ -1905,15 +1138,6 @@ VOICE: "dict[str, Voice]" = {
             "at a time, on its own thread, so a command made to outlive its budget would "
             "block the very shell the test then has to find still answering; and the bed "
             "firmware has no command that blocks for a chosen time (issue #1066)"
-        ),
-        narrowed_detail=(
-            "Driving a single-client console to a timeout and then asserting the session "
-            "recovered is also the sequence that has wedged guests before (issue #260). "
-            "**None of this says otto's timeouts are broken on such a device** -- it "
-            "says the surface has no observable there, which is why the cell is "
-            "`not-observable` rather than `measured-broken`. Unlike the transfer "
-            "contract's narrowing, this one is the SUITE's answer, not otto's: otto does "
-            'not describe a userland as "can be made to block".'
         ),
     ),
 }
@@ -2091,35 +1315,6 @@ HOST_OPTION_FORMS: "dict[str, list[str]]" = {
     ],
 }
 
-#: How an ``observed_cells`` outcome reads to someone who does not run the suite.
-#: ``xfailed`` is a STRICT xfail: a failure the suite predicted, which is a different
-#: statement from a surprise. Whose failure it is (a registered gap or a filed defect) is
-#: :func:`_predicted_words`' to say, never this table's.
-OUTCOME_VOICE = {
-    "passed": "passed",
-    "xfailed": "failed as the suite expected",
-    "failed": "**FAILED, and nothing predicted it**",
-}
-
-#: Which axis of ``(element, term, transfer)`` varies, and the English that reads right
-#: for it. "over `nc`" for a transfer backend, "on `bb1161`" for a device -- swapping
-#: the two produces a sentence that is grammatical and wrong.
-AXIS_PHRASE = {
-    "transfer": "over {}",
-    "term": "over the {} console",
-    "element": "on {}",
-    "entry": "through {}",
-}
-
-_AXES = ("element", "term", "transfer")
-
-_ENTRY_AXIS = "entry"
-"""The axis a command contract's drawn cells carry, and only theirs: see :func:`split_of`."""
-
-#: How many distinct values the grid will name before it gives up and says
-#: "partly broken". Two fits a table cell; a list of five does not.
-_GRID_VALUE_BUDGET = 2
-
 
 def _capitalise(text: str) -> str:
     """Return *text* with only its first letter raised -- ``capitalize`` lowers the rest."""
@@ -2145,802 +1340,23 @@ def _esc(text: str) -> str:
     return text.replace("|", r"\|")
 
 
-@dataclass(frozen=True)
-class Split:
-    """One cell's drawn cells, grouped by what they answered.
-
-    ★ THE FIELD THAT STOPS A SCALAR VERDICT LYING. One device can answer two
-    things: for example, a ``transfer-roundtrip`` cell whose roundtrip works over
-    `shell` and fails over `nc` would be ``measured-broken``, and rendered as a bare
-    red cell it would tell a reader transfer is broken on that device, which is false.
-    Every field here comes from ``observed_cells``' own keys.
-    """
-
-    entries: "list[dict]"
-    varying: "list[str]"
-    by_outcome: "dict[str, list[dict]]"
-
-    @property
-    def uniform(self) -> bool:
-        """Whether every drawn cell answered the same thing."""
-        return len(self.by_outcome) <= 1
-
-    def phrase(self, outcome: str) -> str:
-        """Name where *outcome* was seen, by the axis that actually varies."""
-        return _where(self.by_outcome.get(outcome, []), self.varying)
-
-
-def _where(entries: "list[dict]", varying: "list[str]") -> str:
-    """Name where *entries* were seen, by the axis that varies: "over `nc`", "on `test1`"."""
-    if not entries:
-        return ""
-    if len(varying) == 1 and varying[0] in AXIS_PHRASE:
-        values = sorted({entry[varying[0]] for entry in entries})
-        return AXIS_PHRASE[varying[0]].format(_join(_code(values)))
-    labels = sorted({entry["cell_label"] for entry in entries})
-    noun = "drawn cell" if len(labels) == 1 else "drawn cells"
-    return f"on the {noun} " + _join(_code(labels))
-
-
-def split_of(cell: dict) -> Split:
-    """Group *cell*'s ``observed_cells`` by outcome, and note which axes vary.
-
-    ``entry`` (how a command was issued: ``run``, ``exec``) is an
-    axis only when EVERY drawn cell carries one, which is exactly a command
-    contract's cell; a transfer cell carries none and splits as it always has.
-
-    Where one axis varies but does not tell the outcomes apart (two outcomes on
-    the same value of it, say a base and a proxied ``run``), no axis is named
-    and every route is named by its full cell label (:func:`_where`), so a
-    predicted and a surprising failure are never worded alike.
-    """
-    entries = list(cell.get("observed_cells", []))
-    axes = list(_AXES)
-    if entries and all(entry.get(_ENTRY_AXIS) for entry in entries):
-        axes.append(_ENTRY_AXIS)
-    varying = [axis for axis in axes if len({entry[axis] for entry in entries}) > 1]
-    by_outcome: "dict[str, list[dict]]" = {}
-    for entry in entries:
-        by_outcome.setdefault(entry["outcome"], []).append(entry)
-    if len(varying) == 1:
-        seen = [{entry[varying[0]] for entry in group} for group in by_outcome.values()]
-        if any(a & b for i, a in enumerate(seen) for b in seen[i + 1 :]):
-            varying = []
-    return Split(entries=entries, varying=varying, by_outcome=by_outcome)
-
-
-def _devices(count: int) -> str:
-    """Count devices as ``1 device`` / ``4 devices``, so no sentence says "device(s)"."""
-    return f"{count} device" if count == 1 else f"{count} devices"
-
-
-def _all_drawn(count: int) -> str:
-    """Say a whole cell's drawn cells, never as "the 1 drawn cells".
-
-    A profile whose device offers exactly one ``(console, transfer)`` route has ONE
-    drawn cell, and every `zephyr-2.7` and `zephyr-4.4` row is such a row -- so the
-    plural is not a rare shape here, it is a third of the page. Task 6b fixed this
-    class one clause over, in the control citation, and left these.
-    """
-    return "its only drawn cell" if count == 1 else f"every one of the {count} drawn cells"
-
-
-def _all_of(count: int) -> str:
-    """Say "the only one" / "all 4", so no evidence bullet reads "all 1"."""
-    return "the only one" if count == 1 else f"all {count}"
-
-
-def _coverage_note(coverage: CellCoverage) -> str:
-    """Say ``all 4 devices`` / ``2 of 4 devices`` / ``no device``, for the verdict column."""
-    total, rests_on = len(coverage.elements), len(coverage.observed_on)
-    if rests_on == 0:
-        return "no device"
-    if rests_on == total:
-        return "its only device" if total == 1 else f"all {_devices(total)}"
-    return f"{rests_on} of {_devices(total)}"
-
-
-def grid_token(surface_id: str, cell: dict, coverage: CellCoverage) -> str:
-    """Say one at-a-glance cell: short, and never uniform when the evidence is not.
-
-    ``` `shell` only ``` rather than ``broken`` is the whole reason this function
-    exists: the reader scanning the grid for a BusyBox device must not have to open a
-    section to learn that the failure is one transport wide.
-
-    ★ AND IT DELIBERATELY DOES NOT CONSULT THE ROUTE'S ``positive_control``, which is
-    a judgement worth stating rather than leaving to be noticed. A grid token reports
-    WHERE THE CONTRACT PASSED -- a fact read straight off ``outcome`` and true whether
-    or not a control backed it. The word that needs a control is the PROMISE, *"you
-    can ..."*, and that lives in :func:`meaning`, which does gate on the citation. A
-    table cell cannot carry a nodeid, so holding the grid to the citation rule would
-    mean suppressing a measured fact rather than qualifying a claim.
-
-    ★ IT DOES CONSULT THE CELL'S OWN OBSERVABLE, and that is a different judgement. A
-    citation is evidence FOR a claim; an observable says WHICH CLAIM was measured at
-    all. The grid is read first and by people in a hurry, so publishing ``works`` under
-    a column headed *file mode* for a device on which otto refuses a mode is the same
-    false promise :class:`Branch` records one level down -- and it is worse here,
-    because a reader who trusts the grid never opens the section that would correct it.
-    """
-    status = cell["status"]
-    if status == "untested":
-        return "untested"
-    if status == "not-observable":
-        return "not observable"
-    partial = (
-        ""
-        if not (coverage.not_observable or coverage.unaccounted)
-        else (f" ({len(coverage.observed_on)} of {len(coverage.elements)})")
-    )
-    promise = promise_of(surface_id, cell)
-    if not promise.capability:
-        return f"{promise.grid_word}{partial}"
-    if status == "measured-ok":
-        return f"works{partial}"
-    split = split_of(cell)
-    passed = split.by_outcome.get("passed", [])
-    if not passed:
-        return f"broken{partial}"
-    if len(split.varying) == 1 and split.varying[0] in AXIS_PHRASE:
-        values = sorted({entry[split.varying[0]] for entry in passed})
-        if len(values) <= _GRID_VALUE_BUDGET:
-            return f"{_join(_code(values))} only{partial}"
-    return f"partly broken{partial}"
-
-
-def _remainder_sentences(surface_id: str, coverage: CellCoverage) -> "list[str]":
-    """Say what the verdict does NOT rest on: cannot-be-measured, and never-drawn.
-
-    Two sentences and never one. Folding "no run has drawn this device yet" into
-    "this device cannot express the observable" is the error §5 names in its other
-    direction, and it is the difference between a blank and a measurement.
-    """
-    said: "list[str]" = []
-    if coverage.not_observable:
-        said.append(
-            f"{_join(_code(coverage.not_observable))} could not be measured: "
-            f"{VOICE[surface_id].narrowed}"
-        )
-    if coverage.unaccounted:
-        said.append(
-            f"{_join(_code(coverage.unaccounted))} "
-            f"{'has' if len(coverage.unaccounted) == 1 else 'have'} never been drawn by "
-            f"any run, so nothing at all is claimed about "
-            f"{'it' if len(coverage.unaccounted) == 1 else 'them'} -- that is a blank, "
-            f"not a verdict"
-        )
-    return said
-
-
-def _tail(sentences: "list[str]") -> str:
-    """Join the remainder clauses on, each as a sentence of its own."""
-    if not sentences:
-        return ""
-    return " " + ". ".join(_capitalise(sentence) for sentence in sentences) + "."
-
-
-@dataclass(frozen=True)
-class Promise:
-    """What ONE CELL's own observable lets this page say about it.
-
-    Either :attr:`capability` is set and the row may make the promise, or it is empty
-    and the row says :attr:`headline` + :attr:`instead` instead. Never both.
-    """
-
-    capability: str = ""
-    headline: str = ""
-    instead: str = ""
-    grid_word: str = ""
-
-
-_UNINTERPRETED = Promise(
-    headline="Measured, and deliberately not interpreted.",
-    instead=(
-        "a run passed here, but what it watched matches none of the observables this "
-        "page carries a promise for, so this row claims nothing beyond the record "
-        "beneath it"
-    ),
-    grid_word="not interpreted",
-)
-"""What a cell whose observable fits no declared arm is allowed to say.
-
-FAIL CLOSED, and never back to the surface's own promise -- an observable this file
-cannot place is exactly the state in which the constant published a sentence nobody
-had checked. :func:`promise_mismatch` reports the same cell, so ``make docs`` fails
-before publishing one. This is what the page says if one reaches it anyway, and it
-can: the renderer runs from ``docs/conf.py`` over whatever ``schemas/support_matrix.json``
-holds and validates nothing, so a hand-edit reaches it at build time.
-"""
-
-_UNWATCHED_STATES = frozenset({"untested", "not-observable"})
-"""The two states whose sentences are ABOUT the promise not having been watched.
-
-A WHITELIST, and that direction is the whole point. :func:`promise_of` keeps the
-surface's promise for these and fails closed for everything else, so a fifth status
-added to the schema tomorrow reaches the fail-closed arm rather than the fall-back
-one. Written as "not in this set" and never as "is a measured one" for that reason.
-"""
-
-
-def promise_of(surface_id: str, cell: dict) -> Promise:
-    """Answer what *cell*'s OWN observable licenses, not what its surface promises at large.
-
-    ★ THE LINE THAT WAS MISSING. :func:`meaning` composed "**Yes.** You can {capability}"
-    from a per-surface CONSTANT, so a cell could store an observable saying otto refuses
-    the thing and still publish the promise. Nothing related the sentence to the field,
-    and no guard could see it.
-
-    A surface with one observable is unchanged: its promise is unconditional and
-    :attr:`Voice.capability` is it. A surface with declared :attr:`Voice.branches` is
-    answered from the CELL, and a cell that matches no arm -- or two -- gets no promise.
-
-    ``untested`` and ``not-observable`` cells carry no observable, and they are the two
-    states whose sentences are ABOUT the promise not having been watched. Those keep the
-    surface's promise: "no run has yet asked whether you can ..." is true of the surface
-    whichever arm a future run would take.
-
-    ★ AND EVERY OTHER STATE WITHOUT AN OBSERVABLE FAILS CLOSED. The schema requires
-    ``observable`` on both ``measured-*`` states, so a MEASURED cell without one cannot
-    be collated -- it can only be hand-edited in. MEASURED 2026-08-25 before this
-    branch existed: deleting the key from `transfer-mode` x `zephyr-2.7` returned the
-    surface's constant, and the page published *"**Yes.** You can put a file and have
-    the permission mode you asked for land on it"* about a device that refuses one --
-    the ORIGINAL blocking defect, resurrected, with :func:`promise_mismatch` answering
-    ``[]`` and the build green. The absent field is exactly the state in which this
-    file knows least about a cell, so it is the last state that may license a promise.
-    """
-    voice = VOICE[surface_id]
-    if not voice.branches:
-        return Promise(capability=voice.capability)
-    if not cell.get("observable"):
-        if cell.get("status") in _UNWATCHED_STATES:
-            return Promise(capability=voice.capability)
-        return _UNINTERPRETED
-    arms = arms_of(surface_id, cell)
-    if any(arm.promise is _UNINTERPRETED for arm in arms):
-        return _UNINTERPRETED
-    if len(arms) == 1:
-        return arms[0].promise
-    return _PER_CELL
-
-
-@dataclass(frozen=True)
-class Arm:
-    """The drawn cells of one cell that watched the same :class:`Branch`, and its promise."""
-
-    promise: Promise
-    cells: "list[dict]"
-
-
-_PER_CELL = Promise(
-    headline="It depends on how you reach the device.",
-    grid_word="varies",
-)
-"""What :func:`promise_of` answers for a cell whose drawn cells ran different arms.
-
-Not a promise of its own: :func:`meaning` sees it and says one line per
-:class:`Arm` instead, each naming the drawn cells it applies to.
-"""
-
-
-def _watched(cell: dict, entry: dict) -> "str | None":
-    """Return what drawn cell *entry* of *cell* watched: its own ``observable``.
-
-    Falls back to the cell-level one for an entry that carries none, the
-    shape every drawn cell had before each carried its own.
-    """
-    return entry.get("observable") or cell.get("observable")
-
-
-def _arm_matching(voice: "Voice", observable: "str | None") -> "Branch | None":
-    """Return the ONE declared arm *observable* names, or ``None`` for zero or two."""
-    matched = [branch for branch in voice.branches if observable and branch.marker in observable]
-    return matched[0] if len(matched) == 1 else None
-
-
-def arms_of(surface_id: str, cell: dict) -> "list[Arm]":
-    """Group *cell*'s drawn cells by the arm each one's own observable names.
-
-    In declaration order; the drawn cells matching no arm, or two, group under
-    :data:`_UNINTERPRETED`, last. A cell with no drawn cells is answered from
-    its cell-level observable alone, as one arm with no cells.
-    """
-    voice = VOICE[surface_id]
-    entries = list(cell.get("observed_cells", []))
-    if not entries:
-        branch = _arm_matching(voice, cell.get("observable"))
-        return [Arm(promise=_promise_for(branch), cells=[])]
-    grouped: "dict[int, list[dict]]" = {}
-    for entry in entries:
-        branch = _arm_matching(voice, _watched(cell, entry))
-        index = len(voice.branches) if branch is None else voice.branches.index(branch)
-        grouped.setdefault(index, []).append(entry)
-    return [
-        Arm(
-            promise=_promise_for(voice.branches[index] if index < len(voice.branches) else None),
-            cells=grouped[index],
-        )
-        for index in sorted(grouped)
-    ]
-
-
 def branch_capability(branch: Branch) -> str:
     """*branch*'s promise, with the exception its ``declared_by`` names in that declaration's words.
 
     An arm with no declaration, or a declaration that resolves to no
-    :class:`~otto.host.limitation.Limitation` (which :func:`promise_mismatch`
+    :class:`~otto.host.limitation.Limitation` (which :func:`declaration_problems`
     reports), is its own ``capability``.
     """
     from otto.host.limitation import Limitation
 
     declared = _resolve_declaration(branch.declared_by) if branch.declared_by else None
-    if not branch.capability or not isinstance(declared, Limitation):
+    if not isinstance(declared, Limitation):
         return branch.capability
     return f"{branch.capability}, except for {declared.affects}: {declared.reason}"
 
 
-def _promise_for(branch: "Branch | None") -> Promise:
-    """Return what one arm licenses; :data:`_UNINTERPRETED` for no arm."""
-    if branch is None:
-        return _UNINTERPRETED
-    return Promise(
-        capability=branch_capability(branch),
-        headline=branch.headline,
-        instead=branch.instead,
-        grid_word=branch.grid_word,
-    )
-
-
-def _scope(coverage: CellCoverage) -> str:
-    """Name WHERE a verdict was watched: the devices, its only one, or all of them."""
-    if len(coverage.observed_on) != len(coverage.elements):
-        return f"on {_join(_code(coverage.observed_on))}"
-    if len(coverage.elements) == 1:
-        return "on its only device"
-    return f"on all {_devices(len(coverage.elements))} in this profile"
-
-
-def _predicted_words(surface_id: str) -> str:
-    """Whose news a predicted failure of *surface_id* is, claiming no more than is known.
-
-    A gap in otto's userland registry, where the surface names one (:attr:`Voice.gaps`); else
-    the issues of every known failure the surface has, which :func:`known_failure_lines` puts
-    into words. By surface, not by cell: a cell records that its failure was predicted, not
-    by which entry.
-    """
-    if VOICE[surface_id].gaps:
-        return (
-            "a failure the suite predicted, because otto already carries this as a "
-            "registered gap ({doc}`subsystems/busybox-support`)"
-        )
-    issues = dict.fromkeys(
-        entry.issue for entry, _ in _bed_failures() if entry.behaviour == surface_id
-    )
-    marks = f" ({', '.join(f'issue #{issue}' for issue in issues)})" if issues else ""
-    return f"a failure the suite predicted{marks}, in {{ref}}`the known failures <known-failures>`"
-
-
-_UNPREDICTED = "**a failure nothing predicted**: no contract declares it expected"
-
-
-def _failure_words(surface_id: str, broken: "list[dict]", varying: "list[str]") -> str:
-    """Whose news the failing drawn cells *broken* are, grouped by outcome.
-
-    All predicted: :func:`_predicted_words`. All surprises: that nothing
-    predicted them. Both: each group named where it was seen, so one surprise
-    never relabels a failure a contract declares expected.
-    """
-    surprise = [entry for entry in broken if entry["outcome"] == "failed"]
-    expected = [entry for entry in broken if entry["outcome"] != "failed"]
-    if not surprise:
-        return _predicted_words(surface_id)
-    if not expected:
-        return _UNPREDICTED
-    return (
-        f"{_UNPREDICTED} {_where(surprise, varying)}; {_where(expected, varying)}, "
-        f"{_predicted_words(surface_id)}"
-    )
-
-
-def meaning(surface_id: str, cell: dict, coverage: CellCoverage, *, profile_id: str = "") -> str:
-    """Compose the "What it means for you" column from the cell's own fields.
-
-    ★ THE PROMISE FOLLOWS THE CELL'S OWN OBSERVABLE. Which sentence a measured cell
-    gets is :func:`promise_of`'s answer, read from what the run said it watched, and
-    not a constant belonging to the column heading. See :class:`Branch` for the defect
-    that made this necessary.
-
-    *profile_id* is the cell's column: a ``not-observable`` cell of a family its
-    surface has its own sentence for (:attr:`Voice.not_observable_here`) says that.
-    """
-    voice = VOICE[surface_id]
-    promise = promise_of(surface_id, cell)
-    status = cell["status"]
-    if status == "untested":
-        return (
-            f"**Not measured.** No run has yet asked whether you can {voice.capability} "
-            f"here. `untested` means untested, **not unsupported**: otto does not refuse "
-            f"it, and the first run against such a device is the measurement."
-        )
-    remainder = _remainder_sentences(surface_id, coverage)
-    if status == "not-observable":
-        # Only the never-drawn half of the remainder: the could-not-be-measured half IS
-        # this cell, and repeating it would read as though a SECOND set of devices had
-        # also been excluded. A not-observable cell CAN still have undrawn devices --
-        # `not_observable` need not exhaust the profile -- and that has to be said.
-        never_drawn = remainder[-1:] if coverage.unaccounted else []
-        own = voice.not_observable_here.get(profile_family(profile_id) or "")
-        if own:
-            return own + _tail(never_drawn)
-        return (
-            f"**Cannot be measured here, and that is not the same as broken.** The "
-            f"promise -- that you can {voice.capability} -- has nothing on such a device "
-            f"to be watched against: {voice.narrowed}. otto refuses nothing here; no run "
-            f"has been able to look." + _tail(never_drawn)
-        )
-    tail = _tail(remainder)
-    split = split_of(cell)
-    passed = split.by_outcome.get("passed", [])
-    broken = [
-        entry
-        for outcome, group in split.by_outcome.items()
-        if outcome != "passed"
-        for entry in group
-    ]
-    # NAMED AS SOMEBODY ELSE'S NEWS, at the point of use, per failing route: a row
-    # that did not say whose a predicted failure is would read as though this page
-    # had discovered it, and one surprise must not relabel a predicted failure.
-    predicted = _failure_words(surface_id, broken, split.varying)
-    if promise is _PER_CELL:
-        # ★ A LIMITATION ON ONE TERM OR ONE ENTRY IS PUBLISHED WHERE IT APPLIES. The
-        # drawn cells ran different arms, so no one sentence is true of the whole
-        # cell; each arm gets its own, naming the drawn cells it covers.
-        lines = [_arm_sentence(arm, split.varying, surface_id) for arm in arms_of(surface_id, cell)]
-        return f"**{promise.headline}** " + " ".join(lines) + tail
-    if not promise.capability:
-        # ★ THIS CELL'S CONTRACT WATCHED SOMETHING THAT IS NOT THE PROMISE, so no
-        # sentence here contains "you can". Every other branch below composes one,
-        # which is why this returns before any of them rather than qualifying them:
-        # a hardened return protects a branch, and only an early return protects an
-        # action. The outcome is still reported, because the run really did happen.
-        if status == "measured-ok":
-            saw = f"{_all_drawn(len(split.entries))} passed"
-        elif passed:
-            saw = (
-                f"it held {split.phrase('passed')} and failed "
-                f"{_where(broken, split.varying)} -- {predicted}"
-            )
-        else:
-            saw = f"every drawn cell failed -- {predicted}"
-        return (
-            f"**{promise.headline}** {_capitalise(promise.instead)}. Watched "
-            f"{_scope(coverage)}, and {saw}.{tail}"
-        )
-    uncited = [entry for entry in passed if not entry.get("positive_control")]
-    if status == "measured-ok":
-        if uncited:
-            # ★ THE SAME RULE AS THE MIXED ROW BELOW, ON THE STATUS THAT MAKES THE
-            # STRONGER CLAIM. MEASURED 2026-08-25: stripping the citations from a
-            # `measured-ok` cell left this branch saying "**Yes.** You can put a file
-            # on the device and get the same bytes back" DIRECTLY ABOVE its own
-            # evidence line "*Positive control:* **none** ... so the pass there is an
-            # observation and not a guarantee" -- the page contradicting itself in one
-            # section. Task 6b found that shape on a mixed cell and closed it there;
-            # `meaning` and `_control_lines` now read the SAME predicate, so the two
-            # halves cannot disagree whatever the artifact holds.
-            return (
-                f"**It passed, and nothing proved it could fail there.** No positive "
-                f"control passed {_where(uncited, split.varying)}, so that result is an "
-                f"observation rather than a guarantee -- watched {_scope(coverage)}, and "
-                f"{_all_drawn(len(split.entries))} passed.{tail}"
-            )
-        return (
-            f"**Yes.** You can {promise.capability} -- watched {_scope(coverage)}, and "
-            f"{_all_drawn(len(split.entries))} passed.{tail}"
-        )
-    if passed:
-        if uncited:
-            # ★ A POSITIVE CLAIM NEEDS A CONTROL, AND THIS ROUTE HAS NONE.
-            # "You can do this over `shell`" is a `measured-ok`-strength claim
-            # about one route, and MEASURED 2026-08-25 all ten mixed cells made
-            # it while citing nothing -- the cell-level field cannot be written
-            # for a mixed cell, so the passing route's control was collected
-            # and discarded. The evidence is now per route, and where it is
-            # missing the page reports what was seen instead of promising it.
-            return (
-                f"**It passed {split.phrase('passed')}, and nothing proved it could "
-                f"fail there.** No positive control passed "
-                f"{_where(uncited, split.varying)}, so that result is an observation "
-                f"rather than a guarantee; {_where(broken, split.varying)} it fails -- "
-                f"{predicted}.{tail}"
-            )
-        return (
-            f"**Only {split.phrase('passed')}.** "
-            f"{_passing_sentence(surface_id, promise, split, _where(broken, split.varying))} "
-            f"it fails -- "
-            f"{predicted}. Nothing here says the device cannot do it at all.{tail}"
-        )
-    return (
-        f"**No.** Every drawn cell failed when asked to {promise.capability} -- {predicted}.{tail}"
-    )
-
-
-def _passing_sentence(surface_id: str, promise: Promise, split: Split, broken: str) -> str:
-    """Say what the passed drawn cells of a mixed cell prove, up to *broken*, where it fails.
-
-    The items of one entry may ask only a part of the promise
-    (:attr:`Voice.entry_capabilities`), and so may the items of one leg or user
-    (:attr:`Voice.asked_in_parts`). "You can <the whole promise>" on such a route
-    would promise what no item asked there.
-    """
-    voice = VOICE[surface_id]
-    offered = {promise.capability}
-    if promise.capability == voice.capability:
-        offered = {
-            entry_capability(surface_id, entry.get(_ENTRY_AXIS, ""))
-            for entry in split.by_outcome["passed"]
-        }
-    if voice.asked_in_parts or len(offered) > 1:
-        return (
-            f"Each way of reaching the device is asked the parts of this promise that it can "
-            f"show, and every part asked there held. The whole promise is that you can "
-            f"{promise.capability}. {_capitalise(broken)}"
-        )
-    return f"You can {offered.pop()} {split.phrase('passed')}; {broken}"
-
-
-def _arm_sentence(arm: Arm, varying: "list[str]", surface_id: str) -> str:
-    """Say what ONE arm of a per-cell cell means, for the drawn cells it covers.
-
-    The same rules as :func:`meaning`'s whole-cell sentences, one arm wide: a
-    refusal arm never says "you can", and a pass with no positive control on
-    it is an observation, not a promise.
-    """
-    where = _capitalise(_where(arm.cells, varying))
-    passed = [entry for entry in arm.cells if entry["outcome"] == "passed"]
-    broken = [entry for entry in arm.cells if entry["outcome"] != "passed"]
-    predicted = _failure_words(surface_id, broken, varying)
-    promise = arm.promise
-    if not promise.capability:
-        if not broken:
-            saw = "it passed"
-        elif passed:
-            saw = (
-                f"it held {_where(passed, varying)} and failed {_where(broken, varying)} "
-                f"-- {predicted}"
-            )
-        else:
-            saw = f"it failed -- {predicted}"
-        return f"{where}: {promise.headline} {_capitalise(promise.instead)}, and {saw}."
-    if broken and passed:
-        return (
-            f"{where}: you can {promise.capability} {_where(passed, varying)}; "
-            f"{_where(broken, varying)} it fails -- {predicted}."
-        )
-    if broken:
-        return f"{where}: it fails when asked to {promise.capability} -- {predicted}."
-    uncited = [entry for entry in passed if not entry.get("positive_control")]
-    if uncited:
-        return (
-            f"{where}: it passed, but no positive control passed "
-            f"{_where(uncited, varying)}, so that is an observation rather than a guarantee."
-        )
-    return f"{where}: you can {promise.capability}."
-
-
-def _evidence(surface_id: str, cell: dict, coverage: CellCoverage) -> "list[str]":
-    """List the provenance bullets under a profile's table: what each verdict rests on."""
-    status = cell["status"]
-    title = next(surface.title for surface in SURFACES if surface.id == surface_id)
-    head = f"- **{title}** -- `{status}`"
-    if status == "untested":
-        return [f"{head}. No record; nothing measured."]
-    head += (
-        f", {_coverage_note(coverage)}, measured {cell['as_of']} (UTC) "
-        f"in the `{cell['venue']}` venue."
-    )
-    lines = [head]
-    if "observable" in cell:
-        lines.append(f"  - *What was watched:* {cell['observable']}")
-    split = split_of(cell)
-    if split.entries:
-        if split.uniform:
-            outcome = next(iter(split.by_outcome))
-            lines.append(
-                f"  - *Drawn cells:* {_all_of(len(split.entries))} {OUTCOME_VOICE[outcome]}."
-            )
-        else:
-            parts = [
-                f"{split.phrase(outcome)} {OUTCOME_VOICE[outcome]}"
-                for outcome in sorted(split.by_outcome)
-            ]
-            lines.append(f"  - *Drawn cells:* {_join(parts)}.")
-    lines.extend(
-        f"  - *Not observable on* `{entry['element']}`: probed "
-        f"`{entry['probed']}` -> {entry['probe_result']}"
-        for entry in cell.get("not_observable", [])
-    )
-    if cell.get("not_observable") and VOICE[surface_id].narrowed_detail:
-        lines.append(f"  - *Why that is not a failure:* {VOICE[surface_id].narrowed_detail}")
-    if coverage.unaccounted:
-        lines.append(
-            f"  - *Never drawn:* {_join(_code(coverage.unaccounted))} -- no run has "
-            f"reached {'it' if len(coverage.unaccounted) == 1 else 'them'} yet."
-        )
-    if "probed" in cell and not cell.get("not_observable"):
-        # Only when the per-element list did NOT already say it. The cell-level
-        # `probed` is the semicolon-joined union of those probes, so printing both
-        # is the same evidence twice and buries the part a reader needs.
-        lines.append(f"  - *Probed:* `{cell['probed']}` -> {cell['probe_result']}")
-    if "failure_summary" in cell:
-        # Reproduced VERBATIM, never re-punctuated -- it is evidence. The one thing
-        # added is a note when the collate step CUT it, which is a length comparison
-        # against that step's own constant rather than a reading of the text.
-        cut = (
-            " *(cut short by the collate step at "
-            f"{FAILURE_SUMMARY_LIMIT} characters; the whole text is in the observation "
-            "record the run left behind)*"
-            if len(cell["failure_summary"]) >= FAILURE_SUMMARY_LIMIT
-            else ""
-        )
-        lines.append(f"  - *What failed:* {cell['failure_summary']}{cut}")
-    if "nodeid" in cell:
-        lines.append(f"  - *Contract:* `{cell['nodeid']}`")
-    lines += _control_lines(cell, split)
-    return lines
-
-
-def _control_lines(cell: dict, split: Split) -> "list[str]":
-    """Cite the control behind every route this page claims positively.
-
-    ★ THE CITATION FOLLOWS THE CLAIM. A ``measured-ok`` cell makes one claim
-    about the whole cell and cites the cell-level ``positive_control``; the
-    collate step cannot write that field unless EVERY contributing route was
-    controlled, so one nodeid stands for all of them and the line says how
-    many. A mixed cell makes a claim about ONE ROUTE -- *"only over
-    ``shell``"* -- and MEASURED 2026-08-25 it cited nothing at all, because the
-    cell-level field is unwritable there. Those cite per route.
-
-    A passing route with NO citation is named as such rather than passed over
-    in silence: :func:`meaning` has already downgraded the sentence above from
-    a promise to an observation, and a reader looking for the reason must find
-    it in the evidence rather than have to notice the wording changed.
-    """
-    uncited = [
-        entry for entry in split.by_outcome.get("passed", []) if not entry.get("positive_control")
-    ]
-    # EVERY CITED ROUTE, WHATEVER IT ANSWERED. A control that passed on a route
-    # whose CONTRACT failed is not noise: it says the instrument could tell a
-    # wrong answer from a right one there, so the failure is the product's and
-    # not the check's blindness. Dropping those would be a silent omission of
-    # evidence the artifact holds, which is this page's own subject.
-    cited = [entry for entry in split.entries if entry.get("positive_control")]
-    if not cited and not uncited:
-        return (
-            [f"  - *Positive control:* `{cell['positive_control']}`"]
-            if "positive_control" in cell
-            else []
-        )
-    lines: "list[str]" = []
-    if uncited:
-        lines.append(
-            f"  - *Positive control:* **none** {_where(uncited, split.varying)} -- so the "
-            f"pass there is an observation and not a guarantee."
-        )
-    if cited and not uncited and split.uniform and "positive_control" in cell:
-        # ONE NODEID STANDS FOR ALL OF THEM HERE, and the clause says how many
-        # rather than leaving a reader to assume a single route was controlled:
-        # the collate step cannot write the cell-level field unless EVERY
-        # contributing route had a control of its own pass on it.
-        others = len(cited) - 1
-        head = f"  - *Positive control:* `{cell['positive_control']}`"
-        if others == 1:
-            head += " -- and the other drawn cell carries a control of its own."
-        elif others > 1:
-            head += (
-                f" -- and each of the other {others} drawn cells carries a control of its "
-                f"own, on its own route."
-            )
-        lines.append(head)
-    else:
-        lines += [
-            f"  - *Positive control {_where([entry], split.varying)}:* "
-            f"`{entry['positive_control']}`"
-            for entry in cited
-        ]
-    return lines
-
-
-def _slug(profile_id: str) -> str:
-    """Build a Sphinx label for a profile section. Dots out, so the ref is unambiguous."""
-    return "matrix-profile-" + profile_id.replace(".", "-")
-
-
-def axes_mismatch(matrix: dict) -> "list[str]":
-    """List every way the artifact's axes disagree with the ones THIS TREE declares.
-
-    ★ SPEC §5'S FAIL-ON-UNDECLARED, and it is a build FAILURE rather than a warning:
-    ``docs/conf.py`` raises on a non-zero exit, so a renamed profile or a deleted
-    contract stops ``make docs`` instead of publishing a verdict about something that
-    no longer exists. The tree is asked three questions, not one -- the contract
-    modules (by AST walk), :data:`~tests._fixtures.support_matrix.SURFACES`, and
-    :func:`~tests._fixtures.support_matrix.discover_profiles` -- because a surface can
-    go missing from any of them independently.
-    """
-    problems: "list[str]" = []
-    declared = {surface.contract for surface in SURFACES}
-    walked = set(discover_contracts())
-    for contract in sorted(declared - walked):
-        problems.append(
-            f"SURFACES declares the contract {contract!r}, which the tree no longer has"
-        )
-    for contract in sorted(walked - declared):
-        problems.append(f"the tree has a contract {contract!r} that SURFACES does not declare")
-
-    tree_surfaces = {surface.id: surface for surface in SURFACES}
-    artifact_surfaces = {entry["id"]: entry for entry in matrix["surfaces"]}
-    for surface_id in sorted(set(artifact_surfaces) - set(tree_surfaces)):
-        problems.append(f"the artifact holds a surface {surface_id!r} the tree no longer declares")
-    for surface_id in sorted(set(tree_surfaces) - set(artifact_surfaces)):
-        problems.append(f"the tree declares a surface {surface_id!r} the artifact has no row for")
-    for surface_id in sorted(set(tree_surfaces) & set(artifact_surfaces)):
-        for field in ("title", "contract"):
-            was = artifact_surfaces[surface_id][field]
-            now = getattr(tree_surfaces[surface_id], field)
-            if was != now:
-                problems.append(
-                    f"surface {surface_id!r}: the artifact's {field} is {was!r}, "
-                    f"the tree's is {now!r}"
-                )
-
-    tree_profiles = {profile.id: list(profile.elements) for profile in discover_profiles()}
-    artifact_profiles = {entry["id"]: list(entry["elements"]) for entry in matrix["profiles"]}
-    for profile_id in sorted(set(artifact_profiles) - set(tree_profiles)):
-        problems.append(f"the artifact holds a profile {profile_id!r} the tree no longer declares")
-    for profile_id in sorted(set(tree_profiles) - set(artifact_profiles)):
-        problems.append(
-            f"the tree declares a profile {profile_id!r} the artifact has no column for"
-        )
-    for profile_id in sorted(set(tree_profiles) & set(artifact_profiles)):
-        if artifact_profiles[profile_id] != tree_profiles[profile_id]:
-            problems.append(
-                f"profile {profile_id!r}: the artifact's devices are "
-                f"{artifact_profiles[profile_id]}, the tree's are {tree_profiles[profile_id]}"
-            )
-
-    for surface_id in sorted(set(tree_surfaces) & set(artifact_surfaces)):
-        row = matrix["cells"].get(surface_id, {})
-        for profile_id in sorted(set(tree_profiles) & set(artifact_profiles)):
-            if profile_id not in row:
-                problems.append(f"the artifact has no cell for {surface_id!r} x {profile_id!r}")
-
-    for surface_id in sorted(set(tree_surfaces) - set(VOICE)):
-        problems.append(
-            f"surface {surface_id!r} has no entry in scripts/render_support_matrix.py's VOICE, "
-            f"so the page could only render it as a blank column"
-        )
-    for surface_id in sorted(set(VOICE) - set(tree_surfaces)):
-        problems.append(f"VOICE describes a surface {surface_id!r} the tree no longer declares")
-    for profile_id in sorted(tree_profiles):
-        if profile_blurb(profile_id) is None:
-            problems.append(
-                f"profile {profile_id!r} matches no family in "
-                f"scripts/render_support_matrix.py's FAMILY_BLURB, so its section could "
-                f"only describe nothing"
-            )
-    return problems
-
-
 def code_spans(text: str) -> "set[str]":
-    """Answer the ``code spans`` in *text* -- what the narrowing pin below is written in.
-
-    A split on backticks rather than a regex, because
-    ``tests/unit/test_support_matrix.py`` bans ``re`` from this file outright: a
-    renderer that reached for one would be recovering an artifact FIELD by parsing
-    English, which is the failure Task 4b made ``observed_cells`` structural to
-    prevent. This reads :data:`VOICE`, which is this file's own hand-written prose
-    and not a field of anything, and it reads it in order to CHECK it.
-    """
+    """Return the ``code spans`` in *text*."""
     return set(text.split("`")[1::2])
 
 
@@ -3049,43 +1465,32 @@ def _assigned_rule(module: Path) -> "tuple[Path, str] | None":
     raise ValueError(f"{module.name}: nothing it imports is its {_DOMAIN_PREDICATE}")
 
 
-def narrowing_mismatch(matrix: dict) -> "list[str]":
-    """List every way :data:`VOICE`'s narrowing prose has come loose from its RULE.
+def tree_mismatch() -> "list[str]":
+    """Say where the rows, the contracts in the tree and :data:`VOICE` are not the same set."""
+    rows = {surface.contract for surface in SURFACES}
+    contracts = set(discover_contracts())
+    ids = {surface.id for surface in SURFACES}
+    return [
+        *(f"SURFACES has the contract {one!r}, the tree does not" for one in rows - contracts),
+        *(f"the tree has the contract {one!r}, SURFACES does not" for one in contracts - rows),
+        *(f"the row {one!r} has no words in VOICE" for one in ids - set(VOICE)),
+        *(f"VOICE has words for {one!r}, which is no row" for one in set(VOICE) - ids),
+    ]
 
-    ★ WHY THIS EXISTS. A ``not-observable`` cell renders a hand-written clause saying
-    WHY a contract put those devices outside its domain, and nothing tied that sentence
-    to the predicate it describes. The drift that matters is not a docstring edit: it is
-    the DOMAIN RULE changing while the page keeps publishing the old reason, which is
-    the one direction a reader cannot detect -- the verdict, the device list and the
-    probe would all still be right.
 
-    TWO CHECKS, AND THEY FAIL ON DIFFERENT MISTAKES.
+def narrowing_mismatch() -> "list[str]":
+    """List each reason :data:`VOICE` gives for a narrowing that its RULE does not give.
 
-    1. **Every code span in the clause must appear in that contract's own
-       ``applicable_cell``.** So the page may not name a mechanism the rule does not
-       mention, and renaming what the rule consults reddens the build.
-    2. **The clause (with its detail) must name at least one identifier the
-       predicate's BODY reads.** Check 1 alone is satisfied by a clause that names
-       nothing at all, which is this item's signature defect: a guard that a vacuous
-       input passes. Today that identifier is ``remote_scratch`` for all three
-       transfer surfaces and ``long_running_command`` for timeout.
-
-    A MODULE THAT DECLARES NO ``applicable_cell`` NARROWS NOTHING, so its surfaces can
-    never render the clause at all. Those are held to the mirror of the same rule: the
-    clause must name no mechanism, and no cell of that surface may carry a
-    ``not_observable`` entry -- if one ever does, this file is publishing a reason
-    nothing produced.
-
-    THE PROSE ITSELF IS DELIBERATELY NOT PINNED, and
-    ``tests/unit/test_docs_gap_sync.py`` is the precedent: pinning paragraphs verbatim
-    "would buy a copying ritual rather than a check -- it would redden on a typo fix and
-    stay green on a lie".
+    The rule changes, and the page goes on with the old reason: a reader cannot see that. So every
+    code span of the clause must appear in the contract's ``applicable_cell``, and the clause must
+    name something the rule's body reads. A module with no such function narrows nothing, and its
+    clause may name no mechanism. The wording itself is a reviewer's business.
     """
     problems: "list[str]" = []
     for surface in SURFACES:
         voice = VOICE.get(surface.id)
         if voice is None:
-            continue  # `axes_mismatch` owns the missing-entry report.
+            continue  # `tree_mismatch` says so.
         module = CHECKOUT_ROOT / surface.contract.split("::")[0]
         rule = _domain_rule(module)
         spans = code_spans(voice.narrowed)
@@ -3097,13 +1502,6 @@ def narrowing_mismatch(matrix: dict) -> "list[str]":
                     f"{_DOMAIN_PREDICATE}() -- it narrows nothing, so that reason "
                     f"describes something no run can produce"
                 )
-            for profile_id, cell in sorted(matrix["cells"].get(surface.id, {}).items()):
-                if cell.get("not_observable"):
-                    problems.append(
-                        f"{surface.id!r} x {profile_id!r} carries a not_observable "
-                        f"entry, but {module.name} declares no {_DOMAIN_PREDICATE}() "
-                        f"to have excluded anything"
-                    )
             continue
         for span in sorted(spans):
             if span not in rule.source:
@@ -3112,120 +1510,12 @@ def narrowing_mismatch(matrix: dict) -> "list[str]":
                     f"which {module.name}'s {_DOMAIN_PREDICATE}() does not mention -- "
                     f"the page would be publishing a reason the rule no longer gives"
                 )
-        named = code_spans(f"{voice.narrowed} {voice.narrowed_detail}")
-        if not named & rule.reads:
+        if not spans & rule.reads:
             problems.append(
                 f"surface {surface.id!r}: its narrowing prose names none of the "
                 f"identifiers {module.name}'s {_DOMAIN_PREDICATE}() actually reads "
                 f"({sorted(rule.reads)}), so nothing ties the reason to the rule"
             )
-    return problems
-
-
-def promise_mismatch(matrix: dict) -> "list[str]":
-    """List every way a surface's PROMISE has come loose from what its contract watches.
-
-    ★ WHY THIS EXISTS. :data:`VOICE`'s ``capability`` was a per-surface CONSTANT, and
-    :func:`meaning` composed "**Yes.** You can {capability}" from it for every
-    ``measured-ok`` cell. Three published rows therefore promised the OPPOSITE of what
-    the cell beside them had stored: `transfer-mode` on all three Zephyr profiles said
-    *you can have the permission mode land on the file*, while the cell's own
-    ``observable`` said what was watched was otto REFUSING a mode. Nothing in this file
-    or in the suite related the sentence to the field, so no guard could see it.
-
-    FOUR CHECKS, EACH FAILING ON A DIFFERENT MISTAKE.
-
-    1. **Every arm's ``marker`` appears verbatim in that contract's own module.** The
-       marker is the one question this file asks of an ``observable``, so rewording the
-       arm that writes it must fail the build rather than silently returning the page
-       to the wrong promise.
-    2. **A refusal arm is complete**: it declares the headline, the clause and the grid
-       word, and it declares no capability. Half a refusal arm renders an empty bold
-       lead or a blank grid cell, which is the missing-entry defect this item keeps
-       finding one level down.
-    3. **Every code span in a refusal arm's ``instead`` appears in that module.** The
-       rule :func:`narrowing_mismatch` applies to the other piece of hand-written prose
-       on this page, applied to this one: the page may not name a mechanism the
-       contract does not.
-    4. **Every measured cell's own ``observable`` matches exactly ONE declared arm** --
-       and a measured cell HAS one. Zero arms means a contract grew an arm nobody
-       described; two means the markers do not discriminate; no observable at all means
-       nothing on the cell says what was watched. In each case the page cannot tell
-       which promise the cell licenses, and :func:`promise_of` publishes none -- this
-       makes that a build failure rather than a quiet degradation.
-
-    A SURFACE WITH ONE OBSERVABLE DECLARES NO ARMS and is skipped: its promise is
-    unconditional, and there is nothing for a cell to disagree with.
-    """
-    problems: "list[str]" = []
-    for surface in SURFACES:
-        voice = VOICE.get(surface.id)
-        if voice is None or not voice.branches:
-            continue  # `axes_mismatch` owns the missing-entry report.
-        module = CHECKOUT_ROOT / surface.contract.split("::")[0]
-        source = module.read_text(encoding="utf-8")
-        for branch in voice.branches:
-            declaration = _declaration_problem(surface.id, branch)
-            if declaration:
-                problems.append(declaration)
-            if branch.marker not in source:
-                problems.append(
-                    f"surface {surface.id!r}: it tells an observable arm apart by "
-                    f"{branch.marker!r}, which {module.name} no longer writes -- the "
-                    f"page would place every cell on whichever arm still matches"
-                )
-            if branch.capability:
-                if branch.headline or branch.instead or branch.grid_word:
-                    problems.append(
-                        f"surface {surface.id!r}: the arm {branch.marker!r} declares a "
-                        f"capability AND a refusal; a cell licenses one or the other"
-                    )
-                continue
-            if not (branch.headline and branch.instead and branch.grid_word):
-                problems.append(
-                    f"surface {surface.id!r}: the refusal arm {branch.marker!r} is "
-                    f"incomplete -- a refusal needs a headline, a clause and a grid "
-                    f"word, or the row and the grid publish a blank"
-                )
-            for span in sorted(code_spans(branch.instead)):
-                if span not in source:
-                    problems.append(
-                        f"surface {surface.id!r}: the arm {branch.marker!r} tells a "
-                        f"reader about `{span}`, which {module.name} does not mention"
-                    )
-        for profile_id, cell in sorted(matrix["cells"].get(surface.id, {}).items()):
-            observable = cell.get("observable")
-            if not observable:
-                # ★ THE OTHER HALF OF THE FAIL-CLOSED. A bare `continue` here made the
-                # missing field the ONE way past both defences at once: `promise_of`
-                # fell back to the surface's promise and this check walked past the
-                # cell, so a hand-edit deleting the key published the promise with a
-                # green build. Fail-closed rendering alone would only downgrade the
-                # row; reporting it is what stops `make docs`.
-                if cell.get("status") not in _UNWATCHED_STATES:
-                    problems.append(
-                        f"{surface.id!r} x {profile_id!r}: it is {cell.get('status')!r} "
-                        f"and declares no observable, so nothing says which of the "
-                        f"{len(voice.branches)} observables VOICE declares for this "
-                        f"surface it watched -- the page cannot tell which promise, if "
-                        f"any, this cell licenses"
-                    )
-                continue
-            # PER DRAWN CELL: each one's own observable picks its arm, so each must
-            # pick exactly one. A cell with no drawn cells is asked as a whole.
-            drawn = [
-                (f" on {entry['cell_label']!r}", _watched(cell, entry))
-                for entry in cell.get("observed_cells", [])
-            ] or [("", observable)]
-            for where, watched in drawn:
-                matched = [b for b in voice.branches if watched and b.marker in watched]
-                if len(matched) != 1:
-                    problems.append(
-                        f"{surface.id!r} x {profile_id!r}{where}: its observable matches "
-                        f"{len(matched)} of the {len(voice.branches)} observables VOICE "
-                        f"declares for this surface, not 1 -- the page cannot tell which "
-                        f"promise, if any, this cell licenses"
-                    )
     return problems
 
 
@@ -3250,166 +1540,17 @@ def _resolve_declaration(name: str) -> object:
     return target
 
 
-def _declaration_problem(surface_id: str, branch: Branch) -> "str | None":
-    """Report *branch*'s ``declared_by`` when it names no :class:`Limitation`."""
+def declaration_problems() -> "list[str]":
+    """Name each ``declared_by`` of :data:`VOICE` that resolves to no :class:`Limitation`."""
     from otto.host.limitation import Limitation
 
-    if not branch.declared_by:
-        return None
-    if isinstance(_resolve_declaration(branch.declared_by), Limitation):
-        return None
-    return (
-        f"surface {surface_id!r}: the arm {branch.marker!r} publishes the declaration "
-        f"{branch.declared_by!r}, which does not resolve to a Limitation -- the page "
-        f"would cite a limitation nothing declares"
-    )
-
-
-def _states_section() -> "list[str]":
-    """Render the four states, each answering "what does this mean for me"."""
     return [
-        "## How to read a verdict",
-        "",
-        "`measured-ok`",
-        ": A run drove the promise against a device in this profile, watched the thing the",
-        "  promise is about, and it held. The cell names that **observable** and the",
-        "  **positive control** that proves the observable can go red -- see",
-        "  {ref}`what that is worth, and where it stops <matrix-guarantee>`.",
-        "",
-        "`measured-broken`",
-        ": A run drove it and watched it fail, and the cell carries what the failure said.",
-        "  Read the row rather than the word: a cell here can be broken over one transport",
-        "  and fine over another, and a failure here may be one otto **already has",
-        "  registered** rather than news. Each row says which, and the count is below.",
-        "",
-        "`not-observable`",
-        ": **A measurement, not the absence of one.** The contract that owns this surface",
-        "  declared the device outside its own domain -- there is nothing on that device the",
-        "  promise could be watched against. It does not mean otto refuses, and it does not",
-        "  mean the surface is broken; each cell below names the exact probe and what it",
-        "  answered, so you can check rather than trust.",
-        "",
-        "`untested`",
-        ": Nobody has run it against this profile. otto does **not** block it -- it runs, and",
-        "  the outcome is the measurement this cell is waiting for. **`untested` means",
-        "  untested, not unsupported**, the same stance",
-        "  {doc}`subsystems/busybox-support` takes: blocking an untested surface would turn",
-        '  "we do not know" into "does not work", which is a lie in the expensive direction.',
-        "",
-        "```{warning}",
-        "**Two things one word cannot say, and both are on this page rather than behind it.**",
-        "",
-        "1. **A verdict is scalar; the measurement is not.** The bed measures an",
-        "   `(device, console, transfer backend)` cell, and one device can answer two",
-        "   different things -- for example, file transfer that works over `shell` and",
-        "   fails over `nc` on one device. So every cell whose drawn cells disagreed says",
-        "   which ones did what,",
-        "   read from the artifact's own per-cell fields rather than recovered from prose.",
-        "2. **A profile is not capability-uniform.** A verdict may rest on some of a",
-        "   profile's devices and not others, and there are two different reasons a device",
-        "   can be missing: it **cannot express the observable**, or **no run has drawn it",
-        "   yet**. Those are different claims about your hardware and they are never merged",
-        "   here -- a blank is not a refusal, and a refusal is not a blank.",
-        "```",
-        "",
-    ]
-
-
-def _currency_section(matrix: dict, rendered_on: "dt.date") -> "list[str]":
-    """Render staleness FIRST and loud (ruling of 2026-08-24, Chris).
-
-    Nothing refreshes this artifact. Every row's currency depends on a person running
-    ``make conformance-bed`` on the one machine with a lab attached, and a confidently
-    rendered three-month-old verdict is worse than a blank -- so the dates come before
-    the grid rather than in a footnote after it.
-    """
-    dates = sorted(
-        cell["as_of"]
-        for row in matrix["cells"].values()
-        for cell in row.values()
-        if "as_of" in cell
-    )
-    counts: "dict[str, int]" = {}
-    for row in matrix["cells"].values():
-        for cell in row.values():
-            counts[cell["status"]] = counts.get(cell["status"], 0) + 1
-    total = sum(counts.values())
-    spread = (
-        "no cell carries a date yet"
-        if not dates
-        else f"measured **{dates[0]}**"
-        if dates[0] == dates[-1]
-        else f"measured between **{dates[0]}** and **{dates[-1]}**"
-    )
-    tally = ", ".join(f"{counts[state]} `{state}`" for state in sorted(counts))
-    return [
-        "```{warning}",
-        "**Read the dates before you read the verdicts. Nothing on this page refreshes",
-        "itself.**",
-        "",
-        f"The {total} cells below were {spread} (**UTC**, not local time -- a run late on one",
-        "evening dates to the next day). Today's mix: " + tally + ".",
-        "",
-        "Every one of them came from `make conformance-bed`, which needs a physical lab of",
-        "VMs and QEMU guests and therefore runs on **one developer machine**, by hand. CI",
-        "cannot re-measure a single row: it has no lab. So a cell is exactly as current as",
-        "the last time somebody ran the bed lane and committed the result, and a date that",
-        "has drifted months into the past is telling you the truth about how much you should",
-        "trust the verdict beside it.",
-        "",
-        f"This page was rendered on {rendered_on.isoformat()} from",
-        "`schemas/support_matrix.json`; subtract to get the age of any row.",
-        "```",
-        "",
-    ]
-
-
-def _guarantee_section() -> "list[str]":
-    """Render what green means, and three honest limits on it."""
-    return [
-        "(matrix-guarantee)=",
-        "",
-        "## What a `measured-ok` cell guarantees",
-        "",
-        "A cell may not say `measured-ok` without naming two things: the **observable** it",
-        "watched, and a **positive control** -- a test that deliberately makes that",
-        "observable go red, and that is required to *fail* on a host where the observable",
-        "cannot move. Without the control a contract that asserted nothing at all would",
-        "publish green, which is the guards-that-cannot-fail defect promoted into a",
-        "*published* artifact -- worse than the silent version, because a matrix is what",
-        "people read instead of the tests.",
-        "",
-        "**And the rule follows the claim down to the route.** A `measured-broken` row that",
-        "still says *only over `shell`* is making a `measured-ok`-strength promise about one",
-        "route, so that route names its own control, on its own drawn cell -- not merely one",
-        "run somewhere on the same device. A device can offer four transfer backends, and a",
-        "control that proved the check could fail over `scp` says nothing about `nc`. Where a",
-        "route passed and no control passed beside it, the collate step refuses the cell",
-        "outright; if such a cell ever reaches this page anyway, the row reports what was",
-        "seen and stops short of promising it.",
-        "",
-        "Three limits, stated plainly, because a reference that overstates its own strength",
-        "is the exact thing this one was built to prevent:",
-        "",
-        "- **The controls are protected from vacuity by a construction, not by a",
-        "  discovery.** Each control is driven against a fake host in both directions: it",
-        "  must pass where the observable moves and *fail* where it cannot. Before that",
-        "  harness existed, every vacuous form of every control passed every other guard in",
-        '  the suite. "Nothing survives being made vacuous" is therefore a **built** result',
-        "  rather than a found one, and the catcher is itself a construction that could be",
-        "  wrong.",
-        "- **A control vouches for the instrument, not for the product.** It proves the",
-        "  assertion beside it can tell a right answer from a wrong one on that cell. It",
-        "  does not widen the promise to devices the run never touched -- which is why a",
-        "  cell may only cite a control parametrized on a device its own verdict rests on.",
-        "- **The check that no verdict was hand-written runs on the dev VM only.** A guard",
-        "  re-collates the committed cells from the records a bed run leaves behind and",
-        "  requires them to match. Those records live in a git-ignored directory, so in CI",
-        "  and in a fresh checkout that guard is **inert** -- it makes a weaker, always-true",
-        "  claim rather than reporting success for a check nobody ran. The schema, the",
-        "  per-device accounting and the positive-control resolution are checked everywhere;",
-        "  reproducibility from raw records is not.",
-        "",
+        f"surface {surface_id!r} publishes the declaration {branch.declared_by!r}, which does not "
+        f"resolve to a Limitation"
+        for surface_id, voice in VOICE.items()
+        for branch in voice.branches
+        if branch.declared_by
+        and not isinstance(_resolve_declaration(branch.declared_by), Limitation)
     ]
 
 
@@ -3434,9 +1575,7 @@ def _progress_promises_section() -> "list[str]":
     its ``ScpOptions`` hand ``asyncssh``) is named, so the reader is told where
     the default stops being the answer.
 
-    The import is local for the reason the module docstring gives about
-    ``sys.path``: every other import here is stdlib, ``scripts`` or ``tests``,
-    and this is the only line in the file that reaches into the product.
+    The import is local: the product is imported only where it is read.
     """
     from otto.host.transfer import TRANSFER_BACKENDS
 
@@ -3467,9 +1606,9 @@ def _progress_promises_section() -> "list[str]":
         "{doc}`../cli/host/families` is the declared counterpart for the host verbs:",
         "what each host family promises for `user=`, progress and session identity, read",
         "off the host classes the same way this table is read off the backends. That page",
-        "changes only when a host class does; this page's *measured* cells change when the",
-        "bed does. A declared promise that a device does not keep is a bug in either the",
-        "declaration or the device, and the conformance suite tells which.",
+        "changes only when a host class does. A declared promise that a device does not keep",
+        "is a bug in either the declaration or the device, and the conformance suite tells",
+        "which.",
         "",
         "| backend | put stride | get stride | note |",
         "|---|---|---|---|",
@@ -3479,289 +1618,6 @@ def _progress_promises_section() -> "list[str]":
         lines.append(
             f"| `{name}` | {cell(granularity.put)} | {cell(granularity.get)} | {granularity.note} |"
         )
-    lines.append("")
-    return lines
-
-
-def _registered_gaps_section(matrix: dict) -> "list[str]":
-    """Say whose news the broken cells are, and the division of labour that follows.
-
-    RENDERED AT ZERO BROKEN CELLS TOO, with a zero-state rather than by dropping
-    the heading. The section's real subject is not the cells: it is the RULE that
-    a predicted red cell here is a re-measurement of something otto already
-    knows (a registered gap or a filed defect, each in the lists below), and
-    the division of labour that keeps this page and
-    {doc}`subsystems/busybox-support` from restating each other. A page that
-    stopped naming its registry the day everything passed would invite exactly
-    the drift that note exists to prevent, and it would take the rule out of the
-    reader's hands on the day the next red cell appears.
-    """
-    broken = [
-        cell
-        for row in matrix["cells"].values()
-        for cell in row.values()
-        if cell["status"] == "measured-broken"
-    ]
-    predicted = [
-        cell
-        for cell in broken
-        if cell.get("observed_cells")
-        and all(
-            entry["outcome"] != "failed"
-            for entry in cell["observed_cells"]
-            if entry["outcome"] != "passed"
-        )
-        and any(entry["outcome"] == "xfailed" for entry in cell["observed_cells"])
-    ]
-    predicts = [
-        "A predicted failure is a filed defect, which the lists below name with its issue;",
-        "where its cause is a gap of the device's userland that otto registers",
-        "({data}`~otto.host.userland.GAPS`), the line links that record too.",
-    ]
-    if broken:
-        opening = [
-            f"{len(broken)} of these cells read `measured-broken`, and **{len(predicted)} of them",
-            "failed in a way the suite predicted** -- a strict `xfail`, which the lane treats as a",
-            "hard error if it ever *passes*.",
-            *predicts,
-            "",
-            "**So this page did not discover them.** It re-measures them, independently and",
-            "with a date, from the opposite end: the registry is what otto *knows*, and these",
-            "cells are what a run *saw*. A support matrix that quietly omitted a surface otto",
-            "knows is broken would be lying by omission, so they are published here too -- but",
-            "they are somebody else's news, and the row says so.",
-        ]
-    else:
-        opening = [
-            "**None of these cells reads `measured-broken`**: every published cell passed. What",
-            "the lists below name fails on a kind of host with no column in the grid, or where",
-            "the last run did not look -- and the rule this section states is what the day a",
-            "cell turns red will be read against.",
-            "",
-            "**That day, this page will not have discovered the defect.** A red cell here is",
-            "normally a strict `xfail` -- a failure the suite predicted, which the lane treats",
-            "as a hard error if it ever *passes*.",
-            *predicts,
-            "This page would be re-measuring it, independently and with a date, from the opposite",
-            "end: the registry is what otto *knows*, a cell is what a run *saw*. A matrix that",
-            "quietly omitted a surface otto knows is broken would be lying by omission, so such",
-            "a cell is published here too -- but it is somebody else's news, and the row says",
-            "so.",
-        ]
-    return [
-        "(known-failures)=",
-        "",
-        "## Known failures, and whose news they are",
-        "",
-        "These are defects of otto. What otto refuses on purpose on a kind of host is in its",
-        "profile below.",
-        "",
-        *opening,
-        "",
-        "```{note}",
-        "**Division of labour with {doc}`subsystems/busybox-support`, so the two do not",
-        "drift.** That page is the readable rendering of {data}`~otto.host.userland.GAPS`: one",
-        "record per *surface otto refuses or adapts at a call site*, what otto does about it,",
-        "which call sites are wired, and who would close it. It is the authority on **otto's",
-        "behaviour when it meets a device it cannot fully serve**.",
-        "",
-        "This page is a **dated measurement across a grid**: which of otto's conformance",
-        "contracts held, on which devices, on which day, with what watched. It is the",
-        "authority on **what a run last saw**, and on nothing else.",
-        "",
-        "The two share two words. `measured-broken` and `untested` are spelled the same in",
-        "`otto.host.userland` and in `schemas/support-matrix.schema.json`, and they mean the",
-        "same thing in both -- but they belong to different registries and are written by",
-        "different things. There, a human records a surface and otto reads the record at a",
-        "call site to decide whether to refuse. Here, a collate step writes a state from run",
-        "output and nothing in `src/otto/` ever reads it. This page adds two states the gap",
-        "registry does not have (`measured-ok`, `not-observable`); the gap registry covers",
-        "surfaces this page has no contract for. Neither restates the other, and a fact about",
-        "otto's refusal behaviour belongs there, not here.",
-        "```",
-        "",
-        *_known_failures_by_kind(),
-    ]
-
-
-def _deviations_section() -> "list[str]":
-    """Name the spec requirement this item consciously does not meet, and why."""
-    return [
-        "## What this page deliberately does not do",
-        "",
-        "**Spec §5 asks the collate step to also fold in observation artifacts downloaded",
-        "from the nightly `conformance-hermetic` CI job, recorded as `venue: ci-hermetic`.",
-        "That is not implemented, and the omission is a decision rather than an oversight.**",
-        "",
-        "The profile axis on this page is built from the *bed labs'* devices. The hermetic",
-        "venue's cells name things that are in no lab at all -- `local`, `loopback`, and a set",
-        "of BusyBox *artifacts* that are executed under the runner's own `bash` rather than",
-        "being a device with an ash shell. Every hermetic observation therefore names an",
-        "element no column on this page holds, and folding one in would mean **inventing a",
-        "column, or filing a result about a runner-shell run under a real guest's name**.",
-        "Either would publish a verdict about hardware from a run that never touched it,",
-        "which is the failure this whole artifact exists to prevent.",
-        "",
-        "So the collate step **discards hermetic records loudly** -- it prints how many and",
-        "why -- and `ci-hermetic`, while still a legal venue in the schema, is produced by no",
-        "code path. Every cell here reads `bed`. If the hermetic venue ever gains devices with",
-        "a lab entry to derive a userland from, this is the requirement to revisit.",
-        "",
-    ]
-
-
-#: profile id (exact) or id PREFIX -> what that userland is, for someone who has one.
-#: Prefix-matched so a sixth BusyBox or a fourth Zephyr release needs no edit here --
-#: but an id matching NO family is reported by :func:`axes_mismatch` and fails the docs
-#: build, rather than rendering a section that describes nothing.
-FAMILY_BLURB = {
-    "gnu": "a GNU coreutils userland with `bash` -- the world otto grew up in",
-    "busybox-": (
-        "a BusyBox {version} userland: one multi-call binary supplying `ash` and every "
-        "applet, with no `bash` and no coreutils behind it"
-    ),
-    "zephyr-": (
-        "a Zephyr {version} target: an RTOS shell over a console, with no POSIX userland "
-        "underneath it at all"
-    ),
-}
-
-
-def profile_family(profile_id: str) -> "str | None":
-    """Return the :data:`FAMILY_BLURB` key *profile_id* belongs to, or ``None`` for none."""
-    if profile_id in FAMILY_BLURB:
-        return profile_id
-    return next(
-        (
-            prefix
-            for prefix in FAMILY_BLURB
-            if prefix.endswith("-") and profile_id.startswith(prefix)
-        ),
-        None,
-    )
-
-
-def profile_blurb(profile_id: str) -> "str | None":
-    """Describe this userland, or answer ``None`` if the tree grew an undescribed family."""
-    family = profile_family(profile_id)
-    if family is None:
-        return None
-    return FAMILY_BLURB[family].format(version=profile_id[len(family) :])
-
-
-def _grid(matrix: dict) -> "list[str]":
-    """Render the orientation table: profiles down, surfaces across.
-
-    PROFILES ARE THE ROWS on purpose. A reader arrives holding a device, so the thing
-    they can name is the userland -- one row, read left to right, is "what otto can do
-    with something like mine". Surfaces as rows would make them scan a column for a
-    thing they had to identify first.
-    """
-    heads = [VOICE[surface.id].short for surface in SURFACES]
-    lines = [
-        "(matrix-grid)=",
-        "",
-        "## Conformance table",
-        "",
-        "One row is one kind of device. Follow it across to see what a run last saw, then",
-        "read that profile's section for the sentence behind the word -- **this table is",
-        "orientation, not the answer**.",
-        "",
-        "| Device profile | " + " | ".join(heads) + " |",
-        "| --- | " + " | ".join(["---"] * len(heads)) + " |",
-    ]
-    for profile in matrix["profiles"]:
-        cells = []
-        for surface in SURFACES:
-            cell = matrix["cells"][surface.id][profile["id"]]
-            coverage = cell_coverage(matrix, surface.id, profile["id"])
-            cells.append(_esc(grid_token(surface.id, cell, coverage)))
-        name = "{ref}`" + profile["id"] + " <" + _slug(profile["id"]) + ">`"
-        lines.append(f"| {name} | " + " | ".join(cells) + " |")
-    lines += [
-        "",
-        "`works`",
-        ": every drawn cell passed, on every device in the profile.",
-        "",
-        "`` `x` only ``",
-        ": it works over `x` and fails elsewhere. **Not a broken surface** -- a surface with",
-        "  a working route and a broken one, and the section names both.",
-        "",
-        "`partly broken`",
-        ": some drawn cells passed and some failed, and no one transport, console or device",
-        "  separates them (or too many do to fit here). **Not a broken surface** either --",
-        "  the section names every drawn cell on each side.",
-        "",
-        "`broken`",
-        ": every drawn cell failed. Read the section for whether otto already knew.",
-        "",
-        "`refused`",
-        ": otto **refuses** the request on these devices rather than doing it wrongly, and a",
-        "  run confirmed that refusal held. The contract passed -- what it watched was the",
-        "  refusal and not the capability -- so this is neither a defect nor a blank. The",
-        "  section says what you get instead.",
-        "",
-        "`varies`",
-        ": the verdict differs between the drawn cells of this device -- one console,",
-        "  transport or way of issuing a command (`run`, `exec`) gets one",
-        "  answer and another gets a different one. The device's section gives one line per",
-        "  answer and names where each applies.",
-        "",
-        "`not interpreted`",
-        ": a run passed, but what it watched matches none of the observables this page",
-        "  carries a promise for, so the grid says nothing and the section reproduces the",
-        "  record. The documentation build normally fails before publishing one of these.",
-        "",
-        "`(k of n)`",
-        ": a suffix on any word above -- the verdict rests on `k` of the profile's `n`",
-        "  devices rather than on all of them. The section says what happened to the rest,",
-        "  and whether they *could not* be measured or simply *have not been*.",
-        "",
-        "`not observable`",
-        ": nothing on these devices can express what the promise is about. Not a refusal and",
-        "  not a failure.",
-        "",
-        "`untested`",
-        ": no run has looked. **Not** a statement that it does not work.",
-        "",
-    ]
-    return lines
-
-
-def _profile_section(matrix: dict, profile: dict) -> "list[str]":
-    """Render one profile: what the device is, the seven answers, then the evidence."""
-    profile_id = profile["id"]
-    elements = list(profile["elements"])
-    lines = [
-        f"({_slug(profile_id)})=",
-        "",
-        f"### {profile_id}",
-        "",
-        _capitalise(profile_blurb(profile_id) or "")
-        + f". Measured on {_devices(len(elements))} in otto's test bed: "
-        + f"{_join(_code(elements))}.",
-        "",
-        "| Surface | Verdict | What it means for you |",
-        "| --- | --- | --- |",
-    ]
-    for surface in SURFACES:
-        cell = matrix["cells"][surface.id][profile_id]
-        coverage = cell_coverage(matrix, surface.id, profile_id)
-        verdict = f"`{cell['status']}`"
-        if cell["status"] != "untested":
-            # Separated by a literal middot rather than a `<br>` or an entity: raw
-            # inline HTML is a builder-dependent node, and `make docs` runs the
-            # doctest builder over this page as well as the html one.
-            verdict += f" · {_coverage_note(coverage)} · {cell['as_of']}"
-        lines.append(
-            f"| {_esc(surface.title)} | {verdict} | "
-            f"{_esc(meaning(surface.id, cell, coverage, profile_id=profile_id))} |"
-        )
-    lines += ["", "**What each verdict rests on:**", ""]
-    for surface in SURFACES:
-        cell = matrix["cells"][surface.id][profile_id]
-        coverage = cell_coverage(matrix, surface.id, profile_id)
-        lines += _evidence(surface.id, cell, coverage)
     lines.append("")
     return lines
 
@@ -3785,49 +1641,6 @@ def _double_checks_section() -> "list[str]":
         lines.append(f"| {_esc(check.what)} | {issue} | `{check.checked_by}` |")
     lines.append("")
     return lines
-
-
-def _provenance_section() -> "list[str]":
-    """Explain how a verdict gets here, and what stops a wrong one."""
-    return [
-        "## How this page is produced",
-        "",
-        "1. `make conformance-bed` runs otto's conformance contracts against every drawn",
-        "   `(device, console, transfer backend)` cell of the lab. Each item leaves one",
-        "   observation record carrying its outcome, read from pytest's own report at",
-        "   teardown rather than from inside the test body.",
-        "2. The collate step (`scripts/collate_support_matrix.py`, also `make",
-        "   support-matrix`) folds those records into `schemas/support_matrix.json`. It is",
-        "   the **only** thing in the codebase that may write a `measured-*` verdict; it cannot",
-        "   run `git`; and a run that did not draw a cell leaves that cell byte-identical,",
-        "   so a sampled run can never quietly downgrade the matrix.",
-        "3. The release commits the result (`make release-matrix`), but only when no cell",
-        "   got worse: a new `measured-broken`, or a lost `measured-ok`, is refused and",
-        "   stays a person's call. CI never commits a verdict, and no workflow runs the",
-        "   collate step -- CI has no lab to run it against.",
-        "4. This page is rendered from the committed artifact on every documentation build",
-        "   (`scripts/render_support_matrix.py`, hooked from `docs/conf.py`).",
-        "",
-        "**The renderer refuses to publish a stale grid.** Before writing anything it asks",
-        "the tree what surfaces and profiles it declares today -- by walking the conformance",
-        "modules, by reading the surface table, and by resolving every lab device's userland",
-        "-- and any disagreement with the artifact's axes **fails the documentation build**.",
-        "A renamed profile or a deleted contract stops `make docs` rather than leaving a",
-        "verdict on this page about something that no longer exists.",
-        "",
-        "**The one thing on this page that is written by hand is checked too.** Where a row",
-        "says a device *could not be measured*, the reason beside it is a sentence somebody",
-        "wrote -- and the build requires every mechanism that sentence names to appear in",
-        "the contract's own domain rule, and requires the sentence to name at least one",
-        "thing that rule really reads. A rule that changes without its reason therefore",
-        "fails the build instead of leaving this page explaining a decision otto no longer",
-        "makes. What is **not** checked is the wording itself: pinning prose verbatim would",
-        "redden on a typo fix and stay green on a lie, so the exact probe is printed beside",
-        "every such claim for you to check rather than trust.",
-        "",
-        "See {doc}`testing` for where the conformance lane sits among otto's other suites.",
-        "",
-    ]
 
 
 def _transfer_cell(capabilities: "HostCapabilities") -> str:
@@ -3894,8 +1707,8 @@ def render_families() -> str:
         "The kinds of host do not all answer the four verbs the same way. A serial",
         "console has no second user to become; a container has no credentials for one;",
         "a unix box has both. Each row below is what that family's host class",
-        "**declares** in its `capabilities` object. What a run **measured** against",
-        "real hardware, cell by cell, is in {doc}`../../architecture/support-matrix`.",
+        "**declares** in its `capabilities` object. What is expected of each kind of host,",
+        "and what a release measured, is in {doc}`../../architecture/support-matrix`.",
         "Whether `--user` works on your kind of host, and how otto becomes that user, is in",
         "{doc}`users`: what otto did when run against simulated hosts, not yet measured on a",
         "real one.",
@@ -3976,11 +1789,6 @@ class ContractRow:
         """Each of :attr:`notes`' full sentences, in a reader's words."""
         return [note.text for note in self.notes]
 
-    @property
-    def not_checked_short(self) -> "list[str]":
-        """The same places, one per :attr:`not_checked` note, in the table's few words."""
-        return [note.short for note in self.notes]
-
     def notes_for(self, entry: str) -> "list[NotChecked]":
         """Return the notes that apply to *entry*: the domain's, and *entry*'s own.
 
@@ -4017,7 +1825,10 @@ HOST_KIND_VOICE = {
 def entry_capability(surface_id: str, entry: str) -> str:
     """Return what *surface_id* promises through *entry*, completing "you can ..."."""
     voice = VOICE[surface_id]
-    return voice.entry_capabilities.get(entry, voice.capability)
+    words = voice.entry_capabilities.get(entry, voice.capability)
+    if not words:
+        raise ValueError(f"the row {surface_id!r} has no words for what it promises of {entry!r}")
+    return words
 
 
 def reader_entry_narrowed(surface_id: str, entry: str) -> str:
@@ -4816,8 +2627,7 @@ def _narrowed(rows: "list[ContractRow]") -> "list[tuple[str, Branch]]":
         (row.surface_id, branch)
         for row in rows
         if _paged(row)
-        for branch in VOICE[row.surface_id].branches[1:]
-        if branch.capability
+        for branch in VOICE[row.surface_id].branches
     ]
 
 
@@ -5183,7 +2993,7 @@ def render_contracts_overview(
         "tests against.",
         "",
         *_host_kind_lines(cells),
-        "Whether a promise held, device by device, is in the",
+        "What is expected of each kind of host, and what a release measured, is in the",
         "{doc}`support matrix </architecture/support-matrix>`, and what is known to fail on",
         "each kind of host is under {ref}`Known failures <known-failures>` there.",
         "",
@@ -5602,15 +3412,292 @@ def known_failure_lines(
     return list(dict.fromkeys(lines))
 
 
-def _known_failures_by_kind() -> "list[str]":
-    """List what is known to fail, under a heading for each kind of host that has such a list."""
-    lines: "list[str]" = []
-    for kind in _failing_kinds():
-        words = HOST_KIND_VOICE[kind]
-        lines += [f"({_known_failures_label(kind)})=", "", f"### Known failures on {words}", ""]
-        lines += [f"On {words} ({HOST_KIND_GLOSS[kind][0]}), this is known to fail:", ""]
-        lines += [*(f"- {line}" for line in known_failure_lines(list(VOICE), kind=kind)), ""]
+# --- the two tables: a promise by a kind of host ------------------------------------------------
+
+
+@functools.cache
+def _bed_items() -> "tuple[PromisedItem, ...]":
+    """Every item the bed can be asked, with what the expected results say of it."""
+    from tests.conformance._promise import promised_items
+    from tests.conformance._venue import BED
+
+    return tuple(promised_items(BED))
+
+
+def _bed_kinds() -> "list[str]":
+    """Return the kinds of host the bed has, in :data:`HOST_KIND_VOICE`'s order."""
+    return [kind for kind in HOST_KIND_VOICE if HOST_KIND_GLOSS[kind][1]]
+
+
+_KIND_HEADS = {
+    "bed-unix": "GNU/Linux",
+    "bed-busybox": "BusyBox",
+    "bed-zephyr": "Zephyr",
+}
+"""The column head of each kind of host that has one in the tables."""
+
+
+NOT_COVERED_HERE = "not covered"
+"""What both tables say of a promise that no test asks of a kind of host."""
+
+
+def _few(kind: str, cell: "Callable[[str, str], str]") -> str:
+    """Return the line under a table of a kind of host that few promises are asked of."""
+    said: "dict[str, list[str]]" = {}
+    for surface in SURFACES:
+        if (word := cell(surface.id, kind)) != NOT_COVERED_HERE:
+            said.setdefault(word, []).append(surface.id)
+    if not said:
+        return f"- On {HOST_KIND_VOICE[kind]}, every promise is {NOT_COVERED_HERE}."
+    facts = "; ".join(f"{_join(_code(ids))}: {word}" for word, ids in said.items())
+    rest = f"every other promise is {NOT_COVERED_HERE} there."
+    return f"- On {HOST_KIND_VOICE[kind]}, {facts}; {rest}"
+
+
+def _by_kind(
+    cell: "Callable[[str, str], str]", beside: "Callable[[str], str]" = lambda _: ""
+) -> "list[str]":
+    """Return the one shape of both tables: *cell* of each promise and each kind of host.
+
+    *beside* is what stands beside the promise's own words. A kind of host that few promises
+    are asked of has a line under the table and no column.
+    """
+    kinds = list(_KIND_HEADS)
+    return [
+        "| Promise | " + " | ".join(_KIND_HEADS[kind] for kind in kinds) + " |",
+        "| --- |" + " --- |" * len(kinds),
+        *(
+            f"| `{surface.id}`: {_esc(surface.title)}{beside(surface.id)} | "
+            + " | ".join(cell(surface.id, kind) for kind in kinds)
+            + " |"
+            for surface in SURFACES
+        ),
+        "",
+        *(_few(kind, cell) for kind in _bed_kinds() if kind not in _KIND_HEADS),
+        "",
+    ]
+
+
+KNOWN_TO_FAIL = "known to fail"
+PARTLY_REFUSED = "partly refused"
+
+
+def _expected_word(promise: "RoutePromise") -> str:
+    """Return what one route does: a failure goes before a refusal, and that before no test."""
+    said = [set(says) for says in promise.parts.values()]
+    if promise.leaks or any("fails" in one for one in said):
+        return KNOWN_TO_FAIL
+    if any("refuses" in one for one in said):
+        return "refused" if all("refuses" in one for one in said) else PARTLY_REFUSED
+    return "works, partly covered" if any("not_covered" in one for one in said) else "works"
+
+
+def _expected_cell(surface_id: str, kind: str) -> str:
+    """Return the one word of every route, or that they differ, with a link to what says how."""
+    asked = [
+        one.promise
+        for one in _bed_items()
+        if one.promise.behaviour == surface_id and one.resolved.kind == kind
+    ]
+    if not asked:
+        return NOT_COVERED_HERE
+    if not any(promise.drawn for promise in asked):
+        return "not drawn"
+    words = {_expected_word(promise) for promise in asked}
+    if words == {"works"}:
+        return "works"
+    word = words.pop() if len(words) == 1 else "differs by route"
+    return f"{{ref}}`{word} <{_known_failures_label(kind)}>`"
+
+
+def _narrower(surface_id: str, *, in_docs: bool = True) -> str:
+    """Return what stands beside a promise that is narrower somewhere: a link, or words."""
+    if not VOICE[surface_id].branches:
+        return ""
+    if in_docs:
+        return " ({ref}`narrower on some hosts <command-contracts-narrower>`)"
+    return " (narrower on some hosts: see Command contracts in the docs)"
+
+
+def expected_table() -> "list[str]":
+    """Return what otto promises on each kind of host, from the expected results alone."""
+    return _by_kind(_expected_cell, _narrower)
+
+
+def _measured_word(route: "dict[str, Any]") -> str:
+    """Return what one route did. A part that failed goes before whatever else passed."""
+    found = set(route["parts"].values())
+    if FAILED in found or route["beside"]:
+        return FAILED
+    if REFUSED in found:
+        return REFUSED if found == {REFUSED} else PARTLY_REFUSED
+    return WORKED if WORKED in found else NOT_MEASURED
+
+
+NOT_MEASURED = "not measured"
+
+
+def measured_table(results: "dict[str, Any]", *, in_docs: bool = True) -> "list[str]":
+    """Return what one run measured, by kind of host: how many routes worked, of how many.
+
+    A green run is one where everything is as expected, so what failed in it was known to.
+    Outside the docs, as in a job's summary, no link of theirs works, so none is given.
+    """
+    kind_of = {
+        (one.promise.behaviour, one.promise.route): one.resolved.kind for one in _bed_items()
+    }
+    failed = KNOWN_TO_FAIL if results["green"] else "failed"
+    words = {
+        FAILED: failed,
+        REFUSED: "refused as documented",
+        PARTLY_REFUSED: PARTLY_REFUSED,
+        NOT_MEASURED: NOT_MEASURED,
+    }
+    found: "dict[tuple[str, str], Counter[str]]" = defaultdict(Counter)
+    without: "dict[tuple[str, str], dict[str, None]]" = defaultdict(dict)
+    for route in results["routes"]:
+        kind = kind_of[route["behaviour"], route["route"]]
+        found[route["behaviour"], kind][_measured_word(route)] += 1
+        for part, said in route["parts"].items():
+            if said in (NOT_ASKED, NOT_COVERED):
+                without[route["behaviour"], kind][part] = None
+
+    def cell(surface_id: str, kind: str) -> str:
+        counts = found[surface_id, kind]
+        if not counts:
+            return NOT_COVERED_HERE
+        rest = [f"{counts[one]} {word}" for one, word in words.items() if counts[one]]
+        return ", ".join([f"{counts[WORKED]} of {counts.total()} worked", *rest])
+
+    lines = [
+        f"Measured on {results['date']} at commit `{results['commit'][:12]}`, on every route a "
+        "run draws: " + ("as expected." if results["green"] else "**not as expected**."),
+        "",
+        *_by_kind(cell, functools.partial(_narrower, in_docs=in_docs)),
+    ]
+    if without:
+        lines += [
+            "Not measured, because nothing can ask it there or because an earlier part had failed:",
+            "",
+            *(
+                f"- `{name}` on {HOST_KIND_VOICE[kind]}: {_join(_code(list(parts)))}"
+                for (name, kind), parts in without.items()
+            ),
+            "",
+        ]
     return lines
+
+
+RELEASES_URL = "https://github.com/ludachrish3/otto-sh/releases"
+_FIRST_MEASURED = (0, 24)
+"""The first release with that asset."""
+
+
+def _measured_section(
+    results: "dict[str, Any] | None", stamp: BuildStamp, version: str
+) -> "list[str]":
+    """Show the measured table, or link the file of the release this page is about."""
+    head = ["(matrix-measured)=", "", "## What a release measured", ""]
+    if results is not None:
+        return [*head, *measured_table(results)]
+    if tuple(int(one) for one in version.split(".")[:2]) < _FIRST_MEASURED:
+        return [
+            *head,
+            "From 0.24 on, each release carries what was measured for it, as the file",
+            f"`{RESULTS_FILE}`. The hosted page then links that file here, and the offline",
+            "documentation of the release shows it as a table.",
+            "",
+        ]
+    if stamp.is_release and stamp.base_tag:
+        which, where = f"This release ({stamp.base_tag})", f"download/{stamp.base_tag}"
+        since: "list[str]" = []
+    else:
+        which, where = "The last release", "latest/download"
+        since = [
+            "They say nothing of what changed since, while the table above is of this version."
+        ]
+    return [
+        *head,
+        f"{which} was measured before it was published, on every route a run draws, at the commit",
+        "it was made from: only the changelog, the version number and the results table of the",
+        "kernel module library changed after that. The results are its file",
+        f"[`{RESULTS_FILE}`]({RELEASES_URL}/{where}/{RESULTS_FILE}): the commit and, for each",
+        "promise and route, what each part did. This hosted page links the file; the offline",
+        "documentation of a release shows its table here.",
+        *since,
+        "",
+    ]
+
+
+def _documented_lines(kind: str, said: str) -> "list[str]":
+    """One line for each entry of the expected results of the sort *said* that holds on *kind*.
+
+    A part that is known to fail does not hold, whatever else is said of it: an entry that holds
+    nowhere on *kind* has no line, and one that fails on some routes says so.
+    """
+    held: "dict[int, tuple[Entry, set[bool]]]" = {}
+    for one in _bed_items():
+        if one.resolved.kind == kind:
+            for part, entry in one.owners[said].items():
+                fails = "fails" in one.promise.parts[part]
+                held.setdefault(id(entry), (entry, set()))[1].add(fails)
+    return [
+        f"- `{entry.behaviour}`: {_capitalise(entry.says)}."
+        + (" Not on every route: the list above says where it fails." if True in fails else "")
+        for entry, fails in held.values()
+        if False in fails
+    ]
+
+
+def _differences_by_kind() -> "list[str]":
+    """Say, for each kind of host that has any, what fails, is refused or is not covered there."""
+    lines: "list[str]" = []
+    for kind in _bed_kinds():
+        words = HOST_KIND_VOICE[kind]
+        fails = [f"- {line}" for line in known_failure_lines(list(VOICE), kind=kind)]
+        groups = [
+            ("This is known to fail:", fails),
+            ("This is refused, as documented:", _documented_lines(kind, "refuses")),
+            ("This is not covered by any test:", _documented_lines(kind, "not_covered")),
+        ]
+        if not any(found for _, found in groups):
+            continue
+        title = "Known failures on" if fails else "Exceptions on"
+        lines += [f"({_known_failures_label(kind)})=", "", f"### {title} {words}", ""]
+        gloss = f"{_capitalise(words)} here is {HOST_KIND_GLOSS[kind][0]}."
+        lines += [gloss + _tested_on(kind), ""]
+        for head, found in groups:
+            if found:
+                lines += [head, "", *found, ""]
+    return lines
+
+
+_SYSTEM_NAMES = {"busybox": "BusyBox", "zephyr": "Zephyr"}
+"""How a reader writes the system that a userland of the lab data (``busybox-1.28.1``) names."""
+
+
+def _tested_on(kind: str) -> str:
+    """Return the sentence that names the versions a run tests on *kind*.
+
+    Empty where the lab data gives no version, as of a GNU/Linux machine.
+    """
+    from tests.conformance._route import profile_for
+
+    drawn = {
+        profile_for(one.resolved.cell.element)
+        for one in _bed_items()
+        if one.resolved.kind == kind and one.promise.drawn
+    }
+    found: "dict[str, list[str]]" = {}
+    for profile in drawn:
+        system, _, version = profile.partition("-")
+        if version:
+            found.setdefault(_SYSTEM_NAMES[system], []).append(version)
+    said = [
+        f"{system} {_join(sorted(versions, key=lambda one: [int(n) for n in one.split('.')]))}"
+        for system, versions in found.items()
+    ]
+    return f" Tested on {_join(said)}." if said else ""
 
 
 def _failing_kinds() -> "list[str]":
@@ -5619,7 +3706,7 @@ def _failing_kinds() -> "list[str]":
 
 
 def _known_failures_label(kind: str) -> str:
-    """Name the cross-reference label of *kind*'s list of known failures."""
+    """Name the cross-reference label of what differs on *kind*."""
     return f"known-failures-{kind}"
 
 
@@ -5633,102 +3720,112 @@ def known_gaps_label(command: str) -> str:
     return f"{command_page_label(command)}-known-gaps"
 
 
-def render(matrix: dict, *, rendered_on: "dt.date | None" = None) -> str:
-    """Render the whole page, refusing a matrix whose axes the tree no longer backs."""
-    problems = axes_mismatch(matrix)
-    if problems:
-        raise ValueError(
-            "refusing to render a support matrix the tree no longer backs:\n  "
-            + "\n  ".join(problems)
-        )
-    rendered_on = rendered_on or dt.datetime.now(dt.timezone.utc).date()
+def render(results: "dict[str, Any] | None" = None, *, stamp: BuildStamp, version: str) -> str:
+    """Render the whole conformance page; *results* is the file of a run, where there is one."""
     failing = [
         f"{{ref}}`{HOST_KIND_VOICE[kind]} <{_known_failures_label(kind)}>`"
         for kind in _failing_kinds()
     ]
+    known = (
+        [
+            "{ref}`Known failures <known-failures>` lists what is known to fail on",
+            f"{_join(failing)}.",
+        ]
+        if failing
+        else ["No failure is known on any kind of host."]
+    )
     lines = [
         "<!-- GENERATED FILE -- do not edit by hand.",
-        "     scripts/render_support_matrix.py renders this from schemas/support_matrix.json",
+        "     scripts/render_support_matrix.py renders this from tests/conformance/expected.toml",
         "     on every Sphinx build (docs/conf.py, builder-inited). Edits are overwritten. -->",
         "",
         "# Host conformance results: the support matrix",
         "",
         "**Which of otto's promises were tested on a device like mine, and did they hold?**",
         "This page is the results table of otto's host contract conformance tests, per kind",
-        f"of host: {len(matrix['surfaces'])} surfaces across {len(matrix['profiles'])} device",
-        "profiles, for GNU/Linux, BusyBox and Zephyr. The overview is under",
-        "{ref}`Conformance table <matrix-grid>`; the section of each profile holds the",
-        "verdicts, where a promise that was tested and failed is `measured-broken`.",
-        "{ref}`Known failures <known-failures>` lists what is known to fail on",
-        f"{_join(failing)}.",
+        "of host: GNU/Linux, BusyBox and Zephyr devices, docker containers, and an FTP server",
+        "that keeps its clients in one directory. {ref}`What is expected <matrix-grid>` says what",
+        "holds on each, and {ref}`what a release measured <matrix-measured>` says what was seen",
+        "on real targets before that release.",
+        *known,
         "",
-        "No verdict is a judgement: every one in the matrix was produced by a run against a",
-        "real target, folded into `schemas/support_matrix.json` by the one script allowed to",
-        "write one, and rendered here at build time.",
+        "A change that can touch these promises runs the tests on real targets, virtual machines",
+        "and emulated boards, and may only land while the results are exactly the expected ones. A",
+        "known failure that stops failing is a difference too, so the lists here stay current.",
+        "Other changes do not run them, and a release's results are of the commit that was",
+        "measured for it.",
         "",
-        "A **surface** is one promise otto makes -- that an exit code comes back intact, that",
-        "a file survives a roundtrip, that a command over budget fails the documented way. A",
-        "**profile** is a userland: the GNU world, one of five BusyBox releases, one of three",
-        "Zephyr releases. A **device** is one element of otto's test bed standing for that",
-        "userland -- a VM or a QEMU guest. Profiles are **not** capability-uniform, which is",
-        "why several verdicts below rest on some of a profile's devices and not others, and",
-        "say so.",
-        "",
-        "One device is usually **drawn more than once**. otto offers a device a menu of",
-        "consoles and file-transfer backends, and the bed runs every contract against every",
-        "combination it offers -- so a profile holding a single device can still have two",
-        "drawn cells, and a four-device profile thirty-two. That is why a cell can be green",
-        "on one route and red on another, and why the counts below distinguish *devices*",
-        "from *drawn cells*.",
+        "A **promise** is one thing otto says about a command, a session or a transfer: that an",
+        "exit code comes back intact, that a file survives a round trip. A **route** is one way to",
+        "ask it: the device, how otto reaches it (`ssh`, `telnet`, a console), how the file is",
+        "sent and who logs in. One device has many routes, and a promise can hold on one and fail",
+        "on another.",
         "",
         "What each command promise means for a command's result, and the declared",
         "exceptions to it, are on {ref}`Command contracts <command-contracts>`.",
         "",
+        "(matrix-grid)=",
+        "",
+        "## What is expected",
+        "",
+        *expected_table(),
+        "- **works**: the promise holds on every route.",
+        "- **works, partly covered**: the same, of the parts that a test can ask there. The link",
+        "  says which ones no test asks.",
+        "- **refused**: otto refuses the request there, by name.",
+        "- **partly refused**: otto refuses one part of the request there, by name.",
+        "- **known to fail**: a defect of otto, filed as an issue.",
+        "- **differs by route**: not every route has the same answer. The link says which one has",
+        "  which.",
+        "- **not covered**: no test asks it there. The notes on a command's own page say why.",
+        "- **not drawn**: a test can ask it there, and no run does.",
+        "",
+        *_measured_section(results, stamp, version),
+        "(known-failures)=",
+        "",
+        "## Known failures, and what is refused, by kind of host",
+        "",
+        "A known failure is a defect of otto, with its issue; where the cause is a gap of the",
+        "device's userland that otto registers ({data}`~otto.host.userland.GAPS`), the line links",
+        "that record too. {doc}`subsystems/busybox-support` is the page of those gaps: what otto",
+        "refuses or adapts where it is called.",
+        "",
+        *_differences_by_kind(),
+        *_progress_promises_section(),
+        *_double_checks_section(),
+        "## How this page is made",
+        "",
+        "The expected results are one reviewed file, `tests/conformance/expected.toml`. A run of",
+        "the suite leaves a record of each item, and `scripts/conformance_results.py` holds the",
+        "records to that file: every item must be there once, and must say what the file says.",
+        "No measured result is committed. {doc}`testing` says where the suite runs.",
+        "",
     ]
-    lines += _currency_section(matrix, rendered_on)
-    lines += _states_section()
-    lines += _guarantee_section()
-    lines += _progress_promises_section()
-    lines += _registered_gaps_section(matrix)
-    lines += _grid(matrix)
-    lines += ["## The profiles", "", "One section per userland, in the artifact's own order.", ""]
-    for profile in matrix["profiles"]:
-        lines += _profile_section(matrix, profile)
-    lines += _double_checks_section()
-    lines += _deviations_section()
-    lines += _provenance_section()
     return "\n".join(lines).rstrip() + "\n"
 
 
 def main(argv: "list[str]") -> int:
-    """Render the page, or report why the artifact and the tree disagree."""
-    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--matrix", type=Path, default=MATRIX_PATH)
+    """Render the pages, or report where the tree's own declarations disagree."""
+    parser = argparse.ArgumentParser(description=(__doc__ or "").splitlines()[0])
     parser.add_argument("--page", type=Path, default=PAGE_PATH)
     parser.add_argument("--families-page", type=Path, default=FAMILIES_PAGE_PATH)
     parser.add_argument("--contracts-dir", type=Path, default=COMMAND_CONTRACTS_DIR)
     parser.add_argument(
         "--check",
         action="store_true",
-        help="report axis disagreement and a stale committed page, and write nothing",
+        help="report a disagreement and a stale committed page, and write nothing",
     )
     args = parser.parse_args(argv)
-    matrix = json.loads(args.matrix.read_text(encoding="utf-8"))
-    problems = axes_mismatch(matrix) + narrowing_mismatch(matrix) + promise_mismatch(matrix)
+    problems = tree_mismatch() + narrowing_mismatch() + declaration_problems()
     if problems:
-        print(
-            f"{args.matrix} no longer matches the tree it describes:\n  " + "\n  ".join(problems),
-            file=sys.stderr,
-        )
+        print("the pages and the tree disagree:\n  " + "\n  ".join(problems), file=sys.stderr)
         return 1
     committed = {
         args.families_page: render_families(),
         **{args.contracts_dir / name: text for name, text in render_command_contracts().items()},
     }
     if args.check:
-        # The families and contract pages are COMMITTED, so --check can compare
-        # them; the matrix page is git-ignored and regenerated, so there is
-        # nothing to compare.
+        # The conformance page is git-ignored, so there is nothing to compare it with.
         stale = [
             path
             for path, text in committed.items()
@@ -5743,18 +3840,14 @@ def main(argv: "list[str]") -> int:
                 f"re-run `uv run python -m scripts.render_support_matrix` and commit it",
                 file=sys.stderr,
             )
-        if stale:
-            return 1
-        print(f"{args.matrix}: axes agree with the tree; wrote nothing (--check)")
-        return 0
-    args.page.parent.mkdir(parents=True, exist_ok=True)
-    args.page.write_text(render(matrix), encoding="utf-8")
-    cells = sum(len(row) for row in matrix["cells"].values())
-    print(f"{args.page}: rendered {cells} cells")
-    for path, text in committed.items():
+        return 1 if stale else 0
+    given = os.environ.get(RESULTS_VARIABLE)
+    results = json.loads(Path(given).read_text(encoding="utf-8")) if given else None
+    page = render(results, stamp=build_stamp(), version=metadata.version("otto-sh"))
+    for path, text in {args.page: page, **committed}.items():
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(text, encoding="utf-8")
-        print(f"{path}: rendered from the tree's declarations")
+        print(f"{path}: rendered")
     return 0
 
 

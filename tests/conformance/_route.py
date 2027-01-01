@@ -5,14 +5,30 @@ says every choice on the way, so two measurements can be told apart, or held to
 one answer, by what they really went through.
 """
 
+import functools
+from collections.abc import Mapping
+
 from otto.testing.route import Route
+from tests._fixtures.profiles import axes_for, axis_space
+from tests.conformance._bed import BED_LABS
 from tests.conformance._entry import MARKING_SETUP_HOOK, SWITCHES_FROM_THE_LOGIN
-from tests.conformance._observation import profile_for
 from tests.conformance._resolved import ResolvedCell, RouteFacts
 from tests.conformance._sample import TERMINAL_WORDS, cell_label
 
 NONE = "none"
 """The value of an axis that has none on this route."""
+
+
+@functools.cache
+def _profiles() -> "Mapping[str, str]":
+    elements = {cell.element for lab in BED_LABS for cell in axis_space(lab)}
+    return {element: axes_for(element).userland for element in elements}
+
+
+def profile_for(element: str) -> str:
+    """The userland of *element*, by the lab's own axis; :data:`NONE` for one that is in no lab
+    (the runner itself, a BusyBox artifact, a container)."""
+    return _profiles().get(element, NONE)
 
 
 def route_taken(resolved: ResolvedCell) -> Route:
@@ -41,7 +57,7 @@ def route_of(resolved: ResolvedCell, *, entry: str) -> Route:
         transfer += f"+login:{facts.transfer_login}"
     return Route(
         specimen=f"{resolved.cell.element}/{facts.host_id}",
-        profile=profile_for(resolved.cell.element) or NONE,
+        profile=profile_for(resolved.cell.element),
         host_class=facts.host_class,
         connection=resolved.cell.term,
         path=facts.path,

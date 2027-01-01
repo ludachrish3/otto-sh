@@ -774,11 +774,12 @@ By case:
 
 Every lane job tries to keep an artifact named `bed-<lane>-copy<n>-<attempt>`. It holds the JUnit
 files, the lane's output (`reports/bed/lane.txt`) and `diag/`: per host the boot journal, failed
-units, the container's own log, addresses, routes, peak memory and disk. It also holds
-`reports/conformance-part-observations`, but only for a red conformance lane: a green one
-removes its records, so a green run keeps none. The upload and the diagnostics step are
-allowed to fail without failing the job, so a red or missing artifact never turns a green lane
-red, and a lane that is red stays red whatever they did. A job that leaves the working tree
+units, the container's own log, addresses, routes, peak memory and disk. The upload of that artifact and the
+diagnostics step are allowed to fail without failing the job, so a red or missing artifact never
+turns a green lane red, and a lane that is red stays red whatever they did. A half of the
+conformance lane also keeps its records, in an artifact that the judge needs: the half is red
+without them, and when a half left none, the judge stops before its lane, so that its red is
+never counted as a result. A job that leaves the working tree
 changed is red, but the check reads `git status`, so it does not see a file `.gitignore`
 ignores: everything under `reports/` is ignored by design.
 
@@ -1525,7 +1526,7 @@ check-vocabulary` first among its per-commit lines (see
 | `none` | `docs/superpowers/specs/`, `todo/`, `AGENTS.md` | `make check-breaking` only | `make check-breaking` |
 | `docs` | `README.md`, `docs/` (not `conf.py`, `_ext/`, `examples/`) | `make docs` | `make check-breaking` (plus `make docs-captures-check` for a capture input) |
 | `web` | `web/src/` (not generated `*.gen.ts`) | `make check-ts`, `make test-ts` | `make check-breaking` |
-| `tests-leaf` | a test module whose tests and marks are unchanged (an added test is a leaf change unless it carries a mark), and the two measured matrices, over their reader modules | `make quick` over its package, ruff, `make lint-arch`; a module whose every test carries `interpreter_agnostic` runs `make quick-guards` instead of `make quick` | `make check-breaking`, and `make coverage-bed` when a changed module is in the bed half (`BED_REACH`) |
+| `tests-leaf` | a test module whose tests and marks are unchanged (an added test is a leaf change unless it carries a mark), and the measured matrix of the kernel module library, over its reader modules | `make quick` over its package, ruff, `make lint-arch`; a module whose every test carries `interpreter_agnostic` runs `make quick-guards` instead of `make quick` | `make check-breaking`, and `make coverage-bed` when a changed module is in the bed half (`BED_REACH`) |
 | `tests-structural` | a test module that removes or renames a test, adds a marked one, or changes a mark (its arguments too) | the leaf lines plus `make quick-guards` | as `tests-leaf` |
 | `src-leaf` | one or two `src/otto/` packages | `make quick` over the package's unit and bed trees plus the tree-wide guards, ty, ruff, `make lint-arch`, `make quick-guards` | `make check-breaking`, `make coverage-bed`, the package's bed lane |
 | `scripts` | `scripts/` | `make quick-guards`, ty, ruff | `make check-breaking`, and `make coverage-bed` when a changed script is one the bed half runs on (`BED_SCRIPTS`); a file under `scripts/bed/provision/`, or `hosts.json` or `hosts.py` (`PROVISION_PATHS`), also names `make coverage-bed`, `make conformance-bed` and the tunnel stability pass; a file of the guests (`GUEST_PATHS`: `scripts/bed/guests/`, `guest_scripts.py`, `provision/_lib.sh`, `zephyr_guests.py` and `.json`, `scripts/build_busybox_guest_images.py`, the reboot guest's seed renderer, and `tests/firmware/zephyr/`) names those two and the lanes that run on the guests: the Unix and embedded stability passes and the two chaos lanes |
@@ -1790,10 +1791,12 @@ runs the other parts of that lane once more.
 
 ### The parts of `conformance-bed`
 
-The host-contract conformance suite against the real bed has two parts,
-`make conformance-bed-unix` and `make conformance-bed-guests`, each a lane with its
-own lease, reap and stamp. Both parts are hosted, so the tip runs none of it here. The release
-always runs the whole (`make release-matrix`): only a whole run is committed to the matrix.
+The host-contract conformance suite against the real bed has three parts.
+`make conformance-bed-unix` and `make conformance-bed-guests` ask the hosts, each a lane with its
+own lease, reap and stamp. `make conformance-results` has no bed: it judges what the two left
+behind. All three run on GitHub, for a pull request and for a release, so the tip runs none of
+them here. `make conformance-bed` is one run of the whole selection on the local bed, judged the
+same way.
 
 A part is a division of the suite's items by the host they reach, not by a marker
 (`OTTO_CONFORMANCE_PART`, set by each target itself, which also sets
@@ -1814,82 +1817,28 @@ The unix part takes a `BED_LABS` view that holds `unix`; the guests part takes o
 holds `unix`, `busybox`, `embedded` and `chaos`. The two are disjoint and add up to the whole selection, in its order
 (`tests/unit/test_conformance_bed.py` holds that over real collections).
 
-**Judging a part.** Each part is judged on its own records against the committed
-matrix (`scripts/collate_support_matrix.py --part`), read-only: it reports and writes
-nothing. It blocks when either holds:
+**What a run leaves, and how it is judged.** Every item, the controls too, leaves one record: what
+happened in its body, in its frame check, and in its setup and clean-up. The judge
+(`scripts/conformance_results.py`) knows without a run which items are owed, and what
+`tests/conformance/expected.toml` says of each. The results are green when:
 
-1. its own fold makes a cell `measured-broken` that was not;
-2. a `measured-ok` cell's committed `observed_on` holds an element the part owns that
-   has no observation in this run. This is read from the run's own records, so it holds
-   also when the part ran no item of that contract.
+- there is exactly one record of each owed item, all of one run per directory;
+- each part of an item did what the file says: a known failure failed, what is refused was
+  refused, and everything else worked;
+- the job of each half was green.
 
-A part always blocks where the fold of both would. It can also block where that would
-not, because one element was lost and the others remain. That is wanted: the change
-that caused it is accepted from a whole run (below), and the part then passes.
+A known failure that stops failing is a difference too: change or delete its entry. So is an item
+that nobody ran, whatever pytest said.
 
-**The evidence.** A part writes to a new, empty directory under
-`reports/conformance-part-observations/`, named by the part and a run id, and writes
-before its first test the list of the records it expects (`expected.jsonl`: the
-observation or control of each selected item, and each domain exclusion of a contract it
-ran an item of; `tests/conformance/_evidence.py`). Every record carries the run id.
-Before anything is folded the judge refuses a directory with a record missing, extra or
-repeated, one with another run id, an unreadable list or record, or a run of a sample of
-cells, and the refusal names the cell, element, contract and run. A refused directory is
-the run's own output: run the part again. A green judge removes the directory; a red one
-keeps it and says where.
+On GitHub the judge takes the last green attempt of each half, so one half can be rerun by
+itself, and the results are an artifact of the run
+(`conformance-results-copy<n>-attempt<n>-<status>`), with a table in the job's summary. A release
+carries the artifact of the commit that it was made from ([the release process](release_process.md)). No measured result is
+committed.
 
-A part also blocks on any record its own fold had to drop, naming the file and the reason,
-with these exceptions, which stay allowed: a skip, a setup error, an unexpected pass and a
-not-run test (they say something about the run, and pytest itself is red for the last three),
-and a record whose element is in no profile (a container's). A real host's record that lost
-its profile blocks, and so does a record filed under a profile that is not its element's: the
-fold would group it with the wrong column. So a malformed record, such as an expected failure
-that lost its outcome, its `nodeid` or its profile, cannot hide behind a passing observation of
-the same element. The whole fold (`make support-matrix`, and the fold of `make conformance-bed`
-that `make release-matrix` certifies) refuses the same malformed bed records, exits non-zero
-and writes nothing; it still only reports a record of another venue or format, or one naming a
-surface or profile the matrix does not declare, because the default directory may hold the
-records of `make conformance`. A manifest that plans one record twice is refused.
-
-A part writes the domain exclusions of its own cells for the contracts it ran an item of,
-one for each distinct route the contract cannot be asked on. A cell that only the draw left
-out has none.
-An exclusion of a contract that none of the part's items observes is written by neither part,
-so the two parts together reproduce the whole run's items and observations, and not every
-one of its exclusion records. A whole run, which accepts a change, still writes them all.
-
-**Accepting a change.** A part that blocks on a measured change that is wanted (a domain
-narrowed, a host left the lab, a gap that is real) is accepted from a whole run, in this
-order:
-
-1. run `make conformance-bed CONFORMANCE_CELLS=all PYTEST_ADDOPTS=` (every cell, no inherited
-   filter): it empties `reports/conformance-observations/` and writes the whole selection's
-   records there (the lane may be red on a new `measured-broken` or a lost `measured-ok`; the
-   records are written either way);
-2. run `make support-matrix`, which folds them into `schemas/support_matrix.json`;
-3. commit the matrix.
-
-The lane compares with two matrices: the one the run started from, and the one at the merge
-base with `origin/main`. Committing the matrix accepts a change from the first. A change from
-the second also needs an entry in the same pull request, under `transitions` in
-`schemas/support_matrix_changes.json`: `{"row": "<id>", "profile": "<id>", "was": "<status>",
-"now": "<status>", "reason": "<why>"}`. With both, the lane is green before the pull request
-lands; the entry accepts nothing after it landed. A contract that was split into several rows is
-named under `splits` in `schemas/support_matrix_changes.json` (`{"row": "<old id>", "into":
-["<id>", ...]}`): a new row is then compared with the row it came from, so a gap that row
-already had does not block.
-
-The fold rewrites only cells the run left a record of. Where it left none at all (every host
-of the cell is gone from the selection), `make support-matrix` changes nothing and the part
-blocks again: edit that cell of `schemas/support_matrix.json` by hand, in the same commit.
-
-The part then passes against the committed matrix. Accept only from a whole run that
-finished: pytest printed its summary line, with no timeout, crash or interrupt, since
-`make support-matrix` folds whatever records exist and the whole run lists no expected
-records to say some are missing. Then read the matrix diff for hosts that left an
-`observed_on`: a host that vanished is the loss the parts exist to catch. A part that blocks
-on a measured change that is not wanted is an otto defect, or a test that no longer observes
-what it did.
+**Accepting a change.** A change of behaviour that is wanted is an edit of
+`tests/conformance/expected.toml` in the same pull request. What makes a promise weaker also needs
+a line in a commit message: {ref}`When a promise gets weaker <when-a-promise-gets-weaker>`.
 
 **What no guard reads.** An item with no cell goes to the unix part. Nothing refuses a
 new one that reaches a guest and lacks `bed_guests`: the shared guard of the parts of
@@ -2237,10 +2186,10 @@ environment `BASE`, `BED_LABS` and `CONFORMANCE_CELLS` (a sample is not the lane
 cleared before a lane runs. Everything else in your environment reaches the lanes
 undetected, and you are trusted on it as on intermediate commits.
 
-No lane in a landing's gate writes a tracked file by design: the conformance bed and `kmodcov` verify against the committed matrices, and the release's matrix stages are the only writers (`make release-matrix`, `make release-kmodcov-matrix`). A lane can still leave tracked dirt by accident (`coverage-bed` reaches the dashboard's dist rule, whose `make web` regenerates the tracked `web/src/api/*.gen.ts`; types that drifted from the API leave them changed, as would a rewritten matrix). Such a lane is not stamped: the runner names the dirty paths and refuses to stamp it, so commit the regenerated files (or find what rewrote them) and gate again.
+No lane in a landing's gate writes a tracked file by design: `kmodcov` verifies against the committed matrix, and the release's matrix stage is the only writer (`make release-kmodcov-matrix`). A lane can still leave tracked dirt by accident (`coverage-bed` reaches the dashboard's dist rule, whose `make web` regenerates the tracked `web/src/api/*.gen.ts`; types that drifted from the API leave them changed, as would a rewritten matrix). Such a lane is not stamped: the runner names the dirty paths and refuses to stamp it, so commit the regenerated files (or find what rewrote them) and gate again.
 
-A release's own commits add no lane. `make release` re-dates the two
-matrices and bumps the version in `pyproject.toml` and `uv.lock` after its
+A release's own commits add no lane. `make release` re-dates the kernel
+module matrix and bumps the version in `pyproject.toml` and `uv.lock` after its
 test stages have passed on the tree before them, so those edits cannot change
 a test's outcome. The oracle recognises each one by its content, never by path
 alone (`RELEASE_OWNED` in `scripts/gate_scope.py`):
@@ -2249,7 +2198,7 @@ alone (`RELEASE_OWNED` in `scripts/gate_scope.py`):
   replacement applied (`version = "OLD"` to `version = "NEW"`, which also
   moves `current_version`).
 - `uv.lock` may move only otto-sh's own `version` line.
-- A matrix may change only its `as_of` dates, each still a date.
+- The matrix may change only its `as_of` dates, each still a date.
 
 Such a change is classed `none` and adds no lane, so a release branch made of
 nothing else needs only `make check-breaking`, and its `make gate-tip` runs no lane. Any other edit to these files, such as a
@@ -2494,7 +2443,7 @@ The lab bed is single-tenant, and the bed lease is what enforces it. Every
 guest probes, and `quick` when its `PATHS` name a tree outside `tests/unit`)
 takes the cell's lease as its first step and releases it as its last; the
 targets that run bed lanes with `$(MAKE)` (`release`, `stability`, `all` and
-the release matrices) hold it across every lane they run. `gate-tip` holds it
+the release's matrix stage) hold it across every lane they run. `gate-tip` holds it
 only while its bed lanes run: it takes the lease immediately before the first
 bed lane that will actually run and releases it after the last, so a landing's
 bed lanes are one hold. The census in `tests/unit/test_lane_invariants.py`
@@ -2597,8 +2546,8 @@ one: it drains the run's own processes first and keeps the lease, naming
 them, if any are still running. A *reap* step is the exception: a failed
 reap leaves the bed's state unknown, so it keeps the lease. The reap notes its
 failure on the lease record and the release keeps a lease so noted, so this
-holds when the reap ran in a lane nested under another (`make release-matrix`
-running `make conformance-bed`); the release says so, and `make bed-reap`
+holds when the reap ran in a lane nested under another (`make release-kmodcov-matrix`
+running `make kmodcov`); the release says so, and `make bed-reap`
 cleans the bed and frees it. A new bed target must end every other step that
 can fail with `bed_fail`, and must not `exit` from inside such a step (the
 shell would end before `bed_fail` runs: pass a status on with `( exit $$rc )`);
@@ -2818,7 +2767,7 @@ what you want to exercise:
 | Chaos lane (tier 3, opt-in — interrupt/SIGKILL/reboot scenarios + BedHygiene, incl. docker kill/pause/restart/daemon-restart and privilege `as_user` interrupt) | `make chaos` / `make chaos-embedded`. On demand, and [nightly on GitHub](#the-nightlys-bed-lanes) — never part of `make release` (owner decision, 2026-10-15; see [quality gates](architecture/quality-gates.md#the-last-two-rows-are-the-point)); its reboot scenarios reboot only [the chaos reboot guest](architecture/subsystems/chaos-guest.md) behind test4, never a lab VM ([#985](https://github.com/ludachrish3/otto-sh/issues/985)). | leased unix host, incl. test3 for docker and the chaos reboot guest on test4 (+ zephyr board for the embedded leg) |
 | Chaos lane, docker slice only (GitHub nightly, no lab needed) | automatic — `nightly.yml`'s `chaos-docker` job (`OTTO_CHAOS_DOCKER=loopback`) | none — loopback sshd wrapping the runner's own docker daemon |
 | Host-contract conformance, hermetic venue (opt-in; also the GitHub nightly job) | `make conformance` (`OTTO_CONFORMANCE_CELLS=N\|all`) | none — loopback sshd + pinned BusyBox artifacts as subprocesses |
-| Host-contract conformance, real bed venue (opt-in; the whole on the dev VM only) | `make conformance-bed` (`CONFORMANCE_CELLS=N` to sample); verifies against `schemas/support_matrix.json` and leaves the tree clean; the release certifies (`make release-matrix`). [Its parts](#the-parts-of-conformance-bed): `make conformance-bed-unix` and `make conformance-bed-guests` | full lab: test1–test4, the five BusyBox guests, the seven Zephyr guests (the unix part: `test1` to `test3` alone) |
+| Host-contract conformance, real bed venue (opt-in; the whole on the dev VM only) | `make conformance-bed` (`CONFORMANCE_CELLS=N` to sample); judged against `tests/conformance/expected.toml`. [Its parts](#the-parts-of-conformance-bed): `make conformance-bed-unix` and `make conformance-bed-guests` | full lab: test1–test4, the five BusyBox guests, the seven Zephyr guests (the unix part: `test1` to `test3` alone) |
 | `otto_kmodcov` toolchain proofs (opt-in, dev VM only; `make release` runs it) | `make kmodcov` (`KMODCOV_TOOLCHAINS=gcc-9,…,clang`, `KMODCOV_CROSS_KDIR=<prepared kernel source tree>`, `KMODCOV_KERNELS=x86_64-cross,2.6.32,…,6.17` — the host's own cross build plus the kernels `scripts/provision_kmodcov_kernels.sh` provisions under `KMODCOV_KERNELS_DIR` (the script itself reads `OTTO_KMODCOV_KERNELS_DIR`), idempotently: re-runs are cheap, and a re-pin rebuilds only what it changes; `KMODCOV_GUEST_CELLS=kg2625-64-plain/gcc,…` — the guest cells, `<guest>/<gcc\|clang21>` (`gcc` is the guest kernel's era gcc), each guest booted on test1 for its own conformance tests and version controls, one at a time; empty or unset, the default set: the 22 cells of the eleven plain guests, each plain guest's `gcc` cell plus its `clang21` cell where `tests/_fixtures/kmodcov_route_support.json` records that tree's route supported; to run one cell, name it: `KMODCOV_GUEST_CELLS=kg54-64-plain/clang21 make kmodcov`; a debug guest's cell named by hand (`kg54-64/gcc`) builds and runs, but its matrix column is retired, so its records are discarded; each debug base guest also gets one round trip of the library, which this variable does not select; a guest's build tree that is missing is staged just before its cells and removed after them, `KMODCOV_STAGE_TREES=1` by default (a tree prepared from the pinned archive is used as found and never removed, and any other tree already there is refused), while a direct pytest run stages only with `OTTO_KMODCOV_STAGE_TREES=1`); verifies against `schemas/kmodcov_matrix.json` (the {ref}`compatibility matrix <kmodcov-matrix>`) and leaves the tree clean; the release certifies (`make release-kmodcov-matrix`) | test1/test2 and the twenty-eight kmodcov guests behind test1, plus gcc 9–14, clang 18, the 6.8 source tree, docker with the qemu-x86_64 binfmt (`qemu-user-static` with `binfmt-support`) and the provisioned kernel set on the dev VM |
 | `otto_kmodcov` stability and chaos lanes (opt-in, dev VM only) | `make kmodcov-nightly` (`KMODCOV_GUESTS=kg54-64,…`, `KMODCOV_ROUNDS=N`, `KMODCOV_SCENARIOS=full,…`; empty or unset, everything). [What they prove](developing/kmodcov-provisioning.md#what-make-kmodcov-nightly-proves) | the old-kernel guests behind test1 |
 | Everything (the dev-VM contract) | `make all` | lab VMs |
@@ -3816,13 +3765,13 @@ test fixtures, so edit them with the tie in mind:
 
 ### Adding a behaviour promise
 
-A promise about what a host does is one row of the support matrix. A promise about a
+A promise about what a host does is one row of the
+[host conformance results](architecture/support-matrix.md). A promise about a
 command also reaches the {ref}`command contract pages <command-contracts>`. **One row is
 one promise, and each of its test items asks it on one route** (one host, entry, login,
 transfer and so on). A test that asks two things is two rows.
 
-1. **The row.** Add a `Surface` to `SURFACES` (`tests/_fixtures/support_matrix.py`), and
-   its cells, `untested`, to `schemas/support_matrix.json`.
+1. **The row.** Add a `Surface` to `SURFACES` (`tests/_fixtures/support_matrix.py`).
 2. **The words.** Add its `VOICE` entry in `scripts/render_support_matrix.py`. Where one
    entry's items ask less than another's, give that entry its own sentence in
    `entry_capabilities`, and its own reason in `reader_entry_narrowed`.
@@ -3841,7 +3790,7 @@ transfer and so on). A test that asks two things is two rows.
    A mark only makes the items. The test passes the value on to the call itself, for example
    with `terminal_keyword(resolved)`; else the item reports a call it did not make. With
    `hooked` alone, a cell that has no hook is still asked: `applicable_cell` has to leave it out.
-   `observable` says what the test watches. A case that a mark can express is never a loop
+   A case that a mark can express is never a loop
    in the test. `user=`, `as_user()` and `sudo=` are options of a call and stay inside an item.
 4. **The expected results.** Every route is expected to work. Where that is not so today, add an
    entry to `tests/conformance/expected.toml`, whose first lines explain each field:
@@ -3856,7 +3805,7 @@ transfer and so on). A test that asks two things is two rows.
 
    The name is the row's id and the kind: `known_failure` for a filed defect, `refuses` for what
    otto refuses on purpose, `not_covered` for what no test can ask, `expects` for an answer that
-   differs by route. `says` is one sentence; the support matrix prints a known failure's. The entry
+   differs by route. `says` is one sentence, which the results page prints. The entry
    decides, for the whole suite: a test never names an issue or a route that fails. A part that
    is expected to fail and passes turns the lane red, and so does any other part that fails.
 
@@ -3875,19 +3824,12 @@ transfer and so on). A test that asks two things is two rows.
 6. **A test only the lab can run.** Add its module to `BED_ONLY_MODULES`
    (`tests/conformance/_venue.py`), and give it a row in `SPECIAL_TREES`
    (`scripts/gate_scope.py`).
-7. **What the matrix is compared with.** If the row was part of another row, name both under
-   `splits` in `schemas/support_matrix_changes.json`, so that it is compared with the row it came
-   from. Where the old row had a pass on a device that the new row cannot ask at all, name the
-   cell under the split's `absent` (`{"row": "<id>", "profile": "<id>", "reason": "<why>"}`);
-   another new row of the split has to pass there. Any other lost pass is refused. If a cell of
-   a row that is no split is first measured broken, accept it under `transitions` with the
-   reason. `"was"` is its status at the merge base, or `null` if the cell is not there. {ref}`Accepting a change <the-parts-of-conformance-bed>`
-   has the format and the order of the steps. After the landing, a transition says nothing and
-   can be deleted. A split can be deleted once each new row has a verdict of its own.
-8. **The pages.** Run `uv run python -m scripts.render_support_matrix`.
+7. **The pages.** Run `uv run python -m scripts.render_support_matrix`.
 
 The reasons behind the pieces are in the command-execution conformance design
 (`docs/superpowers/specs/2026-11-13-command-execution-conformance-design.md`).
+
+(when-a-promise-gets-weaker)=
 
 ### When a promise gets weaker
 

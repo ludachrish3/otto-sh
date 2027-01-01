@@ -58,6 +58,7 @@ from otto.host.session import _SESSION_ID_LEN, NEVER_RAN
 from otto.host.transfer.base import aggregate_transfer
 from otto.result import CommandResult, Result, Results, Status
 from otto.testing import EXACT_OUTPUT_CASES, OutputCase
+from scripts import conformance_results
 from tests._fixtures._console_lock import GATE_NAME, RESOURCE_NAME, console_access
 from tests._fixtures.app_shells import RunAnsweredShell
 from tests._fixtures.bed_locks import BED_LOCK_ROOT_ENV
@@ -84,7 +85,6 @@ from tests._fixtures.support_matrix import (
     SURFACES,
     collect_conformance_nodeids,
     discover_contracts,
-    part_of_planned_element,
 )
 from tests._fixtures.witness_shell import RUNNING, STOPPED, FakeWitnesses
 from tests.conformance import _answer as _answer_helpers
@@ -158,22 +158,15 @@ from tests.conformance._entry import (
     space_for,
     terminal_values,
 )
-from tests.conformance._evidence import read_manifest
-from tests.conformance._expected import CONTRACT
+from tests.conformance._expected import CONTRACT, CONTROL
 from tests.conformance._expected_at import refusal
 from tests.conformance._framing import framing_leak
 from tests.conformance._lab_context import BED_LAB_NAME, bed_lab, hop_targets
 from tests.conformance._mints import watch_mints
-from tests.conformance._observation import (
-    CONTROL,
-    DOMAIN_EXCLUSION,
-    OBSERVATION,
-)
 from tests.conformance._owned_files import OwnedFileError, UnrecoveredError
 from tests.conformance._parts import NOT_THE_KNOWN, KnownFailure, PartsFailed, parts_failed
 from tests.conformance._path_domain import NAME_LIMIT, path_domain
 from tests.conformance._promise import known_failure, known_leak
-from tests.conformance._recording import domain_exclusions
 from tests.conformance._resolved import (
     ELEVATION,
     OWN_LOGIN,
@@ -193,6 +186,7 @@ from tests.conformance._venue import (
     BED,
     BED_ONLY_MODULES,
     GUESTS,
+    HERMETIC,
     UNIX,
     part_of_element,
 )
@@ -2545,11 +2539,7 @@ class _RecordingMetafunc:
     cells would make the marks unobservable.
 
     ``config.stash`` and ``definition`` are REAL pytest objects and not
-    stand-ins. The hook now also hands the COMPLEMENT of the domain to
-    ``tests/conformance/_recording.py``'s ``note_domain_exclusions``, which
-    stashes it against the config under the contract's own nodeid; a double
-    that answered a bare ``SimpleNamespace`` there would be a double that
-    disagrees with pytest about the shape of the seam.
+    stand-ins: the hook keeps its draw in the one.
     """
 
     def __init__(self, module, nodeid="tests/conformance/test_fabricated.py::test_contract"):
@@ -2602,11 +2592,6 @@ def test_a_declared_domain_narrows_the_parametrization_to_its_cells(monkeypatch)
 
     _conformance_conftest.pytest_generate_tests(metafunc)
     assert metafunc.parametrized == [drawn[0]]
-    # The dropped cell is REMEMBERED, not merely dropped: it generates no
-    # item, so nothing downstream could otherwise learn it was ever drawn --
-    # and that is the only source the support matrix's `not_observable` list
-    # has (tests/conformance/_observation.py).
-    assert domain_exclusions(metafunc.config) == {metafunc.definition.nodeid: [drawn[1]]}
 
 
 def test_a_domain_that_narrows_the_draw_to_nothing_raises_rather_than_skipping(monkeypatch):
@@ -2699,15 +2684,8 @@ MEASURED_ANSWERS: dict[str, str] = {
 #: The contracts this guard drives, by the short name the case table uses.
 #: Named rather than walked for the same reason `VOCABULARIES` is: a contract
 #: that stopped being driven here would be a silent hole.
-#:
-#: Each is called with a NOTES LIST as its second argument, standing in for the
-#: `note_observable` fixture `tests/conformance/conftest.py` supplies to a real
-#: run. A no-op stub would do to make the call work, and a list is used instead
-#: because it lets the honest-host guard below assert the one thing a stub would
-#: hide: that the framing contract's observable really does DIFFER between the
-#: two vocabularies. A contract that takes no note ignores its argument.
 async def _on_an_app_shell(
-    contract: "Callable[..., Awaitable[None]]", cell: ResolvedCell, *args: object
+    contract: "Callable[[ResolvedCell], Awaitable[None]]", cell: ResolvedCell
 ) -> None:
     """*contract* on a scripted cell, its application shell answering through ``run``.
 
@@ -2717,54 +2695,10 @@ async def _on_an_app_shell(
     """
     with pytest.MonkeyPatch.context() as patch:
         patch.setattr(_frame_app_shell_contract, "shell_on", RunAnsweredShell)
-        await contract(cell, *args)
+        await contract(cell)
 
 
 CONTRACTS = {
-    "exit code": lambda cell, _notes: _exec_contract.test_exec_reports_the_documented_exit_code(
-        cell
-    ),
-    "framing": lambda cell, _notes: _exec_contract.test_exec_frames_output_without_prompt_noise(
-        cell
-    ),
-    "sequence": lambda cell, _notes: (
-        _exec_contract.test_a_failing_command_is_not_reported_as_success(cell)
-    ),
-    "timeout": lambda cell, _notes: (
-        _timeout_contract.test_a_command_exceeding_its_budget_fails_the_documented_way(cell)
-    ),
-    "output": lambda cell, notes: _output_contract.test_a_commands_value_is_its_exact_output(
-        cell, notes.append
-    ),
-    "terminal": lambda cell, notes: (
-        _terminal_contract.test_a_command_sees_the_terminal_mode_it_asked_for(cell, notes.append)
-    ),
-    "terminal default": lambda cell, notes: (
-        _terminal_contract.test_the_default_session_keeps_its_mode(cell, notes.append)
-    ),
-    "frame output": lambda cell, notes: (
-        _frame_contract.test_output_of_every_shape_keeps_the_frame_hidden(cell, notes.append)
-    ),
-    "frame session": lambda cell, notes: (
-        _frame_session_contract.test_a_named_session_keeps_the_frame_hidden(cell, notes.append)
-    ),
-    # The scripted host keeps its files in memory, under any path it is handed.
-    "frame identity": lambda cell, notes: (
-        _frame_identity_contract.test_each_way_in_keeps_the_frame_hidden(
-            cell, _SCRIPTED_SCRATCH, notes.append
-        )
-    ),
-    "frame app shell": lambda cell, notes: _on_an_app_shell(
-        CONTRACT_FUNCTIONS["frame app shell"], cell, notes.append
-    ),
-    "frame app shell borrowed": lambda cell, notes: _on_an_app_shell(
-        CONTRACT_FUNCTIONS["frame app shell borrowed"], cell, notes.append
-    ),
-}
-
-#: Each driven contract's function, so its entries are read off its own marker
-#: (`entries_declared`, the one reader) rather than restated here.
-CONTRACT_FUNCTIONS = {
     "exit code": _exec_contract.test_exec_reports_the_documented_exit_code,
     "framing": _exec_contract.test_exec_frames_output_without_prompt_noise,
     "sequence": _exec_contract.test_a_failing_command_is_not_reported_as_success,
@@ -2774,6 +2708,20 @@ CONTRACT_FUNCTIONS = {
     "terminal default": _terminal_contract.test_the_default_session_keeps_its_mode,
     "frame output": _frame_contract.test_output_of_every_shape_keeps_the_frame_hidden,
     "frame session": _frame_session_contract.test_a_named_session_keeps_the_frame_hidden,
+    # The scripted host keeps its files in memory, under any path it is handed.
+    "frame identity": lambda cell: _frame_identity_contract.test_each_way_in_keeps_the_frame_hidden(
+        cell, _SCRIPTED_SCRATCH
+    ),
+    "frame app shell": lambda cell: _on_an_app_shell(CONTRACT_FUNCTIONS["frame app shell"], cell),
+    "frame app shell borrowed": lambda cell: _on_an_app_shell(
+        CONTRACT_FUNCTIONS["frame app shell borrowed"], cell
+    ),
+}
+
+#: Each driven contract's function, so its entries are read off its own marker
+#: (`entries_declared`, the one reader) rather than restated here.
+CONTRACT_FUNCTIONS = {
+    **CONTRACTS,
     "frame identity": _frame_identity_contract.test_each_way_in_keeps_the_frame_hidden,
     "frame app shell": _frame_app_shell_contract.test_an_application_shell_keeps_the_frame_hidden,
     "frame app shell borrowed": (
@@ -3518,15 +3466,11 @@ async def test_an_honest_host_satisfies_every_contract_in_every_vocabulary(vocab
     Without this half, the lie matrix below would be satisfied by a contract
     that failed on EVERYTHING -- a body of `assert False` catches every lie in
     every vocabulary. So the honest host has to get through first.
-
-    ALSO CAPTURES WHAT EACH CONTRACT SAYS IT WATCHED, which is what
-    :func:`test_the_output_observable_differs_between_the_two_vocabularies`
-    below compares across dialects.
     """
     words = VOCABULARIES[vocab_name]
     for name in _contracts_for(words):
         for cell in _cells_of_contract(name, words, None):
-            await CONTRACTS[name](cell, [])
+            await CONTRACTS[name](cell)
 
 
 @pytest.mark.asyncio
@@ -3561,39 +3505,6 @@ async def test_the_terminal_controls_refuse_a_wrong_answer_in_every_vocabulary(
             await control(cell)
 
 
-async def _noted_observable(vocab_name: str) -> str:
-    """What the output contract says it watched, under *vocab_name*."""
-    notes: "list[str]" = []
-    await CONTRACTS["output"](_scripted_cell(VOCABULARIES[vocab_name], lie=None), notes)
-    assert len(notes) == 1, f"the output contract noted {len(notes)} observables, not 1"
-    return notes[0]
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize("zephyr", sorted(ZEPHYR_SHELLS))
-async def test_the_output_observable_differs_between_the_two_vocabularies(zephyr) -> None:
-    """★ THE CLAIM THE `observable` FIELD EXISTS FOR, measured rather than asserted.
-
-    Spec §5 asks a `measured-ok` cell to name its observable BECAUSE a surface's
-    observable differs by environment. The exact-output surface is where this
-    tree's own version of that difference lives: a POSIX cell runs the shipped
-    table of chosen bytes, a Zephyr cell only the stock commands its firmware
-    fixes. Both directions are asserted -- the two must differ, AND each must
-    name the arm it really ran -- because "they differ" alone is satisfied by
-    two strings that differ for no reason.
-    """
-    posix = await _noted_observable("posix")
-    firmware = await _noted_observable(zephyr)
-    assert posix != firmware, (
-        "the output observable renders identically on a POSIX and a Zephyr cell, so "
-        "the matrix's `observable` field could not disagree with the surface's own name"
-    )
-    table = f"every row of the table `otto.testing.EXACT_OUTPUT_CASES` ({len(EXACT_OUTPUT_CASES)}"
-    assert table in posix, posix
-    assert "the stock commands whose output this firmware fixes" in firmware, firmware
-    assert "`kernel version`" in firmware, firmware
-
-
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
     ("vocab_name", "lie", "caught_by"),
@@ -3621,10 +3532,10 @@ async def test_every_lie_is_caught_in_every_vocabulary_that_can_be_asked(
     for name in caught_by:
         for cell in _cells_of_contract(name, words, lie):
             if not told(cell):
-                await CONTRACTS[name](cell, [])
+                await CONTRACTS[name](cell)
                 continue
             with pytest.raises(AssertionError) as caught:
-                await CONTRACTS[name](cell, [])
+                await CONTRACTS[name](cell)
             assert "scripted" in str(caught.value), (
                 f"the {name!r} contract caught {lie!r} under {vocab_name} as "
                 f"{cell_label(cell)} but its message does not name the cell: {caught.value}"
@@ -3652,7 +3563,7 @@ async def test_each_frame_output_item_sends_its_own_terminal_value_and_no_other(
         cell = dataclasses.replace(
             _recording_cell(POSIX, None, entry, hosts), entry=entry, terminal=asked
         )
-        await CONTRACTS["frame output"](cell, [])
+        await CONTRACTS["frame output"](cell)
         assert {terminal for host in hosts for terminal in host.terminals} == {asked}
     words = selection_of(_FRAME_OUTPUT_CONTRACT).terminals
     assert terminal_values(dataclasses.replace(cell, terminal=None), words) == [None, False]
@@ -3690,16 +3601,11 @@ async def test_a_value_a_containers_entry_refuses_is_judged_by_its_refusal(
         terminal=value,
         route_facts=dataclasses.replace(scripted.route_facts, host_class="container"),
     )
-    notes: "list[str]" = []
     if seen is None:
-        await CONTRACTS[name](cell, notes)
-        assert len(notes) == 1
-        assert f"terminal={value}" in notes[0]
-        assert "refused" in notes[0]
+        await CONTRACTS[name](cell)
         return
     with pytest.raises(AssertionError, match=seen):
-        await CONTRACTS[name](cell, notes)
-    assert notes == []
+        await CONTRACTS[name](cell)
 
 
 @pytest.mark.asyncio
@@ -3712,9 +3618,7 @@ async def test_a_frame_in_a_value_is_refused_by_the_frame_check_itself(name, voc
     that happens to fail on the same reply.
     """
     with pytest.raises(AssertionError, match="frame marker"):
-        await CONTRACTS[name](
-            _scripted_cell(VOCABULARIES[vocab_name], "leaks_a_frame_sentinel"), []
-        )
+        await CONTRACTS[name](_scripted_cell(VOCABULARIES[vocab_name], "leaks_a_frame_sentinel"))
 
 
 # --------------------------------------------------------------------------
@@ -3859,7 +3763,7 @@ async def test_a_host_that_reads_as_the_login_fails_the_confinement_road() -> No
     (``confined_users``), so an ``exec`` item cannot catch it, by design.
     """
     with pytest.raises(AssertionError, match="at mode 600, read what it should not"):
-        await CONTRACTS["frame identity"](_scripted_cell(POSIX, "reads_as_the_login", RUN), [])
+        await CONTRACTS["frame identity"](_scripted_cell(POSIX, "reads_as_the_login", RUN))
 
 
 @pytest.mark.parametrize("vocab_name", sorted(VOCABULARIES))
@@ -3900,10 +3804,10 @@ async def test_a_host_whose_exec_strips_fails_the_output_contract() -> None:
     cases' outputs carry no leading or trailing whitespace, so a stripping
     exec answers them correctly.
     """
-    await CONTRACTS["output"](_scripted_cell(POSIX, lie="exec_strips", entry=RUN), [])
+    await CONTRACTS["output"](_scripted_cell(POSIX, lie="exec_strips", entry=RUN))
     for hooked in (False, True):
         with pytest.raises(AssertionError, match="scripted"):
-            await CONTRACTS["output"](_scripted_cell(POSIX, "exec_strips", EXEC, hooked=hooked), [])
+            await CONTRACTS["output"](_scripted_cell(POSIX, "exec_strips", EXEC, hooked=hooked))
 
 
 class _ScriptedConsoleHost(_ScriptedHost):
@@ -3953,24 +3857,21 @@ async def test_a_console_said_to_send_0xff_unescaped_runs_its_own_output_arm(
 
     Said to be and dropping the 0xFF passes; said to be but returning the byte
     fails (the entry went stale); not said and dropping the byte fails (a loss
-    nobody filed). The observable names the arm.
+    nobody filed).
     """
-    notes: list[str] = []
     honest = _scripted_console_cell(drops_ff=True, entry=entry)
     said = (
         "[[exec-output-exact.expects]]\nsays = 'the byte is unescaped'\nwhere = {}\n"
         "answer = { unescaped = '0xFF' }"
     )
     own_entries(said)
-    await CONTRACTS["output"](honest, notes)
-    assert len(notes) == 1
-    assert "as a console that does not escape 0xFF carries them" in notes[0]
+    await CONTRACTS["output"](honest)
     with pytest.raises(AssertionError, match="invalid-utf8"):
-        await CONTRACTS["output"](_scripted_console_cell(drops_ff=False, entry=entry), [])
+        await CONTRACTS["output"](_scripted_console_cell(drops_ff=False, entry=entry))
     await _output_contract.test_the_output_comparison_sees_one_added_space(honest)
     own_entries("")
     with pytest.raises(AssertionError, match="invalid-utf8"):
-        await CONTRACTS["output"](honest, [])
+        await CONTRACTS["output"](honest)
 
 
 def test_the_output_control_runs_a_case_with_words_on_every_arm() -> None:
@@ -5387,17 +5288,13 @@ def _scripted_state_console_cell(lie: "str | None") -> ResolvedCell:
 @pytest.mark.asyncio
 async def test_the_console_state_arm_passes_run_s_options_and_catches_their_loss() -> None:
     """A console ``exec`` that sees ``run``'s options passes; one that resets them fails."""
-    notes: list[str] = []
     await _state_contract.test_an_exec_starts_from_its_own_state_and_leaves_none(
-        _scripted_state_console_cell(None), notes.append
+        _scripted_state_console_cell(None)
     )
-    assert len(notes) == 1
-    assert "on run's shell, whose directory and variables exec sees" in notes[0]
     with pytest.raises(AssertionError, match="opts"):
         await _state_contract.test_an_exec_starts_from_its_own_state_and_leaves_none(
-            _scripted_state_console_cell("exec_resets_options"), notes.append
+            _scripted_state_console_cell("exec_resets_options")
         )
-    assert len(notes) == 1
 
 
 # --------------------------------------------------------------------------
@@ -6104,15 +6001,13 @@ async def test_a_base_cell_s_login_is_not_asked_as_a_leg_s() -> None:
     """The frame identity contract asks "no user named" on the proxied leg alone.
 
     A base cell carries its login too; the honest scripted host passes the
-    contract on it, and the note names no leg's login. A proxy user is asked
+    contract on it. A proxy user is asked
     down ``as_user()`` as well as ``user=``.
     """
-    notes: "list[str]" = []
     resolved = dataclasses.replace(_scripted_cell(POSIX, None), login=_SCRIPTED_LOGIN)
-    await CONTRACTS["frame identity"](resolved, notes)
-    assert len(notes) == 1, notes
-    assert "the leg's login" not in notes[0], notes[0]
-    assert "as_user=scripted-proxy" in notes[0], notes[0]
+    await CONTRACTS["frame identity"](resolved)
+    roads = [road.name for road in _frame_identity_contract.identity_roads(resolved)]
+    assert "as_user=scripted-proxy" in roads
 
 
 # --------------------------------------------------------------------------
@@ -6265,7 +6160,7 @@ async def _identity_command_parts(resolved: ResolvedCell) -> "list[str]":
     """The parts the identity command item asked on *resolved*, once it passed."""
     with _asked_parts(_identity_command_contract) as asked:
         await _identity_command_contract.test_a_command_runs_as_the_user_it_names(
-            resolved, _SCRIPTED_SCRATCH, lambda note: None
+            resolved, _SCRIPTED_SCRATCH
         )
     return asked
 
@@ -6963,7 +6858,7 @@ async def test_nothing_more_is_asked_of_a_device_that_could_not_be_left_as_found
     cell = _refusing_cell(_bed_shaped_cell(RUN, "answers"), "su", recovery_fails=True)
     with _asked_parts(_identity_command_contract) as asked, pytest.raises(AssertionError):
         await _identity_command_contract.test_a_command_runs_as_the_user_it_names(
-            cell, _SCRIPTED_SCRATCH, lambda note: None
+            cell, _SCRIPTED_SCRATCH
         )
     after = [name for name in asked if name.startswith("refused/")]
     assert after == ["refused/user/refused", "refused/user/then-answers"]
@@ -7590,6 +7485,39 @@ async def test_a_root_refusal_in_other_words_fails_the_refused_part() -> None:
     assert set(failed.value.parts) == {"elevated/user/refused"}, failed.value
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("named", "instead"),
+    [
+        (ROOT_LOGIN, None),
+        (ROOT_LOGIN, ConnectionError("scripted: lost")),
+        (None, LoginProxyError("scripted: no such switch")),
+    ],
+    ids=["no-refusal", "another-class", "a-refusal-nobody-promised"],
+)
+async def test_a_refusal_that_is_not_the_owed_one_is_red_inside_a_known_failure(
+    monkeypatch, named, instead
+) -> None:
+    """The item is expected to fail by its second part, and absorbs none of these: root's call
+    answered or raised something else, or the call after it, which names nobody, was refused."""
+    real = _ScriptedHost._answer_as
+
+    def answer(host, command, timeout, terminal, user, sudo):
+        if user != named:
+            return real(host, command, timeout, terminal, user, sudo)
+        if instead is not None:
+            raise instead
+        return CommandResult(status=Status.Success, output=ROOT_LOGIN, command=command, retcode=0)
+
+    monkeypatch.setattr(_ScriptedHost, "_answer_as", answer)
+    cell = _bed_shaped_cell(RUN, "answers" if named is None else "times-out")
+    known = _root_refused_known(cell)
+    assert known is not None
+    with pytest.raises((AssertionError, ConnectionError, LoginProxyError)) as failed:
+        await _root_refused_parts(cell)
+    assert not isinstance(failed.value, known.raises), failed.value
+
+
 def _lax_denied_judge(monkeypatch) -> None:
     """The identity module's ``judge_owed``, accepting anything where a refusal is owed."""
     real = _identity_command_contract.judge_owed
@@ -7901,7 +7829,7 @@ async def test_the_frame_identity_who_am_i_answers_must_complete() -> None:
         cell = _identity_command_leg(entry, "times_out_after_answering_who")
         with pytest.raises(AssertionError) as failed:
             await _frame_identity_contract.test_each_way_in_keeps_the_frame_hidden(
-                cell, _SCRIPTED_SCRATCH, lambda _note: None
+                cell, _SCRIPTED_SCRATCH
             )
         text = str(failed.value)
         assert road in text, text
@@ -8313,63 +8241,6 @@ def _on(space: "list[ResolvedCell]", element: str) -> ResolvedCell:
     return next(rc for rc in space if rc.cell.element == element)
 
 
-def test_a_domain_notes_only_the_exclusions_its_part_owns(monkeypatch):
-    """The cells the domain drops are remembered for the exclusion records, by owner.
-
-    A part writes the exclusions of its own cells only: the other part writes its own.
-    The parametrization is the whole domain's either way; items are deselected afterwards.
-    """
-    _under_a_part(monkeypatch, UNIX)
-    space = bed_space()
-    unix_cell, zephyr_cell, kept = (
-        _on(space, "test1"),
-        _on(space, "zephyr37_fat"),
-        _on(space, "test2"),
-    )
-    monkeypatch.setattr(
-        _conformance_conftest, "_drawn_cells", lambda config: [unix_cell, zephyr_cell, kept]
-    )
-    metafunc = _RecordingMetafunc(
-        _module_declaring(lambda rc: rc.cell.element == "test2"),
-        nodeid="tests/conformance/test_fabricated.py::test_contract",
-    )
-    _conformance_conftest.pytest_generate_tests(metafunc)
-    assert metafunc.parametrized == [kept]
-    assert domain_exclusions(metafunc.config) == {metafunc.definition.nodeid: [unix_cell]}
-
-    _under_a_part(monkeypatch, GUESTS)
-    again = _RecordingMetafunc(
-        _module_declaring(lambda rc: rc.cell.element == "test2"),
-        nodeid="tests/conformance/test_fabricated.py::test_contract",
-    )
-    _conformance_conftest.pytest_generate_tests(again)
-    assert domain_exclusions(again.config) == {again.definition.nodeid: [zephyr_cell]}
-
-    _under_a_part(monkeypatch, None)
-    whole = _RecordingMetafunc(
-        _module_declaring(lambda rc: rc.cell.element == "test2"),
-        nodeid="tests/conformance/test_fabricated.py::test_contract",
-    )
-    _conformance_conftest.pytest_generate_tests(whole)
-    assert domain_exclusions(whole.config) == {whole.definition.nodeid: [unix_cell, zephyr_cell]}
-
-
-def test_a_run_with_no_part_never_asks_who_owns_a_cell(monkeypatch):
-    """The whole selection draws as it always did: ownership is read only for a part's run."""
-    _under_a_part(monkeypatch, None)
-    space = bed_space()
-    drawn = [_on(space, "test1"), _on(space, "zephyr37_fat")]
-    monkeypatch.setattr(_conformance_conftest, "_drawn_cells", lambda config: drawn)
-
-    def asked(cell):
-        raise AssertionError(f"asked who owns {cell}")
-
-    monkeypatch.setattr(_conformance_conftest, "part_of_cell", asked)
-    metafunc = _RecordingMetafunc(_module_declaring(lambda rc: rc.cell.element == "test1"))
-    _conformance_conftest.pytest_generate_tests(metafunc)
-    assert metafunc.parametrized == [drawn[0]]
-
-
 def test_an_empty_domain_is_judged_over_the_whole_draw_not_over_a_part(monkeypatch):
     """A contract whose every applicable cell is the other part's is not an empty domain.
 
@@ -8420,6 +8291,21 @@ def test_a_part_deselects_the_other_parts_items_in_this_tree_only(monkeypatch):
         assert hooks.deselected == dropped, part
 
 
+def test_a_run_without_a_part_never_asks_who_owns_a_cell(monkeypatch):
+    """Ownership is a question of the bed's parts: a cell nobody owns can still be run whole."""
+
+    def asked(what):
+        raise AssertionError(f"asked who owns {what}")
+
+    monkeypatch.setattr(_conformance_conftest, "part_of_item", asked)
+    monkeypatch.setattr(conformance_results, "part_of_cell", asked)
+    _under_a_part(monkeypatch, None)
+    items = [_cell_item(_on(bed_space(), "test1"))]
+    _conformance_conftest.pytest_collection_modifyitems(SimpleNamespace(hook=_Hooks()), items)
+    assert len(items) == 1
+    assert conformance_results.owed(HERMETIC)
+
+
 def test_a_part_in_the_hermetic_venue_is_a_usage_error(monkeypatch):
     monkeypatch.delenv("OTTO_CONFORMANCE_BED", raising=False)
     monkeypatch.setenv("OTTO_CONFORMANCE_PART", UNIX)
@@ -8433,20 +8319,14 @@ def test_a_part_in_the_hermetic_venue_is_a_usage_error(monkeypatch):
 
 
 @pytest.fixture(scope="module")
-def selections(tmp_path_factory) -> SimpleNamespace:
-    """The whole bed selection and each part's, collected once for the module.
-
-    Each: its ordered node ids, and the list of records its run would write.
-    """
-    collected = {}
-    for part in (None, UNIX, GUESTS):
-        name = part or "whole"
-        observations = tmp_path_factory.mktemp(f"observations-{name}")
-        ids = collect_conformance_nodeids(bed=True, part=part, observations=observations)
-        manifest = read_manifest(observations)
-        assert manifest is not None, f"the {name} run wrote no list of its records"
-        collected[name] = SimpleNamespace(ids=ids, header=manifest[0], entries=manifest[1])
-    return SimpleNamespace(**collected)
+def selections() -> SimpleNamespace:
+    """The ordered node ids of the whole bed selection and of each part's."""
+    return SimpleNamespace(
+        **{
+            part or "whole": collect_conformance_nodeids(bed=True, part=part)
+            for part in (None, UNIX, GUESTS)
+        }
+    )
 
 
 def test_the_parts_are_disjoint_keep_the_order_and_merge_to_the_whole_selection(selections):
@@ -8456,7 +8336,7 @@ def test_the_parts_are_disjoint_keep_the_order_and_merge_to_the_whole_selection(
     ftp jail) are in it, as the whole selection has them. Each part is a subsequence of the
     whole's list.
     """
-    whole, unix, guests = selections.whole.ids, selections.unix.ids, selections.guests.ids
+    whole, unix, guests = selections.whole, selections.unix, selections.guests
     assert len(whole) == len(set(whole)), "the whole selection lists a node id twice"
     assert unix, "a part that selects nothing is a rename"
     assert guests, "a part that selects nothing is a rename"
@@ -8468,7 +8348,7 @@ def test_the_parts_are_disjoint_keep_the_order_and_merge_to_the_whole_selection(
 
 def test_each_kind_of_item_lands_in_its_rules_part(selections):
     """The rules, read off the real node ids rather than off the function that applies them."""
-    unix, guests = selections.unix.ids, selections.guests.ids
+    unix, guests = selections.unix, selections.guests
     nc = "test_nc_rung_contract.py"
     # (the part's ids, the words one node id holds, whether the part holds such an id)
     expected = [
@@ -8512,59 +8392,3 @@ def test_each_kind_of_item_lands_in_its_rules_part(selections):
         if any(all(word in node for word in words) for node in ids) != want
     ]
     assert not wrong, wrong
-
-
-def test_each_part_lists_its_own_records_and_the_parts_list_the_whole_selections(selections):
-    """The expected-records list: the same split, and the same rule for exclusions as today.
-
-    Observations and controls (one record per item) merge exactly. An exclusion record is
-    written only for a contract the run ran an item of (today's rule, for each part alone), so
-    a part owes the exclusions of its own cells for the contracts IT runs: a whole run's
-    exclusion is in its owner's list, or its owner runs no item of that contract.
-    """
-    whole, unix, guests = selections.whole, selections.unix, selections.guests
-    for run, part in ((whole, None), (unix, UNIX), (guests, GUESTS)):
-        assert run.header["part"] == part
-        assert run.header["run"] == f"collect-{part or 'whole'}"
-        assert run.header["cells"] == "all"
-        assert run.header["venue"] == "bed"
-    own = {UNIX: selections.unix.entries, GUESTS: selections.guests.entries}
-    for part, entries in own.items():
-        assert {part_of_planned_element(e["element"]) for e in entries} == {part}, part
-
-    def files(entries, *kinds):
-        return {e["file"] for e in entries if e["kind"] in kinds}
-
-    merged = files(unix.entries, OBSERVATION, CONTROL) | files(guests.entries, OBSERVATION, CONTROL)
-    assert merged == files(whole.entries, OBSERVATION, CONTROL)
-    assert not files(unix.entries, OBSERVATION, CONTROL) & files(
-        guests.entries, OBSERVATION, CONTROL
-    )
-
-    ran = {
-        part: {e["contract"] for e in e_list if e["kind"] == OBSERVATION}
-        for part, e_list in own.items()
-    }
-    for entry in whole.entries:
-        if entry["kind"] != DOMAIN_EXCLUSION:
-            continue
-        owner = part_of_planned_element(entry["element"])
-        listed = entry["file"] in files(own[owner], DOMAIN_EXCLUSION)
-        assert listed or entry["contract"] not in ran[owner], entry
-    for part, entries in own.items():
-        for entry in entries:
-            if entry["kind"] == DOMAIN_EXCLUSION:
-                assert entry["file"] in files(whole.entries, DOMAIN_EXCLUSION), entry
-                assert entry["contract"] in ran[part], entry
-    assert any(e["kind"] == DOMAIN_EXCLUSION for e in unix.entries + guests.entries), (
-        "premise: the bed has domain exclusions, or this proved nothing about them"
-    )
-
-
-def test_a_parented_element_a_planned_record_names_is_owned_by_its_parent():
-    """`centos7-on-test1` and `test3-ftpjail` are in no lab; their host is the parent."""
-    assert part_of_element("centos7-on-test1") == GUESTS, "premise: no lab holds it"
-    for element in ("centos7-on-test1", "alpine320-on-test3", "test3-ftpjail"):
-        assert part_of_planned_element(element) == UNIX, element
-    assert part_of_planned_element("test4") == GUESTS
-    assert part_of_planned_element("test1") == UNIX

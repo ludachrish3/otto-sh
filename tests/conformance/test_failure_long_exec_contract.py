@@ -177,11 +177,6 @@ def judge_long(
 
 
 @pytest.mark.entries("exec")
-@pytest.mark.observable(
-    "for a 4000-character `exec` whose coded answer comes last: whether it returned, "
-    "timed out, answered exactly its token and exited with its own code, then whether a "
-    "short follow-up `exec` answers exactly its own token"
-)
 async def test_a_4000_character_exec_gives_its_own_result(resolved_cell: ResolvedCell) -> None:
     """The long command's own result, then a follow-up's; a part each."""
     label = cell_label(resolved_cell)

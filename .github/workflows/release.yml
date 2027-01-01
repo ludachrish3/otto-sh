@@ -9,11 +9,16 @@ jobs:
   # Final-version tags only (e.g. v0.1.1, v1.2.0). Prerelease tags
   # (v0.1.1rc1, v0.1.1a2, v0.1.1b1, v0.1.1.dev0) are skipped — those
   # are intended for release-testpypi.yml via workflow_dispatch.
+  #
+  # Before anything is published it also fetches what GitHub's bed measured of the conformance
+  # contracts for this release, the one artifact the tag's message names, and holds it to the tag
+  # (`scripts/conformance_results.py`). `docs` and `github-release` take the file from this run.
   guard:
     name: Gate prereleases
     runs-on: ubuntu-latest
     permissions:
       contents: read
+      actions: read
     outputs:
       is_release: ${{ steps.check.outputs.is_release }}
     steps:
@@ -35,11 +40,38 @@ jobs:
       # CI on that commit (#1554): `make release-tag` tags only the tree the
       # release certified, which passed its local gate and its pull request's
       # CI before the merge.
+      #
+      # The tag is fetched first: the checkout can leave the tag's commit under the tag's name,
+      # and what is judged from here on is the tag itself, whose message names the results.
       - name: The tag's commit is on main
         if: steps.check.outputs.is_release == 'true'
+        env:
+          TAG: ${{ github.ref_name }}
         run: |
-          commit="$(git rev-parse "${{ github.ref_name }}^{commit}")"
+          git fetch --force origin "refs/tags/$TAG:refs/tags/$TAG"
+          [ "$(git cat-file -t "refs/tags/$TAG")" = tag ] || { echo "::error::$TAG is not an annotated tag"; exit 1; }
+          commit="$(git rev-parse "refs/tags/$TAG^{commit}")"
+          [ "$commit" = "$(git rev-parse HEAD)" ] || { echo "::error::$TAG is $commit now, which is not the commit of this run"; exit 1; }
           git merge-base --is-ancestor "$commit" origin/main || { echo "::error::$commit is not on main"; exit 1; }
+      - uses: astral-sh/setup-uv@v10.4.2
+        if: steps.check.outputs.is_release == 'true'
+        with:
+          version-file: uv.lock
+          save-cache: ${{ github.ref == 'refs/heads/main' }}
+          enable-cache: true
+      - name: The measured results are this release's own
+        if: steps.check.outputs.is_release == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+          UV_PYTHON: "3.10"
+        run: uv run python -m scripts.conformance_results release --tag "$TAG" --out conformance-results.json
+      - uses: actions/upload-artifact@v7
+        if: steps.check.outputs.is_release == 'true'
+        with:
+          name: conformance-results
+          path: conformance-results.json
+          if-no-files-found: error
 
   build:
     name: Build distribution
@@ -84,6 +116,7 @@ jobs:
         with:
           name: dist
           path: dist/
+          if-no-files-found: error
 
   # Every release attaches two documentation tarballs so otto's docs can be
   # read inside an air gap — the stock HTML build, and a copy whose external
@@ -133,11 +166,20 @@ jobs:
           scripts/ci_drop_unused_apt_sources.sh
           uv run playwright install --with-deps chromium
 
+      # The host conformance page shows these results as a table.
+      - name: Download the measured conformance results
+        uses: actions/download-artifact@v8
+        with:
+          name: conformance-results
+          path: reports/
+
       # Same flags as the nox `docs` session's HTML build (-E fresh env, -a
       # write all, -W warnings are errors). The session's lint gates and
       # doctests are not repeated here — ci.yml already ran them on this
       # commit; this job only needs the artifact.
       - name: Build HTML docs
+        env:
+          OTTO_CONFORMANCE_RESULTS: reports/conformance-results.json
         run: uv run sphinx-build -E -a -W -b html docs/ docs/_build/html
 
       - name: Derive the offline (relative-link) copy
@@ -157,6 +199,7 @@ jobs:
         with:
           name: docs-tarballs
           path: otto-docs-*.tar.gz
+          if-no-files-found: error
 
   publish:
     name: Publish to PyPI
@@ -201,6 +244,11 @@ jobs:
         with:
           name: docs-tarballs
 
+      - name: Download the measured conformance results
+        uses: actions/download-artifact@v8
+        with:
+          name: conformance-results
+
       - name: Generate release notes with git-cliff
         uses: orhun/git-cliff-action@v4
         with:
@@ -218,4 +266,4 @@ jobs:
             --title "$TAG" \
             --notes-file RELEASE_NOTES.md \
             --verify-tag \
-            dist/*.whl dist/*.tar.gz otto-docs-*.tar.gz
+            dist/*.whl dist/*.tar.gz otto-docs-*.tar.gz conformance-results.json

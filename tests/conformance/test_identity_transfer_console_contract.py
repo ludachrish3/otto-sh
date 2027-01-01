@@ -36,11 +36,6 @@ def asked_parts(resolved: ResolvedCell, test_name: str) -> "list[str]":
     ]
 
 
-@pytest.mark.observable(
-    "over `{cell.transfer}` on a console that serves one client: put and get with user= naming "
-    "an account otto would authenticate, and one call moving several files inside that user's "
-    "as_user(), are refused, naming them, and nothing lands or comes back"
-)
 async def test_a_console_refuses_a_transfer_as_a_user_it_would_sign_in_as(
     resolved_cell: ResolvedCell, remote_scratch: Path, transfer_work: Path
 ) -> None:

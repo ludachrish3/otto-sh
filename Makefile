@@ -9,7 +9,7 @@
 # on -j.
 .NOTPARALLEL:
 
-.PHONY: help quick quick-guards gate-scope gate-tip gate-status land lock-check check-vocabulary all ci nox nox-release budget-delta nox-full nox-unit nox-integration nox-unix nox-embedded nox-hostless validate validate-python validate-ts clean-dist dev build coverage coverage-python coverage-unit coverage-integration coverage-unix coverage-embedded coverage-bed coverage-bed-unix coverage-bed-modules coverage-bed-guests coverage-hostless coverage-hostless-fold coverage-ts coverage-ts-unit docs docs-lint docs-prose docs-html docs-inventories docs-media docs-captures docs-captures-check agent-skills doctest doctest-src typecheck typecheck-python typecheck-ts lint lint-python lint-ts lint-arch check check-python check-ts format format-python format-ts schema monitor-fixtures clean changelog release release-preflight release-tag release-campaign stability stability-unit stability-cut-sweep stability-unix stability-tunnel stability-embedded console-release-bed chaos chaos-embedded repeat vm-health lab-reachability qemu-restart console-logout bed-status bed-lease bed-release bed-reap module-guests import-snapshot api-snapshot check-api-snapshot check-api-teaching api-surface-report check-breaking profile unit-outliers browsers dashboard dashboard-all dashboard-soak busybox busybox-preflight busybox-cache busybox-drift conformance conformance-bed conformance-bed-unix conformance-bed-guests shell-transcripts kmodcov kmodcov-nightly kmodcov-matrix release-kmodcov-matrix support-matrix web-install web web-dev test-ts wheel-check wheel-smoke check-api-keywords check-jsonnet-markers
+.PHONY: help quick quick-guards gate-scope gate-tip gate-status land lock-check check-vocabulary all ci nox nox-release budget-delta nox-full nox-unit nox-integration nox-unix nox-embedded nox-hostless validate validate-python validate-ts clean-dist dev build coverage coverage-python coverage-unit coverage-integration coverage-unix coverage-embedded coverage-bed coverage-bed-unix coverage-bed-modules coverage-bed-guests coverage-hostless coverage-hostless-fold coverage-ts coverage-ts-unit docs docs-lint docs-prose docs-html docs-inventories docs-media docs-captures docs-captures-check agent-skills doctest doctest-src typecheck typecheck-python typecheck-ts lint lint-python lint-ts lint-arch check check-python check-ts format format-python format-ts schema monitor-fixtures clean changelog release release-preflight release-tag release-campaign stability stability-unit stability-cut-sweep stability-unix stability-tunnel stability-embedded console-release-bed chaos chaos-embedded repeat vm-health lab-reachability qemu-restart console-logout bed-status bed-lease bed-release bed-reap module-guests import-snapshot api-snapshot check-api-snapshot check-api-teaching api-surface-report check-breaking profile unit-outliers browsers dashboard dashboard-all dashboard-soak busybox busybox-preflight busybox-cache busybox-drift conformance conformance-bed conformance-bed-unix conformance-bed-guests conformance-results shell-transcripts kmodcov kmodcov-nightly kmodcov-matrix release-kmodcov-matrix web-install web web-dev test-ts wheel-check wheel-smoke check-api-keywords check-jsonnet-markers
 
 # git-cliff's conventional-commit census decides the bump by default (see
 # scripts/release_bump.py); BUMP= only RAISES it, never lowers it. Override
@@ -481,15 +481,12 @@ LEAK_DETECT := OTTO_DETECT_ASYNCIO_LEAKS=1
 JUNIT_DIR := reports/junit
 junitxml = --junitxml=$(JUNIT_DIR)/$(1)/$(1).xml
 
-# The verify lanes' tail (conformance-bed, kmodcov): fold the run's observations
-# into a CANDIDATE copy of the committed matrix and judge it, never touching
-# schemas/. $(1) matrix path, $(2) collate module, $(3) candidate path. The
-# fold is the collate script's `--matrix PATH --write`; the downgrade rule is
-# scripts/check_matrix_downgrades.py, and $(4) its further arguments: the support
-# matrix is compared with the file at the merge base (`--against origin/main`), since a
-# landing that splits a row writes the new rows into the file itself.
-# Usage: $(call verify_matrix,M,mod,C[,ARGS])
-verify_matrix = mkdir -p $(dir $(3)) && cp $(1) $(3) && uv run python -m $(2) --matrix $(3) --write && uv run python scripts/check_matrix_downgrades.py --baseline $(1) --candidate $(3) $(4)
+# The verify lane's tail (kmodcov): fold the run's observations into a CANDIDATE copy of
+# the committed matrix and judge it, never touching schemas/. $(1) matrix path, $(2) collate
+# module, $(3) candidate path. The fold is the collate script's `--matrix PATH --write`; the
+# downgrade rule is scripts/check_matrix_downgrades.py.
+# Usage: $(call verify_matrix,M,mod,C)
+verify_matrix = mkdir -p $(dir $(3)) && cp $(1) $(3) && uv run python -m $(2) --matrix $(3) --write && uv run python scripts/check_matrix_downgrades.py --baseline $(1) --candidate $(3)
 
 # min(4, nproc): a targeted run is short; more workers only add startup cost.
 # `:=` probes nproc once, at parse (a recursive `?=` reran it at every reference); a
@@ -606,8 +603,8 @@ release-campaign: ## (Build & Release) Run every lane the default gates exclude,
 # `--deselect` would leave a test out unseen.
 #
 # A recertification's CHANGELOG commit runs with the repo's hooks off
-# (`git -c core.hooksPath=/dev/null commit`), as the matrix commits of
-# release-matrix and release-kmodcov-matrix do: it is a tooling commit the
+# (`git -c core.hooksPath=/dev/null commit`), as the matrix commit of
+# release-kmodcov-matrix does: it is a tooling commit the
 # release itself certifies. bump-my-version's commit (a new release) runs them.
 #
 # Whether to open a pull request is `release_record.py landing`: it prints
@@ -623,7 +620,7 @@ RELEASE_BED := uv run python scripts/release_bed.py
 RELEASE_BED_WAIT_S := 14400
 release: export PATH := $(VENV_BIN):$(PATH)
 release: export override PYTEST_ADDOPTS :=
-release: ## (Build & Release) The cheap stages first, so a cheap failure costs minutes, not the hour the test stages take: release-preflight (refuses main, a detached HEAD, a branch that is not main's tip, unpushed commits, untracked sources the release would read, a changed checkout, another Python than the primary and any command-line variable but BUMP=/NEW_VERSION=; clears stale run output), the pending record (release_record.py pending reads main's CI verdict on this tree once and refuses a red, running or missing run), the start of GitHub's run of the hosted bed lanes on this branch (release_bed.py start), clean-dist, clean-web-assets (the release tree's bundles are rebuilt once, through the dist rule), npm ci web/, the import-budget delta against the previous tag (budget-delta — growth stops the release unless tests/unit/import_budget/approved_growth.json approves it). Then make coverage, ALWAYS, nox-release (the canary's bed leg), the bed support matrix and otto_kmodcov toolchain proofs (release-matrix, release-kmodcov-matrix — they commit), the release campaign (every excluded lane once: stability, soak, conformance over every cell, busybox — never the chaos lanes), with a judgement of GitHub's run (release_bed.py check, never waiting) before each long stage and one that waits for its completion, bounded, after the campaign: the lab tests must be green on both beds. Then docs (built once, so it renders the matrices the release just certified), changelog, bump (no tag), wheel-check (which builds dist/) (git-cliff's conventional-commit census decides the version; BUMP=minor|major only RAISES it, never lowers it -- a lower BUMP= is refused; or NEW_VERSION=X.Y.Z[rcN] for prereleases, warned but never refused), then it certifies the head in reports/release/record.json and lands through a pull request: gate-tip, push the branch, gate-status, gh pr create (a recertification whose branch holds no commit certifies main's tip instead and opens nothing). The stages main's CI already proved on this tree (Python static checks, the first docs build, the hostless suites, the all-browser dashboard e2e, the TS gate) are not run again: the pending record reads main's verdict and scripts/release_stages.py names the evidence per leg, printing one skip line each. Runs on a release branch at main's tip, never on main. After the merge, `make release-tag` tags main's tip
+release: ## (Build & Release) The cheap stages first, so a cheap failure costs minutes, not the hour the test stages take: release-preflight (refuses main, a detached HEAD, a branch that is not main's tip, unpushed commits, untracked sources the release would read, a changed checkout, another Python than the primary and any command-line variable but BUMP=/NEW_VERSION=; clears stale run output), the pending record (release_record.py pending reads main's CI verdict on this tree once and refuses a red, running or missing run), the start of GitHub's run of the hosted bed lanes on this branch (release_bed.py start), clean-dist, clean-web-assets (the release tree's bundles are rebuilt once, through the dist rule), npm ci web/, the import-budget delta against the previous tag (budget-delta — growth stops the release unless tests/unit/import_budget/approved_growth.json approves it). Then make coverage, ALWAYS, nox-release (the canary's bed leg), the otto_kmodcov toolchain proofs (release-kmodcov-matrix — it commits), the release campaign (every excluded lane once: stability, soak, conformance over every cell, busybox — never the chaos lanes), with a judgement of GitHub's run (release_bed.py check, never waiting) before each long stage and one that waits for its completion, bounded, after the campaign: the lab tests must be green on both beds. Then docs (built once, so it renders the matrix the release just certified), changelog, bump (no tag), wheel-check (which builds dist/) (git-cliff's conventional-commit census decides the version; BUMP=minor|major only RAISES it, never lowers it -- a lower BUMP= is refused; or NEW_VERSION=X.Y.Z[rcN] for prereleases, warned but never refused), then it certifies the head in reports/release/record.json and lands through a pull request: gate-tip, push the branch, gate-status, gh pr create (a recertification whose branch holds no commit certifies main's tip instead and opens nothing). The stages main's CI already proved on this tree (Python static checks, the first docs build, the hostless suites, the all-browser dashboard e2e, the TS gate) are not run again: the pending record reads main's verdict and scripts/release_stages.py names the evidence per leg, printing one skip line each. Runs on a release branch at main's tip, never on main. After the merge, `make release-tag` tags main's tip
 	$(call bed_acquire,release)
 	@$(MAKE) release-preflight \
 		&& uv run python scripts/release_record.py pending --pid $$PPID --remote origin \
@@ -636,8 +633,6 @@ release: ## (Build & Release) The cheap stages first, so a cheap failure costs m
 		&& $(MAKE) coverage \
 		&& $(RELEASE_BED) check --remote origin \
 		&& $(LEAK_DETECT) $(MAKE) nox-release \
-		&& $(RELEASE_BED) check --remote origin \
-		&& $(MAKE) release-matrix \
 		&& $(RELEASE_BED) check --remote origin \
 		&& $(MAKE) release-kmodcov-matrix \
 		&& $(RELEASE_BED) check --remote origin \
@@ -1542,11 +1537,9 @@ conformance: ## Run the host-contract conformance suite (`conformance`-marked; e
 # VM's bed" locally, and the failure mode of getting that wrong is a CI job
 # that reaches for hardware it cannot see.
 #
-# DEV VM ONLY. This drives real hosts over a hop: Linux VMs, five BusyBox
-# guests over telnet, and Zephyr guests whose consoles serve exactly ONE
-# client. Nothing in CI runs it and nothing should — G11c's assertion that CI
-# runs "the conformance lane" is satisfied by the hermetic one above, which is
-# why this target's absence from every workflow is not a gap.
+# This drives real hosts over a hop: Linux VMs, five BusyBox guests over
+# telnet, and Zephyr guests whose consoles serve exactly ONE client. GitHub
+# runs its two halves on a bed of its own, and never this target.
 #
 # EXHAUSTIVE BY DEFAULT, which is the opposite of the hermetic lane and is a
 # deliberate difference rather than an oversight. The hermetic space is 8
@@ -1566,7 +1559,7 @@ conformance: ## Run the host-contract conformance suite (`conformance`-marked; e
 # LANE_TIMEOUT is the cap for lanes whose slowest leg is a local VM; this
 # one is not that lane.
 #
-# The item count was 284 until the support matrix's POSITIVE CONTROLS landed
+# The item count was 284 until the POSITIVE CONTROLS landed
 # beside the contracts (one per surface, parametrized over the same cells), and
 # the cap did NOT need raising with it: measured 2026-08-24 at start load 0.81,
 # the whole 565-item lane was 91.65s -- the added items are mostly one or two
@@ -1661,75 +1654,64 @@ conformance: ## Run the host-contract conformance suite (`conformance`-marked; e
 # above that run, more than the 295 s spread named above.
 CONFORMANCE_CELLS ?= all
 CONFORMANCE_BED_TIMEOUT := 4500s
-MATRIX_CANDIDATE := reports/.support-matrix-candidate.json
-# Where the suite writes its records by default. The lane empties it first: a record is named
-# by what it measured, so one an earlier tree's item left would be folded beside this run's.
-CONFORMANCE_OBSERVATIONS := reports/conformance-observations
-# A VERIFY LANE: it folds the run into $(MATRIX_CANDIDATE), judges that against
-# the committed matrix (a downgrade fails the lane) and leaves schemas/ alone;
-# `make release-matrix` copies the judged candidate over the matrix. The fold
-# STILL RUNS WHEN THE LANE IS RED: a contract that failed on a real guest is
-# exactly what the matrix should publish, and a fold that only ran after a green
-# lane could never record a `measured-broken`. The lane's own exit status
-# still wins. The lane takes the bed lease, reaps and drives the real bed:
-# do not dry-run it. THE WHOLE LANE IS NEVER A PART: it sets the part, the run id and the
-# directory EMPTY (unset, and the records go to the default directory the fold reads), so an
-# exported value cannot turn the certifying run into a partial one; CONFORMANCE_CELLS stays
-# the by-hand sampling knob, and `release-matrix` forces it to `all` and empties PYTEST_ADDOPTS.
-conformance-bed: ## Run the host-contract conformance suite against the REAL BED (dev VM only; needs the lab VMs and the Zephyr guests): the same exec/transfer/timeout contracts as `make conformance`, crossed over every (term, transfer) each bed host's menus permit. Exhaustive by default; CONFORMANCE_CELLS=N samples N cells off the session seed instead. Verifies against the committed matrix and leaves the tree clean: it folds what it measured into the candidate reports/.support-matrix-candidate.json and a downgrade fails the lane; `make release-matrix` copies the judged candidate over the matrix. The whole selection in one run; its parts are `conformance-bed-unix` and `conformance-bed-guests`, both hosted (GitHub's `bed` check runs them; the tip does not run this, the release and a run by hand do). JUnit XML lands in reports/junit/conformance-bed/.
+CONFORMANCE_RECORDS := reports/conformance-records
+CONFORMANCE_RESULTS := reports/conformance-results.json
+# THE ONE RECIPE of a bed run of the suite: the whole selection, or the part $(1)
+# (docs/contributing.md, "The parts of `conformance-bed`"). $(2) is the cell budget and $(3) what
+# goes before the command besides.
+#
+# THE PART, THE BUDGET, THE RUN AND THE DIRECTORY ARE SET HERE and not read from the caller: an
+# exported value would narrow a run that certifies. Each run writes its records into a NEW
+# directory named by its run id (mkdir, not mkdir -p, so one that exists is refused), which is
+# kept: who reads it is `scripts/conformance_results.py`.
+conformance_run = run=$$(date -u +%Y%m%dT%H%M%SZ)-$$$$; dir=$(CONFORMANCE_RECORDS)/$(or $(1),whole)-$$run; \
+	  mkdir -p $(CONFORMANCE_RECORDS) && mkdir $$dir && \
+	  OTTO_CONFORMANCE_BED=1 OTTO_CONFORMANCE_CELLS=$(2) OTTO_CONFORMANCE_PART=$(1) \
+	    OTTO_CONFORMANCE_RUN=$$run OTTO_CONFORMANCE_OBSERVATIONS=$$dir $(3) \
+	    timeout $(TIMEOUT_FLAGS) $(CONFORMANCE_BED_TIMEOUT) \
+	    uv run pytest -m "conformance" --no-cov $(call junitxml,conformance-bed$(addprefix -,$(1)))
+# THE WHOLE LANE IS NEVER A PART, and it judges its own records, also when pytest was red, which
+# the results then say; pytest's status wins. An earlier run's results go before it starts. A sample of cells (CONFORMANCE_CELLS=N) leaves out most of what is owed, so nothing
+# but pytest judges it. The lane takes the bed lease, reaps and drives the real bed: do not
+# dry-run it.
+conformance-bed: ## Run the host-contract conformance suite against the REAL BED (dev VM only; needs the lab VMs and the Zephyr guests): the same exec/transfer/timeout contracts as `make conformance`, crossed over every (term, transfer) each bed host's menus permit, then held to tests/conformance/expected.toml; what was measured is written to reports/conformance-results.json. Exhaustive by default; CONFORMANCE_CELLS=N samples N cells off the session seed instead, and then only pytest judges the run. The whole selection in one run; its parts are `conformance-bed-unix`, `conformance-bed-guests` and the judge of both, `conformance-results`, all hosted (GitHub's `bed` check runs them; the tip does not run this). JUnit XML lands in reports/junit/conformance-bed/.
 	$(call bed_acquire,conformance-bed)
 	$(call bed_reap)
 	@$(SAY) "pytest: host-contract conformance, BED venue (real lab hosts, cells=$(CONFORMANCE_CELLS))"
-	@rm -rf $(CONFORMANCE_OBSERVATIONS) $(call bed_fail)
-	@OTTO_CONFORMANCE_BED=1 OTTO_CONFORMANCE_CELLS=$(CONFORMANCE_CELLS) \
-	    OTTO_CONFORMANCE_PART= OTTO_CONFORMANCE_RUN= OTTO_CONFORMANCE_OBSERVATIONS= \
-	    timeout $(TIMEOUT_FLAGS) $(CONFORMANCE_BED_TIMEOUT) \
-	    uv run pytest -m "conformance" --no-cov $(call junitxml,conformance-bed); \
-	  lane=$$?; $(call verify_matrix,schemas/support_matrix.json,scripts.collate_support_matrix,$(MATRIX_CANDIDATE),--against origin/main); verify=$$?; \
+	@rm -f $(CONFORMANCE_RESULTS); $(call conformance_run,,$(CONFORMANCE_CELLS),); lane=$$?; \
+	  if [ "$(CONFORMANCE_CELLS)" = all ]; then \
+	    uv run python -m scripts.conformance_results judge --whole $$dir --status $$lane --commit $$(git rev-parse HEAD) --out $(CONFORMANCE_RESULTS); verify=$$?; \
+	  else echo "conformance-bed: $(CONFORMANCE_CELLS) cells are a sample, so no table is made of them"; verify=0; fi; \
 	  rc=$$lane; [ $$rc -ne 0 ] || rc=$$verify; ( exit $$rc ) $(call bed_fail)
 	$(call bed_reap)
 	$(call bed_release)
 
-# THE TWO PARTS of `conformance-bed` (#1047): the unix part is for a bed with only test1,
-# test2 and test3, and the guests part is the rest; docs/contributing.md, "The parts of
-# `conformance-bed`", says what a part owns and how it is judged. `make conformance-bed` stays
-# the whole selection in one run: the gate's lane until a part is held back, and the release's.
-#
-# THE PART, THE BUDGET, THE RUN AND AN EMPTY PYTEST_ADDOPTS ARE SET HERE and not read from the
-# caller: a part that sampled, or that an exported `-k` narrowed, would read every item it did
-# not run as lost. Each run writes into a NEW directory named by its run id (mkdir, not
-# mkdir -p, so one that exists is refused) and the judge reads only that directory. The judge
-# reads the committed matrix and writes nothing. A green judge removes the directory; a red
-# one keeps it and names it. $(1) is the part. The judge STILL RUNS WHEN THE LANE IS RED, as
-# `conformance-bed`'s fold does, and the lane's own status wins.
-CONFORMANCE_PART_DIR := reports/conformance-part-observations
-conformance_part = run=$$(date -u +%Y%m%dT%H%M%SZ)-$$$$; dir=$(CONFORMANCE_PART_DIR)/$(1)-$$run; \
-	  mkdir -p $(CONFORMANCE_PART_DIR) && mkdir $$dir && \
-	  OTTO_CONFORMANCE_BED=1 OTTO_CONFORMANCE_CELLS=all OTTO_CONFORMANCE_PART=$(1) \
-	    OTTO_CONFORMANCE_RUN=$$run OTTO_CONFORMANCE_OBSERVATIONS=$$dir PYTEST_ADDOPTS= \
-	    timeout $(TIMEOUT_FLAGS) $(CONFORMANCE_BED_TIMEOUT) \
-	    uv run pytest -m "conformance" --no-cov $(call junitxml,conformance-bed-$(1)); \
-	  lane=$$?; \
-	  uv run python -m scripts.collate_support_matrix --records $$dir --part $(1) --run-id $$run; verify=$$?; \
-	  rc=$$lane; [ $$rc -ne 0 ] || rc=$$verify; \
-	  if [ $$rc -eq 0 ]; then rm -rf $$dir; else echo "conformance-bed-$(1): run $$run is red; its records are kept in $$dir"; fi; \
-	  ( exit $$rc )
-
-conformance-bed-unix: ## The unix part of `conformance-bed` (#1047): the items of test1, test2 and test3 (cells, the containers on them, their netcat cells, and the controls and the test2 opener witness that have no cell), which a bed with only those hosts serves (BED_LABS=unix). Exhaustive whatever CONFORMANCE_CELLS says. Judged on its own against the committed matrix, read-only (docs/contributing.md, The parts of conformance-bed). Hosted: GitHub's `bed` check runs it; a local run needs lab VMs. JUnit XML lands in reports/junit/conformance-bed-unix/.
+# THE PARTS of `conformance-bed` (#1047): the unix part is for a bed with only test1, test2 and
+# test3, and the guests part is the rest. Each is exhaustive, with an empty PYTEST_ADDOPTS: an
+# exported `-k` would lose items. A part is judged by pytest alone; `conformance-results` holds
+# the records of both to the expected results, on a machine with no bed.
+conformance-bed-unix: ## The unix part of `conformance-bed` (#1047): the items of test1, test2 and test3 (cells, the containers on them, their netcat cells, and the controls and the test2 opener witness that have no cell), which a bed with only those hosts serves (BED_LABS=unix). Exhaustive whatever CONFORMANCE_CELLS says. Its records are judged with the other part's, by `conformance-results` (docs/contributing.md, The parts of conformance-bed). Hosted: GitHub's `bed` check runs it; a local run needs lab VMs. JUnit XML lands in reports/junit/conformance-bed-unix/.
 	$(call bed_acquire_lab,conformance-bed-unix,unix)
 	$(call bed_reap)
 	@$(SAY) "pytest: host-contract conformance, BED venue, the unix part (real lab hosts)"
-	@$(call conformance_part,unix) $(call bed_fail)
+	@$(call conformance_run,unix,all,PYTEST_ADDOPTS=) $(call bed_fail)
 	$(call bed_reap)
 	$(call bed_release)
 
-conformance-bed-guests: ## The guests part of `conformance-bed` (#1047): every other item (the Zephyr boards, the BusyBox guests, test4 and ubu2404, the netcat cells of those, and the BusyBox opener witness), which a view holding the unix, busybox, embedded and chaos labs serves. Exhaustive whatever CONFORMANCE_CELLS says. Judged on its own against the committed matrix, read-only (docs/contributing.md, The parts of conformance-bed). Hosted: GitHub's `bed` check runs it; a local run needs lab VMs. JUnit XML lands in reports/junit/conformance-bed-guests/.
+conformance-bed-guests: ## The guests part of `conformance-bed` (#1047): every other item (the Zephyr boards, the BusyBox guests, test4 and ubu2404, the netcat cells of those, and the BusyBox opener witness), which a view holding the unix, busybox, embedded and chaos labs serves. Exhaustive whatever CONFORMANCE_CELLS says. Its records are judged with the other part's, by `conformance-results` (docs/contributing.md, The parts of conformance-bed). Hosted: GitHub's `bed` check runs it; a local run needs lab VMs. JUnit XML lands in reports/junit/conformance-bed-guests/.
 	$(call bed_acquire_lab,conformance-bed-guests,$(GUESTS_LABS))
 	$(call bed_reap)
 	@$(SAY) "pytest: host-contract conformance, BED venue, the guests part (real lab hosts)"
-	@$(call conformance_part,guests) $(call bed_fail)
+	@$(call conformance_run,guests,all,PYTEST_ADDOPTS=) $(call bed_fail)
 	$(call bed_reap)
 	$(call bed_release)
+
+# Each half's records as its job kept them, one directory for each attempt, under
+# $(CONFORMANCE_RECORDS): the judge takes of each half its last green attempt.
+CONFORMANCE_COPY ?= 1
+conformance-results: ## Hold the records both parts of `conformance-bed` left to tests/conformance/expected.toml and write reports/conformance-results.json: the third part, which needs no bed. GitHub's `bed` check runs it after the other two, on the records it downloads into reports/conformance-records/. By hand, `make conformance-bed` judges its own run.
+	@$(SAY) "conformance: the measured results against the expected ones"
+	@uv run python -m scripts.conformance_results judge --records $(CONFORMANCE_RECORDS) --commit $$(git rev-parse HEAD) --copy $(CONFORMANCE_COPY) --out $(CONFORMANCE_RESULTS)
 
 shell-transcripts: ## Record the raw buffer every bed Zephyr guest, one BusyBox cell (it runs the bash frame) and test1's bash (run and pooled exec) send back per framed command, into tests/unit/host/shell_transcripts/ (dev VM only; holds the bed lease; restarts no guest).
 	$(call bed_acquire,shell-transcripts)
@@ -1750,8 +1732,7 @@ shell-transcripts: ## Record the raw buffer every bed Zephyr guest, one BusyBox 
 # kernel set (scripts/provision_kmodcov_kernels.sh; docker with the
 # qemu-x86_64 binfmt) for the per-kernel build columns. A compiler or tree
 # that is missing FAILS the lane naming it; nothing skips, so a green here
-# is one a release can trust. `make release` invokes this target right after
-# `release-matrix` (both need the bed; make stages are sequential).
+# is one a release can trust. `make release` invokes this target.
 # `not kmodcov` rides every other selector in this file and noxfile.py —
 # tests/unit/test_tier_marker_invariants.py's G12 family pins all of it.
 #
@@ -1786,7 +1767,7 @@ KMODCOV_STAGE_TREES ?= 1
 # KMODCOV_GUEST_CELLS and KMODCOV_METHOD_GUESTS select a subset.
 KMODCOV_TIMEOUT := 9600s
 KMODCOV_MATRIX_CANDIDATE := reports/.kmodcov-matrix-candidate.json
-# A VERIFY LANE, like `conformance-bed`: it folds into
+# A VERIFY LANE: it folds into
 # $(KMODCOV_MATRIX_CANDIDATE), judges that against the committed matrix (a
 # downgrade fails the lane), leaves schemas/ alone, and folds even when the
 # lane is red (the lane's own exit status still wins);
@@ -1855,77 +1836,6 @@ release-kmodcov-matrix: ## (Build & Release) Run the kmodcov lane, which refuses
 	    && git -c core.hooksPath=/dev/null commit -q -m "chore(matrix): re-measure the kmodcov matrix" \
 	    && $(SAY) "release: committed a refreshed kmodcov matrix"; \
 	  fi $(call bed_fail)
-	$(call bed_release)
-
-# The collate step -- spec §5's fold of a run's observation records into the
-# committed matrix. THE ONLY WRITER OF A `measured-*` VERDICT.
-#
-# HUNG OFF `conformance-bed` AND NOT `conformance`, which is a deliberate
-# departure from this item's plan ("wire it to the end of `make conformance`")
-# and from the wording nightly.yml still carries. The reason is the BED-ONLY
-# ruling of 2026-08-24: the matrix's profile axis is built from the bed labs'
-# 16 elements, and the hermetic venue's cells (`local`, `loopback`, the five
-# BusyBox artifacts) have no lab entry at all -- `axes_for('local')` raises --
-# so a hermetic record names an element no column holds and the collator
-# DISCARDS it. Wired to `make conformance`, this step would print a 48-record
-# discard on every run, change nothing, and do it inside CI's nightly
-# `conformance-hermetic` job -- implying to anyone reading the workflow that CI
-# collates the matrix. It does not, and it cannot: CI has no lab.
-#
-# THIS TARGET IS ONLY THE BY-HAND FOLD, to accept a measured change in a commit
-# of your own. `conformance-bed` folds into a candidate instead (that fold runs
-# even when the lane is red, and the downgrade check lives on that lane's tail),
-# so this one is not part of any lane.
-#
-# NEVER COMMITS, and neither does CI. `--write` edits the file and stops, and no
-# workflow invokes this target (`tests/unit/test_support_matrix.py` checks every
-# workflow for it). Run this bare to see what a run WOULD change without
-# touching the artifact:
-#     uv run python -m scripts.collate_support_matrix
-support-matrix: ## Fold the conformance run's observation records into schemas/support_matrix.json (the ONLY writer of a `measured-*` verdict). Reads reports/conformance-observations/, discards every non-bed record loudly, never downgrades a cell no run drew, and never commits. The by-hand fold, to accept a measured change in a commit of your own.
-	@$(SAY) "collate: folding the bed run's observations into schemas/support_matrix.json"
-	@uv run python -m scripts.collate_support_matrix --write
-
-# The release's re-measure stage (Chris, 2026-08-25). `make release` is the only
-# place the matrix CAN be refreshed: the collate step needs the bed, and the bed
-# is reachable only from this dev VM. Every one of CI's jobs is `ubuntu-latest`
-# and none is self-hosted, so a nightly refresh is not an option -- the release
-# is not merely a convenient cadence, it is the only one available.
-#
-# THIS COMMITS, and it is the only thing in this file that does.
-# `scripts/collate_support_matrix.py` still cannot: it holds no version-control
-# vocabulary at all and a guard keeps it that way. What commits is this target,
-# and only after `conformance-bed` has judged its candidate with
-# `scripts/check_matrix_downgrades.py`: this target copies THAT judged candidate
-# over the matrix. A new `measured-broken`, or a lost `measured-ok`, fails the
-# lane and stops the release: that is either a regression that must not ship or
-# a gap worth recording on purpose, and neither should ride into a release
-# unread. The person spec §5 puts in front of every verdict is still there; they
-# are now called only when the answer matters.
-#
-# ITS OWN COMMIT rather than riding the version bump, so the measurement diff is
-# reviewable on its own terms and revertable without touching the version.
-#
-# RUNS BEFORE `docs` in the release, and that ordering is load-bearing:
-# `SPHINX_SRCS` lists `schemas/support_matrix.json`, so `make docs` renders the
-# support-matrix page from it. Re-measuring afterwards would publish a page that
-# disagrees with the artifact committed in the same release
-# (`tests/unit/test_support_matrix.py` pins the order).
-#
-# HOOKS ARE OFF for this one commit. A release runs on a terminal, and
-# `make` wrote this commit's whole message, so no hook has anything to ask or
-# add; turning them off keeps the commit non-interactive whatever
-# `.githooks/` grows to prompt for next.
-#
-# IDEMPOTENT: run it by hand, review, commit, and the release's stage finds
-# nothing to do. If the release aborts later, this commit stays -- it is a true
-# statement about the bed either way.
-release-matrix: ## (Build & Release) Run the conformance-bed lane, which refuses a downgrade, then copy the lane's judged candidate over schemas/support_matrix.json and commit it; `as_of` is the date the cell was last measured; since only the release's matrix stages write a matrix on their own, that is normally the release that certified it (a by-hand fold or edit re-dates it in its own commit). The release's matrix stage; needs the lab VMs (dev VM only).
-	$(call bed_acquire,release-matrix)
-	@$(SAY) "release: certifying the bed support matrix"
-	@$(MAKE) --no-print-directory conformance-bed CONFORMANCE_CELLS=all PYTEST_ADDOPTS= $(call bed_fail)
-	@cp $(MATRIX_CANDIDATE) schemas/support_matrix.json $(call bed_fail)
-	@if git diff --quiet -- schemas/support_matrix.json; then 	    $(SAY) "release: the support matrix was already current"; 	  else 	    git add schemas/support_matrix.json 	    && git -c core.hooksPath=/dev/null commit -q -m "chore(matrix): re-measure the bed support matrix" 	    && $(SAY) "release: committed a refreshed support matrix"; 	  fi $(call bed_fail)
 	$(call bed_release)
 
 # Soak/stability + repeat targets disable coverage (--no-cov, overriding the
@@ -2464,9 +2374,9 @@ land: ## (Quality) The landing in one command, from a feature branch: gate-tip, 
 
 # ═══ Docs ═══════════════════════════════════════════════════════════════════
 
-# schemas/support_matrix.json and its renderer are docs inputs like any page:
-# docs/architecture/support-matrix.md is rendered from them at builder-inited, so a
-# re-collated matrix has to re-trigger the build the same way editing a page does.
+# tests/conformance/expected.toml and its renderer are docs inputs like any page:
+# docs/architecture/support-matrix.md is rendered from them at builder-inited, so an edit
+# has to re-trigger the build the same way editing a page does.
 # The same renderer writes the command contract pages from the conformance
 # contracts' `entries` markers, so tests/conformance/*.py are inputs too.
 # schemas/kmodcov_matrix.json and its renderer are the same shape, for the
@@ -2496,7 +2406,6 @@ SPHINX_SRCS :=  docs/conf.py                        \
                 src/otto/kmodcov/kmodcov.h          \
                 src/otto/kmodcov/consumer.mk        \
                 src/otto/templating/otto.libsonnet  \
-                schemas/support_matrix.json         \
                 scripts/render_support_matrix.py    \
                 $(shell find tests/conformance -name '*.py') \
                 tests/conformance/expected.toml     \

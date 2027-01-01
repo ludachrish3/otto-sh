@@ -15,8 +15,8 @@ code, output and timeout mean on each kind of host is
 The kinds of host do not all answer the four verbs the same way. A serial
 console has no second user to become; a container has no credentials for one;
 a unix box has both. Each row below is what that family's host class
-**declares** in its `capabilities` object. What a run **measured** against
-real hardware, cell by cell, is in {doc}`../../architecture/support-matrix`.
+**declares** in its `capabilities` object. What is expected of each kind of host,
+and what a release measured, is in {doc}`../../architecture/support-matrix`.
 Whether `--user` works on your kind of host, and how otto becomes that user, is in
 {doc}`users`: what otto did when run against simulated hosts, not yet measured on a
 real one.

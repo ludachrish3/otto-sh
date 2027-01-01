@@ -117,15 +117,6 @@ def applicable_cell(resolved: ResolvedCell) -> bool:
 
 
 @pytest.mark.entries("run", "exec")
-@pytest.mark.observable(
-    "CommandResult.timed_out, .status, .retcode and .exit_code for "
-    "`{words.long_running_command}` ({words.long_running_seconds}s) run under a shorter "
-    "budget, then (off `run`) `timed_out` of `{words.detached_long_running_command}`, and "
-    "whether the process a witnessed `{words.long_running_command}` recorded (its pid and "
-    "start time) is still running once the call returned, read off the route under test (on "
-    "a console, by the same session after the stop), and whether the SAME session still "
-    "answers `{words.single_line_command}` afterwards"
-)
 async def test_a_command_exceeding_its_budget_fails_the_documented_way(
     resolved_cell: ResolvedCell,
 ) -> None:

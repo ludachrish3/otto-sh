@@ -36,6 +36,7 @@ def _job(
     started: bool = True,
     prefix: str = "",
     url: "str | None" = None,
+    attempt: int = 1,
 ) -> dict:
     """One job of a run, as ``gh api .../jobs`` lists it; *step* is its ``Run the lane`` result."""
     steps = [{"name": "Set up job", "status": "completed", "conclusion": "success"}]
@@ -52,6 +53,7 @@ def _job(
         "name": f"{prefix}{lane} (copy {copy})",
         "status": status,
         "conclusion": conclusion,
+        "run_attempt": attempt,
         "html_url": url or f"{RUN_URL}/job/{lane}-{copy}",
         "steps": steps,
     }
@@ -157,7 +159,7 @@ def repo(tmp_path: Path) -> TmpGitRepo:
         '[tool.bumpversion]\ncurrent_version = "0.18.1"\n'
         '[tool.pytest.ini_options]\ntestpaths = ["tests"]\n',
     )
-    scratch.write("schemas/support_matrix.json", "{}")
+    scratch.write("schemas/kmodcov_matrix.json", "{}")
     scratch.write("schemas/kmodcov_matrix.json", "{}")
     scratch.write("tests/test_a.py", "")
     scratch.write("web/src/a.ts", "")
@@ -178,13 +180,17 @@ def _pending(repo: TmpGitRepo, *, bed_run: "str | None" = None) -> str:
     return head
 
 
+_KEPT = '{"id": 7, "expired": false}'
+"""The artifact of the measured results, as GitHub lists it."""
+
+
 class _Api:
     """A scripted ``gh api``: each endpoint (a substring) has a queue of answers; the last repeats.
 
     An answer that is an exception is raised. ``reads`` counts the calls.
     """
 
-    def __init__(self, run: "list[object]", jobs: "list[object]") -> None:
+    def __init__(self, run: "list[object]", jobs: "list[object]", results: object = _KEPT) -> None:
         """*run* has one entry per READ of the run: a read asks for the run twice (before and
         after the jobs), so an entry is answered twice, or is a pair for two different answers,
         or an exception that ends the read at its first question."""
@@ -196,7 +202,7 @@ class _Api:
                 asked.append(entry)
             else:
                 asked += [entry, entry]
-        self.queues = {"/jobs?": list(jobs), "/runs/99": asked}
+        self.queues = {"/jobs?": list(jobs), "/artifacts?": [results], "/runs/99": asked}
         self.reads: "list[str]" = []
 
     def __call__(self, endpoint: str, jq: "str | None" = None, *, paginate: bool = False) -> str:
@@ -394,7 +400,7 @@ def test_check_stops_at_once_on_a_checkout_that_is_not_the_code_github_tests(
 
 def test_a_matrix_commit_does_not_stop_a_check(repo: TmpGitRepo) -> None:
     head = _pending(repo, bed_run="99")
-    repo.write("schemas/support_matrix.json", '{"a": 1}')
+    repo.write("schemas/kmodcov_matrix.json", '{"a": 1}')
     repo.commit("matrix")
     api = _Api([_run_answer(head, status="in_progress")], [_jobs_answer([])])
     assert _main(repo, "check", api=api) == 0
@@ -435,7 +441,7 @@ def test_wait_says_what_it_waits_for_and_again_only_when_that_changes(
 def test_the_step_that_counts_is_the_one_each_lane_job_of_the_workflow_has() -> None:
     jobs = yaml.safe_load((CHECKOUT_ROOT / ".github/workflows/bed.yml").read_text())["jobs"]
     lanes = [job for job in jobs.values() if "matrix.record.lane" in str(job.get("name"))]
-    assert len(lanes) == 2
+    assert len(lanes) == 3
     for job in lanes:
         assert [s.get("name") for s in job["steps"]].count(rb.LANE_STEP) == 1
 
@@ -610,9 +616,8 @@ def _green_api(head: str) -> _Api:
     return _Api([_run_answer(head)], [_jobs_answer(_every_lane())])
 
 
-def test_the_two_matrix_files_may_differ_from_the_trusted_commit(repo: TmpGitRepo) -> None:
+def test_the_matrix_file_may_differ_from_the_trusted_commit(repo: TmpGitRepo) -> None:
     head = _pending(repo, bed_run="99")
-    repo.write("schemas/support_matrix.json", '{"a": 1}')
     repo.write("schemas/kmodcov_matrix.json", '{"b": 1}')
     repo.commit("matrix")
     assert _wait(repo, _green_api(head)) == 0
@@ -622,7 +627,7 @@ def test_a_third_committed_file_after_the_trusted_commit_is_refused(
     repo: TmpGitRepo, capsys: pytest.CaptureFixture[str]
 ) -> None:
     head = _pending(repo, bed_run="99")
-    repo.write("schemas/support_matrix.json", '{"a": 1}')
+    repo.write("schemas/kmodcov_matrix.json", '{"a": 1}')
     repo.write("scripts/other.py", "x = 1\n")
     repo.commit("more")
     assert _wait(repo, _green_api(head)) == 1
@@ -634,7 +639,7 @@ def test_a_trusted_commit_that_is_not_an_ancestor_of_head_is_refused(
 ) -> None:
     head = _pending(repo, bed_run="99")
     repo.git("checkout", "-q", "--orphan", "other")
-    repo.write("schemas/support_matrix.json", "{}")
+    repo.write("schemas/kmodcov_matrix.json", "{}")
     repo.commit("unrelated")
     assert _wait(repo, _green_api(head)) == 1
     assert "ancestor" in capsys.readouterr().err
@@ -688,7 +693,7 @@ def test_no_verb_calls_the_real_gh(repo: TmpGitRepo, monkeypatch: pytest.MonkeyP
 
 def test_a_green_wait_writes_the_judged_head_into_the_record(repo: TmpGitRepo) -> None:
     head = _pending(repo, bed_run="99")
-    repo.write("schemas/support_matrix.json", '{"a": 1}')
+    repo.write("schemas/kmodcov_matrix.json", '{"a": 1}')
     repo.commit("matrix")
     judged = repo.git("rev-parse", "HEAD").strip()
     assert judged != head
@@ -697,6 +702,43 @@ def test_a_green_wait_writes_the_judged_head_into_the_record(repo: TmpGitRepo) -
     assert record is not None
     assert record.bed_head == judged
     assert record.bed_run == "99"
+
+
+def test_a_green_wait_writes_the_results_of_the_last_green_job_of_copy_1(repo: TmpGitRepo) -> None:
+    head = _pending(repo, bed_run="99")
+    lane = hosted.job_name(rb.RESULTS_LANE)
+    jobs = [*_every_lane(), _job(lane, attempt=3), _job(lane, attempt=4, copy=2)]
+    api = _Api([_run_answer(head, attempt=4)], [_jobs_answer(jobs)])
+    assert _wait(repo, api) == 0
+    record = rr.read(repo.root)
+    assert record is not None
+    assert record.bed_results == "7"
+    (asked,) = (one for one in api.reads if "/artifacts?" in one)
+    assert asked.endswith("?name=conformance-results-copy1-attempt3-success")
+
+
+@pytest.mark.parametrize("kept", ["", '{"id": 7, "expired": true}'], ids=["none", "expired"])
+def test_a_green_run_without_its_measured_results_is_no_judgement(
+    repo: TmpGitRepo, kept: str, capsys: pytest.CaptureFixture[str]
+) -> None:
+    head = _pending(repo, bed_run="99")
+    api = _Api([_run_answer(head)], [_jobs_answer(_every_lane())], kept)
+    assert _wait(repo, api) == 1
+    assert "no artifact with what it measured" in capsys.readouterr().err
+    record = rr.read(repo.root)
+    assert record is not None
+    assert (record.bed_head, record.bed_results) == (None, None)
+
+
+def test_a_rerun_that_starts_while_the_results_are_looked_up_ends_nothing(repo: TmpGitRepo) -> None:
+    head = _pending(repo, bed_run="99")
+    rerun = _run_answer(head, status="in_progress", attempt=2)
+    api = _Api([(_run_answer(head), rerun)], [_jobs_answer(_every_lane())])
+    assert _wait(repo, api, timeout="0") == 1
+    assert any("/artifacts?" in one for one in api.reads)
+    record = rr.read(repo.root)
+    assert record is not None
+    assert (record.bed_head, record.bed_results) == (None, None)
 
 
 def test_a_wait_that_stops_writes_no_judged_head(repo: TmpGitRepo) -> None:
@@ -724,7 +766,7 @@ def test_an_untracked_file_under_a_root_the_release_reads_is_refused_at_the_end(
     assert "web/src/x.test.ts" in capsys.readouterr().err
 
 
-# schemas/ is not here: the project ignores everything in it but the four committed files.
+# schemas/ is not here: the project ignores everything in it but the two committed files.
 @pytest.mark.parametrize("root", ["docs", "src", "tests"])
 def test_an_untracked_file_under_each_root_the_preflight_names_is_refused_at_the_end(
     repo: TmpGitRepo, root: str, capsys: pytest.CaptureFixture[str]
@@ -831,7 +873,7 @@ def test_a_head_that_moves_while_wait_checks_is_refused_and_not_judged(
     real = rb.checkout_refusals
 
     def move_head(repo_path: Path) -> "list[str]":
-        repo.write("schemas/support_matrix.json", '{"moved": 1}')
+        repo.write("schemas/kmodcov_matrix.json", '{"moved": 1}')
         repo.commit("a commit while wait looks at the checkout")
         return real(repo_path)
 

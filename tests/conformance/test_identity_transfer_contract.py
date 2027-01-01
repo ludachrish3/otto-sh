@@ -1602,28 +1602,6 @@ async def ask_access_account(asker: Asker, part: "Callable[[str], Any]") -> None
 
 
 @pytest.mark.legs("proxied", "chained", "own-credential")
-@pytest.mark.observable(
-    "over `{cell.transfer}`, for each user the cell reaches by name and for root where the "
-    "login may elevate: put(user=) lands a file owned by that user, byte for byte, in a "
-    "directory only they may write; a put by a user other than root onto a file another "
-    "account owns and the user may write keeps its owner and mode; a put into a directory "
-    "or onto a file the user may not write fails for permission, changes nothing, and "
-    "lands once the place is opened up; "
-    "get(user=) fetches a file only that user may read, byte for byte, and is refused a file "
-    "another account owns, writing nothing locally, until it is opened up. Root reaches a "
-    "directory and a file only root may. A user declared as a login the server "
-    "refuses is denied by name, nothing is moved, and the command after each answers the "
-    "login. The login's own put onto another account's file keeps its owner where the login "
-    "may write it and fails where it may not, and where no user named is asked a denial "
-    "over the carrier's own "
-    "route, the login's put into "
-    "another account's directory and get of its file fail for permission; on each leg, "
-    "a put and a get naming no user are the leg's login's, also where the transfer signs in "
-    "with a credential of another account, and on the proxied and own-credential legs each "
-    "user named is that user; and inside as_user(), for each user with a login of their own, "
-    "every file of a put of several is that user's and every file of a get of several "
-    "comes back, byte for byte"
-)
 async def test_a_transfer_runs_as_the_user_it_names(
     resolved_cell: ResolvedCell, remote_scratch: Path, transfer_work: Path
 ) -> None:

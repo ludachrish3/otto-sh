@@ -42,8 +42,7 @@ dependent while a ``pytestmark`` is attached at item construction and so is not
 NOT one about a stamp in this tree.
 """
 
-from collections.abc import Callable, Iterator, Mapping, Sequence
-from functools import partial
+from collections.abc import Iterator, Mapping, Sequence
 from pathlib import Path
 
 import pytest
@@ -63,7 +62,6 @@ from tests.conformance._console_safety import (
     unhonored_console_lock,
 )
 from tests.conformance._controls import FRAME_LEAK_EXPECTED_MARK
-from tests.conformance._evidence import manifest_header, planned_entry, write_manifest
 from tests.conformance._framing import (
     PERSON_PLACES,
     Finding,
@@ -74,26 +72,21 @@ from tests.conformance._framing import (
     take_value_findings,
 )
 from tests.conformance._mints import ids_before, mint_mark, watch_mints
-from tests.conformance._obligations import excluded
-from tests.conformance._observable import note_observable as _note_observable
 from tests.conformance._observation import (
-    FRAME_EXPECTED,
-    FRAME_LEAKED,
-    FRAME_MISSING,
-    OBSERVATION,
+    CLEAN,
+    EXPECTED,
+    LEAKED,
+    MISSING,
+    UNASKED,
     contract_of,
-    observations_dir,
-    run_id,
 )
 from tests.conformance._recording import (
+    CLEANUP_RAISED,
+    FRAME_VERDICT,
     behaviour_of,
-    domain_exclusion_records,
-    note_domain_exclusions,
     phase_reports,
-    planned_record,
     record_phase,
     refuse_mixed_selection,
-    write_domain_exclusions,
 )
 from tests.conformance._resolved import ResolvedCell
 from tests.conformance._sample import cell_label, draw, log_draw, root_seed
@@ -354,24 +347,6 @@ def pytest_generate_tests(metafunc):
     applies = getattr(metafunc.module, _DOMAIN_HOOK, None)
     if applies is not None:
         within = [resolved for resolved in drawn if applies(resolved)]
-        # The complement, remembered before it disappears. An excluded cell
-        # generates no item, so `pytest_runtest_makereport` can never see it --
-        # and the matrix's `not_observable` list has no other source. See
-        # `tests/conformance/_recording.py`.
-        # Once per key the contract cannot be asked at, and never for a cell its own draw
-        # left out (`_obligations.excluded`).
-        # Only the ones this run's part owns: the other part writes its own, and an
-        # empty domain below is still judged over the whole draw.
-        part = _part_of_run()
-        note_domain_exclusions(
-            metafunc.config,
-            metafunc.definition.nodeid,
-            excluded(
-                metafunc.definition.nodeid,
-                metafunc.module,
-                [cell for cell in drawn if part is None or part_of_cell(cell) == part],
-            ),
-        )
         if not within:
             raise RuntimeError(
                 f"{metafunc.module.__name__} declares an applicable domain that none of "
@@ -500,45 +475,9 @@ def pytest_collection_finish(session):
     """Refuse a selection that would let another suite's sweep remove a live container.
 
     Read here, not in ``pytest_collection_modifyitems``, because this is the
-    list left after ``-m`` and ``-k`` have deselected. Then, for a run with an id, say
-    which records it will leave (:func:`_write_run_manifest`).
+    list left after ``-m`` and ``-k`` have deselected.
     """
     refuse_mixed_selection(session.items)
-    _write_run_manifest(session)
-
-
-def _write_run_manifest(session) -> None:
-    """Write the list of records this run owes, before its first test, when it has an id.
-
-    One entry per selected item that leaves a record (:func:`planned_record`, the same
-    decision :func:`~tests.conformance._recording.record_phase` writes by), then one per
-    drawn cell a contract excluded, for each contract with a selected observation item and
-    only for the cells this run's part owns: the rule :func:`write_domain_exclusions` writes
-    by (the list and its check are `tests/conformance/_evidence.py`). Nothing is written for a
-    session that selected nothing, which is an xdist controller's.
-    """
-    run = run_id()
-    if run is None or not session.items:
-        return
-    venue = current_venue()
-    plan: "list[dict]" = []
-    judged: "set[str]" = set()
-    for item in session.items:
-        resolved = _cell_under_test(item)
-        if resolved is None:
-            continue
-        record = planned_record(item, resolved, venue)
-        if record is None:
-            continue
-        plan.append(planned_entry(record))
-        if record["kind"] == OBSERVATION:
-            judged.add(record["contract"])
-    plan += [
-        planned_entry(record) for record in domain_exclusion_records(session.config, venue, judged)
-    ]
-    if plan:
-        header = manifest_header(run=run, part=_part_of_run(), venue=venue)
-        write_manifest(observations_dir(), header, plan)
 
 
 def _cell_under_test(node) -> "ResolvedCell | None":
@@ -815,19 +754,6 @@ def frame_expectation(item: pytest.Item) -> "str | KnownLeak | None":
     return marker.args[0]
 
 
-def _fail_teardown(report: pytest.TestReport, text: str, verdict: str, *, own: bool) -> None:
-    """Make *report* failed with *text*, keeping the text of a failure of its own (*own*)."""
-    if own and report.longrepr is not None:
-        text = f"{report.longreprtext}\n\n{text}"
-    report.outcome = "failed"
-    report.longrepr = text
-    # A failed report that keeps `wasxfail` is not counted as a failure by the
-    # session, which would then exit 0.
-    if hasattr(report, "wasxfail"):
-        del report.wasxfail
-    report.frame_verdict = verdict  # type: ignore[attr-defined]
-
-
 def _body_ran(item: pytest.Item) -> bool:
     """Whether *item*'s call phase ran its body: it reported, and was not skipped by a skip."""
     call = phase_reports(item).get("call")
@@ -864,64 +790,34 @@ def _lines(found: "list[Finding]") -> str:
     return "\n".join(f"  {finding.line}" for finding in found)
 
 
-def deliver_frame_verdict(
-    item: pytest.Item, report: pytest.TestReport, call: "pytest.CallInfo[None]"
-) -> None:
-    """Turn *item*'s captured frame findings into its teardown report's outcome.
+def frame_verdict(item: pytest.Item, found: "list[Finding]") -> "tuple[str, list[str]]":
+    """What *item*'s frame check says, in a record's words (``_observation.py``), and the text of
+    each thing wrong.
 
-    Called on the report pytest has already settled, ``xfail`` included, so
-    nothing after it can absorb the verdict. The findings are the sinks', the
-    item's values' and its child processes' together (:func:`_frame_capture`),
-    so a leak that reached only a value or a child's terminal fails the item
+    The findings are the sinks', the item's values' and its child processes' together
+    (:func:`_frame_capture`), so a leak that reached only a value or a child's terminal counts
     whatever the body did:
 
-    - frame text of a session opened before the item: failed, whatever is
-      expected;
-    - no expectation and no finding: the report is untouched;
-    - no expectation and a finding: failed with the findings, whatever marks
-      the item carries (a strict ``xfail`` on the body does not cover it);
+    - frame text of a session opened before the item is a leak, whatever is expected;
     - an expectation covers only itself: a finding a module's
-      :class:`~tests.conformance._sinks.KnownLeak` does not cover, or of a
-      marker a control did not declare, fails the item as a leak;
-    - a module's known leak found, and nothing else: an expected failure, as
-      pytest writes one (``skipped`` with ``wasxfail``), unless teardown
-      raised on its own;
-    - an expectation and nothing it covers, once the body ran: failed,
-      because the expectation is strict;
-    - a control's own marker missing from one of the places it declared
-      (every place a person reads, unless it named others): failed, naming
-      the places (:func:`frame_places_missing`), because a control proves
-      every such place can see the frame, not one of them;
-    - a control's own marker in every declared place, and nothing else: the report is
-      untouched, so the control passes. Its leak is the control's own
-      assertion holding, not a defect, and the collator counts only a
-      control that passed as backing a cell.
-
-    A teardown that raised on its own keeps its exception text, before the
-    findings. The verdict is also left on the report as ``frame_verdict``,
-    which ``_observation.outcome_of`` reads to file a leak as a failure of the
-    contract rather than an error of the run. An item that was never captured
-    (its setup failed before the capture began) has nothing to deliver.
+      :class:`~tests.conformance._sinks.KnownLeak` does not cover, or of a marker a control did
+      not declare, is a leak;
+    - an expectation is strict: nothing it covers, once the body ran, is an error, and so is a
+      control's own marker that misses one of the places it declared (every place a person
+      reads, unless it named others): a control proves every such place can see the frame
+      (:func:`frame_places_missing`);
+    - a control's own marker in every declared place, and nothing else, is clean: its leak is the
+      control's own assertion holding, not a defect.
     """
-    if report.when != "teardown":
-        return
-    found = item.stash.get(FRAME_LEAKS, None)
-    if found is None:
-        return
-    own = call.excinfo is not None or report.failed
-    held = item.stash[_FRAME_HELD]
-    if held:
+    wrong = []
+    if held := item.stash[_FRAME_HELD]:
         lines = "\n".join(f"  {line}" for line in held)
-        text = f"frame text of a session opened outside this item's capture:\n{lines}"
-        _fail_teardown(report, text, FRAME_LEAKED, own=own)
-        own = True
+        wrong.append(f"frame text of a session opened outside this item's capture:\n{lines}")
     expected = item.stash[_FRAME_REASON]
     if expected is None:
         if found:
-            _fail_teardown(
-                report, f"frame text reached a person:\n{_lines(found)}", FRAME_LEAKED, own=own
-            )
-        return
+            wrong.append(f"frame text reached a person:\n{_lines(found)}")
+        return (LEAKED if wrong else CLEAN), wrong
     control = isinstance(expected, str)
     reason = expected if control else expected.reason
     injected = item.stash[_FRAME_INJECTED]
@@ -933,86 +829,91 @@ def deliver_frame_verdict(
     unexpected = [finding for finding in found if not is_expected(finding)]
     if unexpected:
         head = "frame text the control did not inject" if control else "frame text reached a person"
-        _fail_teardown(report, f"{head}:\n{_lines(unexpected)}", FRAME_LEAKED, own=own)
-        own = True
+        wrong.append(f"{head}:\n{_lines(unexpected)}")
+    settled = LEAKED if wrong else CLEAN if control else EXPECTED
     if not covered:
-        if _body_ran(item) and not unexpected:
+        if not _body_ran(item):
+            return (settled if wrong else UNASKED), wrong
+        if not unexpected:
             text = f"expected a frame leak ({reason}) and found none"
             if control and injected:
                 # A control that declared its marker's places is told each one
                 # it reached none of, as a control missing only some is.
                 places = ", ".join(frame_places_missing([], injected))
                 text = f"expected the frame in {places} ({reason}) and found it in none"
-            _fail_teardown(report, text, FRAME_MISSING, own=own)
+            return (settled if wrong else MISSING), [*wrong, text]
+        return settled, wrong
+    if control and (missing := frame_places_missing(covered, injected)):
+        text = (
+            f"expected the frame in {', '.join(missing)} ({reason}); it reached only:\n"
+            f"{_lines(covered)}"
+        )
+        return (settled if wrong else MISSING), [*wrong, text]
+    return settled, wrong
+
+
+def deliver_frame_verdict(
+    item: pytest.Item, report: pytest.TestReport, call: "pytest.CallInfo[None]"
+) -> None:
+    """Turn *item*'s captured frame findings into its teardown report's outcome.
+
+    Called on the report pytest has already settled, ``xfail`` included, so nothing after it can
+    absorb the verdict. What :func:`frame_verdict` says, and whether the clean-up raised of its
+    own, go to the item's stash first, for its record. Then:
+
+    - something wrong: failed with it, whatever marks the item carries, after the text of a
+      clean-up that raised;
+    - the known leak found, and nothing else: an expected failure, as pytest writes one
+      (``skipped`` with ``wasxfail``), unless the clean-up raised;
+    - else the report is untouched.
+
+    An item that was never captured (its setup failed before the capture began) has nothing to
+    deliver.
+    """
+    if report.when != "teardown":
         return
-    if control:
-        missing = frame_places_missing(covered, injected)
-        if missing:
-            text = (
-                f"expected the frame in {', '.join(missing)} ({reason}); it reached only:\n"
-                f"{_lines(covered)}"
-            )
-            _fail_teardown(report, text, FRAME_LEAKED if unexpected else FRAME_MISSING, own=own)
-        # A control's injected leak, found everywhere: the control's own
-        # assertion held, so the report is left as pytest settled it.
+    own = call.excinfo is not None or report.failed
+    item.stash[CLEANUP_RAISED] = own
+    found = item.stash.get(FRAME_LEAKS, None)
+    if found is None:
         return
-    if not own:
+    verdict, wrong = frame_verdict(item, found)
+    item.stash[FRAME_VERDICT] = verdict
+    if wrong:
+        if own and report.longrepr is not None:
+            wrong = [report.longreprtext, *wrong]
+        report.outcome = "failed"
+        report.longrepr = "\n\n".join(wrong)
+        # A failed report that keeps `wasxfail` is not counted as a failure by the
+        # session, which would then exit 0.
+        if hasattr(report, "wasxfail"):
+            del report.wasxfail
+    elif verdict == EXPECTED and not own:
         report.outcome = "skipped"
         report.longrepr = None
-        report.wasxfail = reason  # type: ignore[attr-defined]
-        report.frame_verdict = FRAME_EXPECTED  # type: ignore[attr-defined]
+        report.wasxfail = item.stash[_FRAME_REASON].reason  # type: ignore[attr-defined, union-attr]
 
 
 @pytest.hookimpl(wrapper=True)
 def pytest_runtest_makereport(item, call):
-    """Emit this item's observation record, from the phase reports themselves.
+    """Deliver the frame verdict, then keep the report and write the item's record.
 
-    A WRAPPER over the report hook and not a line in the contract bodies, and
-    the difference is the whole point: a record written inside a test, before
-    its assertions run, reports success for a test that then fails -- a green
-    record vouching for a red test, which is the fabrication
-    ``schemas/support_matrix.json`` exists to prevent. Here the outcome is
-    already decided and is read off pytest's own report.
-
-    The cell is read off the CALLSPEC (:func:`_cell_under_test`) rather than
-    off the fixture, for the reason that function gives: a report hook has no
-    fixture values to ask.
-
-    The frame verdict is delivered here too (:func:`deliver_frame_verdict`),
-    before the record is written so the record carries it. A wrapper in this
-    conftest is registered after ``_pytest.skipping``'s, so it is the outer
-    one: what ``yield`` returns is the report after pytest's xfail handling
-    has rewritten it, and a verdict set on it is final. The order matters
-    when an xfail-marked item's cleanup raises and it leaks, and
-    ``tests/unit/test_conformance_frame_protocol.py`` pins that case.
-
-    Not guarded by ``suppress``. An emitter that failed quietly would leave a
-    run looking measured while it recorded nothing, which is worse than the
-    loud INTERNALERROR a raise here produces.
+    Here and not in a contract's body, because only here the outcome is already decided. A
+    wrapper in this conftest is registered after ``_pytest.skipping``'s, so it is the outer one:
+    what ``yield`` returns is the report after pytest's xfail handling has rewritten it, and a
+    verdict set on it is final. The order matters when an xfail-marked item's cleanup raises and
+    it leaks, and ``tests/unit/test_conformance_frame_protocol.py`` pins that case.
     """
     report = yield
     deliver_frame_verdict(item, report, call)
-    record_phase(item, report, _cell_under_test(item), current_venue())
+    record_phase(item, report, call, _cell_under_test(item))
     return report
 
 
 def pytest_sessionfinish(session, exitstatus):
-    """Write the domain-exclusion records this process earned.
-
-    At session finish because the gate is "a contract this process actually
-    ran": an exclusion record says *this run exercised contract C and cell X
-    was outside its domain*, and only the completed run knows the first half.
-    See ``tests/conformance/_recording.py`` for why the excluded cells
-    cannot be recovered from any report hook.
-
-    Then removes the containers this process started for the container
-    cells (``tests/conformance/_container_cells.py``); it starts none, and
-    removes none, unless an item opened one.
-    """
-    try:
-        write_domain_exclusions(session.config, current_venue())
-    finally:
-        _container_cells.remove_started()
+    """Remove the containers this process started for the container cells
+    (``tests/conformance/_container_cells.py``); none, unless an item opened one."""
+    _container_cells.remove_started()
 
 
 @pytest.fixture
@@ -1030,32 +931,6 @@ def resolved_cell(request: pytest.FixtureRequest) -> ResolvedCell:
     keep the session in scope for exactly as long as it needs.
     """
     return request.param
-
-
-@pytest.fixture
-def note_observable(request: pytest.FixtureRequest) -> "Callable[[str], None]":
-    """Let a CONTRACT say which observable this cell actually gave it.
-
-    A thin adapter over ``tests/conformance/_observable.py``'s function of the
-    same name, so a contract body reads ``note_observable("...")`` rather than
-    threading ``request`` through itself.
-
-    WHY A CONTRACT WOULD NEED THIS AT ALL, when it already declares an
-    observable on its ``@pytest.mark.observable`` marker: the marker is a
-    template rendered against the cell's vocabulary, and a template cannot
-    express a branch the CELL decides at run time. ``put(mode=...)`` is read
-    back with ``stat -c %a`` where the backend carries a permission model and
-    is a pre-flight REFUSAL where it does not; the framing contract can assert
-    exact equality only where the tester chose the output. Those are different
-    observables, not two spellings of one, and only the running test knows
-    which it got.
-
-    THIS DOES NOT MAKE A RECORD FABRICABLE. The OUTCOME still comes from
-    pytest's own report at teardown -- nothing written through here can turn a
-    failure into a pass. What a body supplies is the DESCRIPTION of what it
-    watched, which is the one thing only the body knows.
-    """
-    return partial(_note_observable, request)
 
 
 @pytest.fixture

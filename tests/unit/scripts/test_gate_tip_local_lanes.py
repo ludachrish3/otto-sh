@@ -212,11 +212,10 @@ def test_a_whole_conformance_lane_is_shorthand_for_its_hosted_parts_too(
     assert runner.keys == [conf_part]
 
 
-def test_a_whole_conformance_lane_with_both_parts_hosted_is_both_parts(monkeypatch):
-    unix, guests = "make conformance-bed-unix", "make conformance-bed-guests"
-    monkeypatch.setattr(
-        gs, "HOSTED_LANES", {unix: "conformance-bed-unix", guests: "conformance-bed-guests"}
-    )
+def test_a_whole_conformance_lane_with_every_part_hosted_is_both_halves(monkeypatch):
+    """Not their judge: it reads what the other jobs of a GitHub run kept."""
+    unix, guests, judge = gs.LANE_PARTS["make conformance-bed"]
+    monkeypatch.setattr(gs, "HOSTED_LANES", dict.fromkeys((unix, guests, judge), "a-job"))
     assert gt.local_lane_keys(["make conformance-bed"]) == [unix, guests]
 
 

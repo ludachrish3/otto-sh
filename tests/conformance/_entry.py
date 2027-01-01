@@ -26,8 +26,7 @@ carries the kind's suffix (:data:`~tests.conformance._sample.HOOKED_SUFFIX`).
 WHICH CONTRACTS ARE COMMAND CONTRACTS is declared on the contract itself, by
 ``@pytest.mark.entries("run", "exec")``, and read here by AST
 (:func:`entries_declared`) the way ``tests/conformance/_controls.py`` reads
-``positive_control`` and ``tests/conformance/_observable.py`` reads
-``observable``: the matrix's rows are derived without collecting anything.
+``positive_control``: the matrix's rows are derived without collecting anything.
 :func:`entries_declared` is the ONLY reader of that marker.
 
 A marked contract does not run over the full cell space times its entries:

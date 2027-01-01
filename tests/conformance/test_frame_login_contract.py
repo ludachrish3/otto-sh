@@ -50,15 +50,13 @@ contract's subject; only that none of otto's frame reaches it. A container whose
 runtime refuses the login's shell draws no prompt, and the item fails saying
 the runtime refused it.
 
-Each item notes which login it made (``note_observable``): a direct one, or
-one through a login proxy; a container's note adds that its
-terminal also carries the log lines of opening its parent host.
+A container's terminal also carries the log lines of opening its parent host,
+which are judged with the rest.
 
 Bed venue only (``tests/conformance/_venue.py``, ``BED_ONLY_MODULES``): a
 hermetic cell is in no lab the command line can name.
 """
 
-from collections.abc import Callable
 from pathlib import Path
 
 import pytest
@@ -100,24 +98,6 @@ CONTAINER_CELLS = True
 LOOKALIKE = f"{OTTO_SENTINEL_PREFIX}{NEVER_MINTED_ID}_END"
 """An END marker's shape, from an id no session mints: printed, it must not be a finding."""
 
-#: What every login item watches; the note of the login it made follows it.
-WATCHED = (
-    "what a login writes to the person's terminal and to its session.log: a typed command's "
-    "answer, and none of otto's frame, a lookalike of an END marker included"
-)
-
-#: The note of a direct login: the one every host makes.
-DIRECT = f"{WATCHED}; logged in directly"
-
-#: The note of a login as a user reached through a login proxy.
-THROUGH_A_PROXY = f"{WATCHED}; logged in through a login proxy, which minted the proxy's markers"
-
-#: What a container's note adds: the terminal holds more than the shell's bytes.
-CONTAINER_TERMINAL = (
-    "; a container's terminal also carries the log lines of opening its parent host, which "
-    "are judged with the rest"
-)
-
 
 def applicable_cell(resolved: ResolvedCell) -> bool:
     """A container, an embedded board, or a unix host over a term a person logs in by.
@@ -138,29 +118,13 @@ def applicable_cell(resolved: ResolvedCell) -> bool:
     return resolved.family in (CONTAINER, EMBEDDED) or cli_login_cell(resolved)
 
 
-def login_observable(resolved: ResolvedCell) -> str:
-    """What *resolved*'s login item watches: which login it made, and a container's extra lines."""
-    observable = DIRECT if resolved.asked_login is None else THROUGH_A_PROXY
-    if resolved.family == CONTAINER:
-        observable += CONTAINER_TERMINAL
-    return observable
-
-
 @pytest.mark.entries("login")
 @pytest.mark.logins("unnamed", "proxy")
-@pytest.mark.observable(
-    "a login's terminal and its session.log, searched for otto's frame markers and for a "
-    "lookalike of an END marker"
-)
-async def test_a_login_shows_no_frame(
-    resolved_cell: ResolvedCell, tmp_path: Path, note_observable: "Callable[[str], None]"
-) -> None:
+async def test_a_login_shows_no_frame(resolved_cell: ResolvedCell, tmp_path: Path) -> None:
     """A login shows the shell's answer, and none of otto's frame on the terminal or in the log.
 
-    On a container this is ``BaseHost.login``, not the command line. The note
-    is made first, so an item that fails still says which login it made.
+    On a container this is ``BaseHost.login``, not the command line.
     """
-    note_observable(login_observable(resolved_cell))
     label = cell_label(resolved_cell)
     token = fresh_token()
     capture = await login_capture(resolved_cell, tmp_path / "login", plant=False)

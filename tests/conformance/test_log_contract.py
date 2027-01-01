@@ -23,7 +23,7 @@ control so the control proves the very comparison the contract makes.
 
 import contextlib
 import secrets
-from collections.abc import Callable, Iterator
+from collections.abc import Iterator
 
 import pytest
 
@@ -98,25 +98,13 @@ async def never_leaks(host: BaseHost, resolved: ResolvedCell) -> "list[str]":
 
 
 @pytest.mark.entries("run", "exec")
-@pytest.mark.observable(
-    "the records the host log receives for every output case this userland can produce, "
-    "against the lines of `value` and the stamp of the mode, under each log mode; and every "
-    "record of otto's loggers, at any level, against a log=NEVER command's token"
-)
-async def test_the_log_receives_the_lines_of_value(
-    resolved_cell: ResolvedCell, note_observable: "Callable[[str], None]"
-) -> None:
+async def test_the_log_receives_the_lines_of_value(resolved_cell: ResolvedCell) -> None:
     """Each case's output records are the lines of its ``output``, stamped with its mode.
 
     None under ``NEVER``, and nothing of a NEVER command in any record of otto's, at any level.
     """
     async with opened(resolved_cell) as host:
         cases = cases_of(resolved_cell).cases
-        note_observable(
-            f"the records the host log receives for {len(cases)} output cases, against the "
-            f"lines of `value` and their mode stamps, under log=NORMAL, QUIET and NEVER; and "
-            f"every record of otto's loggers, DEBUG included, for a log=NEVER command's token"
-        )
         wrong = await logged_mismatches(host, resolved_cell, cases)
         leaked = await never_leaks(host, resolved_cell)
     assert not wrong, f"{cell_label(resolved_cell)}: {wrong[:5]}"
@@ -127,7 +115,7 @@ async def test_the_log_receives_the_lines_of_value(
 # POSITIVE CONTROL -- proof that this observable CAN GO RED on this cell
 # ==========================================================================
 # See `tests/conformance/_controls.py`. Same `entries` marker as the contract:
-# the collator judges a control's cells by the control's own marker.
+# each item of the contract owes one of the control.
 
 
 @contextlib.contextmanager

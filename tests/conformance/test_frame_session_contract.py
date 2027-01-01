@@ -20,8 +20,6 @@ Not to be confused with :mod:`otto.testing.conformance`, which asserts that
 pluggable backend interfaces conform. This tree is about host contracts.
 """
 
-from collections.abc import Callable
-
 import pytest
 
 from otto.host.host import BaseHost
@@ -79,15 +77,7 @@ async def open_and_leave(host: BaseHost, resolved: ResolvedCell) -> str:
 @pytest.mark.entries("session")
 @pytest.mark.legs("proxied")
 @pytest.mark.terminals("unset", "refused")
-@pytest.mark.observable(
-    "the value of a one-line and a many-line output case and of a `__OTTO_<id>_BEGIN__` "
-    "lookalike through a session opened with `open_session`: exact, and none of otto's frame "
-    "in it or in the console, console.log or verbose.log; or, for a `terminal` value the host's "
-    "sessions refuse, its refusal and none of otto's frame in any of the three"
-)
-async def test_a_named_session_keeps_the_frame_hidden(
-    resolved_cell: ResolvedCell, note_observable: "Callable[[str], None]"
-) -> None:
+async def test_a_named_session_keeps_the_frame_hidden(resolved_cell: ResolvedCell) -> None:
     """A named session's values carry no frame and come back exact, and its frame reaches no sink.
 
     A ``terminal`` value the host's sessions refuse is refused at ``open_session``,
@@ -113,16 +103,7 @@ async def test_a_named_session_keeps_the_frame_hidden(
     assert not wrong, f"{label}: through the named session {SESSION_NAME!r}: {wrong}"
     assert_never_minted(resolved_cell, mark)
     if refused:
-        note_observable(
-            f"open_session({SESSION_NAME!r}, terminal={resolved_cell.terminal}): refused, and "
-            f"none of otto's frame in the console, console.log or verbose.log"
-        )
         return
-    note_observable(
-        f"the exact value of a one-line and a many-line output case and a lookalike marker "
-        f"through the named session {SESSION_NAME!r}: none of otto's frame in a value or in "
-        f"the console, console.log or verbose.log"
-    )
 
 
 # ==========================================================================

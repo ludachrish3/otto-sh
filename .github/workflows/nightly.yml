@@ -164,8 +164,8 @@ jobs:
         run: uv sync --all-extras --dev
 
       # Same tree as ci.yml's hostless legs, so the same artifact dependency:
-      # tests/unit/test_support_matrix.py spawns a hermetic conformance run
-      # whose BusyBox cells are built from the artifacts, and this job repeats
+      # tests/unit/test_conformance_obligations.py collects the hermetic conformance
+      # venue, whose BusyBox cells are built from the artifacts, and this job repeats
       # that `nox_count` times (default 5) on the 3.10 leg — the module is
       # `interpreter_agnostic`, so every other leg deselects it; the cache step
       # stays on every leg, harmlessly. Same rule — exact key on
@@ -553,10 +553,8 @@ jobs:
   # runner that resolves fewer cells than expected is visible in this job's
   # own log rather than hidden behind a full-sized `drawn=`.
   #
-  # Fails today on contract violations only. The matrix-drift condition
-  # (spec §4) needs schemas/support_matrix.json, which item 5 (§5) builds;
-  # it joins THIS job then. Deliberately not stubbed -- an empty matrix
-  # nothing writes would be a check that cannot fail.
+  # Fails on contract violations. What a run of the bed measured is judged as a
+  # whole by bed.yml's `conformance-results` job.
   conformance-hermetic:
     runs-on: ubuntu-latest
     # ABOVE the Makefile's LANE_TIMEOUT wrap (2400s) around `make
@@ -612,27 +610,6 @@ jobs:
       # without re-running it: the JUnit XML `make conformance` writes, which
       # carries every drawn cell's node id (the cell is the parametrize id) and
       # the failure text for any contract that broke.
-      #
-      # Spec §5 has a conformance run also emit a per-cell observation record in
-      # JSON, and it now does: this lane writes 96 of them into
-      # reports/conformance-observations/ (48 contract observations + 48
-      # positive-control records). They are NOT uploaded, and that is a
-      # decision rather than an oversight.
-      #
-      # THE MATRIX IS BED-ONLY (ruling 2026-08-24). Its profile axis is built
-      # from the bed labs' 16 elements; this job's cells are `local`,
-      # `loopback` and five BusyBox artifacts, none of which has a lab entry --
-      # `axes_for('local')` raises KeyError -- so every record this lane
-      # produces names an element no matrix column holds, and
-      # scripts/collate_support_matrix.py discards it by design, loudly.
-      # Uploading them would advertise evidence that can populate nothing.
-      #
-      # So §5's "the collate step also accepts observation artifacts downloaded
-      # from the nightly conformance-hermetic job, recording venue:
-      # ci-hermetic" is a spec requirement this repo consciously does not meet.
-      # `ci-hermetic` stays a legal venue in the schema and no code path
-      # produces it. The matrix is refreshed by `make conformance-bed` on the
-      # dev VM, which is also where the collate step lives.
       - name: Upload the conformance run's records
         if: always()
         uses: actions/upload-artifact@v7

@@ -244,10 +244,6 @@ class _Footprint:
 # --------------------------------------------------------------------------
 
 
-@pytest.mark.observable(
-    "where put() and get() over `{cell.transfer}` take a relative remote path from, "
-    "with and without the host's default_dest_dir"
-)
 async def test_a_relative_path_is_taken_from_the_home(
     resolved_cell: ResolvedCell, remote_scratch: Path, tmp_path: Path, worker_id: str
 ) -> None:
@@ -398,10 +394,6 @@ async def test_control_a_file_in_another_directory_is_refused(
 # --------------------------------------------------------------------------
 
 
-@pytest.mark.observable(
-    "where put() and get() over `{cell.transfer}` take a remote path that starts with `~`, "
-    "with and without the host's default_dest_dir"
-)
 async def test_a_tilde_is_the_home(
     resolved_cell: ResolvedCell, remote_scratch: Path, tmp_path: Path, worker_id: str
 ) -> None:
@@ -524,9 +516,6 @@ def assert_get_refused(result: Result, got: Path, label: str) -> None:
     assert not result.is_ok, f"{label}: the get reported success"
 
 
-@pytest.mark.observable(
-    "what put() and get() over `{cell.transfer}` do with a remote path that starts with `~name`"
-)
 async def test_a_named_home_is_refused(
     resolved_cell: ResolvedCell, remote_scratch: Path, tmp_path: Path, worker_id: str
 ) -> None:
@@ -654,10 +643,6 @@ async def assert_no_canary(
         )
 
 
-@pytest.mark.observable(
-    "whether put() and get() over `{cell.transfer}` of a name with a `;` move one file of "
-    "exactly that name, and whether the text after the `;` runs"
-)
 async def test_a_semicolon_is_part_of_the_name(
     resolved_cell: ResolvedCell, remote_scratch: Path, tmp_path: Path, worker_id: str
 ) -> None:

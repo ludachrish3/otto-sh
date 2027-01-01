@@ -58,10 +58,8 @@ docs/_build
 
 # Build-time GUI media (scripts/capture_docs_media.py) — never committed
 docs/_static/generated/
-# Rendered from schemas/support_matrix.json by scripts/render_support_matrix.py on
-# every Sphinx build (docs/conf.py, builder-inited). Committing it would put a second
-# copy of all 54 verdicts in the tree, and the copy that goes stale is the one nothing
-# runs.
+# Rendered by scripts/render_support_matrix.py from tests/conformance/expected.toml, and from a
+# release's measured results, on every Sphinx build (docs/conf.py, builder-inited).
 docs/architecture/support-matrix.md
 
 # Rendered from schemas/kmodcov_matrix.json by scripts/render_kmodcov_matrix.py on every
@@ -89,15 +87,11 @@ docs/release-notes/
 # scripts/agent_skill_eval.py's sessions
 /.agent-skill-eval/
 
-# Generated JSON Schema (otto schema export default output), EXCEPT the two
-# support-matrix files, which spec 2026-08-22 §4/§5 name at this path and which
-# a person commits. `/schemas/*` rather than `/schemas/`: git never descends
+# Generated JSON Schema (otto schema export default output), EXCEPT the kernel module
+# matrix and its schema, which are committed. `/schemas/*` rather than `/schemas/`: git never descends
 # into an excluded DIRECTORY, so a re-include under one is inert -- measured
 # both spellings in a throwaway repo, and only the glob lets the `!` lines bite.
 /schemas/*
-!/schemas/support-matrix.schema.json
-!/schemas/support_matrix.json
-!/schemas/support_matrix_changes.json
 !/schemas/kmodcov-matrix.schema.json
 !/schemas/kmodcov_matrix.json
 

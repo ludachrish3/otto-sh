@@ -581,7 +581,8 @@ def test_the_bed_workflows_lane_steps_outlast_the_conformance_bed_cap() -> None:
     """The same relation for CONFORMANCE_BED_TIMEOUT, which wraps each half of the lane in bed.yml.
 
     The step's command comes from the lane's record, so no `make` target is in the workflow to
-    find. A step that ends first is cancelled by GitHub, and the matrix is never judged.
+    find. A step that ends first is cancelled by GitHub. The judge of the two halves runs no
+    wrapped command.
     """
     import yaml
 
@@ -591,7 +592,7 @@ def test_the_bed_workflows_lane_steps_outlast_the_conformance_bed_cap() -> None:
         ("bed.yml", name, step["timeout-minutes"], "conformance-bed")
         for name, job in workflow["jobs"].items()
         for step in job.get("steps", [])
-        if step.get("name") == "Run the lane"
+        if step.get("name") == "Run the lane" and name != "conformance-results"
     ]
     assert len(steps) == 2, "premise: the Unix job and the guests job each run a lane"
     offenders = jobs_cancelled_before_the_wrap(steps, cap)

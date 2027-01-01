@@ -102,18 +102,14 @@ AMBIENT_OPT_INS: "dict[str, str]" = {
         "part would run the whole selection and judge it as a part"
     ),
     "OTTO_CONFORMANCE_RUN": (
-        "the id of one conformance run, which every record and the list of what "
-        "the run expects carry (tests/conformance/_observation.py, run_id); set by "
-        "`make conformance-bed-unix` and `make conformance-bed-guests`. Stripped, "
-        "the run writes no list and the part's judge refuses it"
+        "the id of one conformance run, which every record carries "
+        "(tests/conformance/_observation.py); set by `make conformance-bed` and its "
+        "two halves. Stripped, records of two runs in one directory cannot be told apart"
     ),
     "OTTO_CONFORMANCE_OBSERVATIONS": (
-        "redirects where the conformance suite writes its per-cell observation "
-        "records (tests/conformance/_observation.py); default "
-        "reports/conformance-observations/. Set by a CI job that uploads them "
-        "as an artifact, and by the unit guards that read them back. Stripped, "
-        "a redirected run writes into the checkout's real directory instead and the "
-        "collate step folds records nobody asked it to"
+        "where the conformance suite writes its records "
+        "(tests/conformance/_observation.py); set by `make conformance-bed` and its two "
+        "halves. Stripped, the run writes none and the judge has nothing to read"
     ),
     "OTTO_BUSYBOX_CACHE": (
         "redirects the BusyBox artifact cache off ~/.cache/otto/busybox "

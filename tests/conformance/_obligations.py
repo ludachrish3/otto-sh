@@ -12,10 +12,10 @@ over two transfers on purpose, and losing one of them is a loss.
 
 import functools
 import inspect
-from collections.abc import Callable, Iterable, Iterator, Mapping
+from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass, replace
 from types import ModuleType
-from typing import Any, NamedTuple
+from typing import NamedTuple
 
 from otto.testing.route import Route, route_key, whole_key
 from tests._fixtures.support_matrix import SURFACES, Surface
@@ -31,7 +31,7 @@ from tests.conformance._entry import (
     module_of,
     selected_cells,
 )
-from tests.conformance._observation import OBSERVATION, contract_of, surface_for
+from tests.conformance._observation import contract_of, surface_for
 from tests.conformance._resolved import ResolvedCell
 from tests.conformance._route import route_taken
 from tests.conformance._sample import TERMINAL_WORDS, cell_label
@@ -111,22 +111,13 @@ class Gap(NamedTuple):
 
 @dataclass(frozen=True, slots=True)
 class Account:
-    """The four comparisons of :func:`account`, and what nobody owes. Each is sorted."""
+    """The comparison :func:`account` makes. Each is sorted."""
 
     not_collected: "tuple[Gap, ...]"
     """Asked, and not collected."""
 
     unowed: "tuple[Evidence, ...]"
     """Collected, and under no asked obligation."""
-
-    sampled_away: "tuple[Evidence, ...]"
-    """Collected, and not selected by a smaller run."""
-
-    not_completed: "tuple[Evidence, ...]"
-    """Selected, and with no record of this run."""
-
-    not_published: "tuple[tuple[str, str], ...]"
-    """The row and key of each obligation, asked or not, the matrix file does not hold."""
 
 
 class _Rule(NamedTuple):
@@ -159,46 +150,29 @@ def evidence_of(contract: str, resolved: ResolvedCell) -> "Evidence | None":
     return None if row is None else _evidence(row, route_taken(resolved))
 
 
-def evidence_key(item: "str | Mapping[str, Any]") -> "Evidence | None":
-    """The evidence a collected node id or a record is.
+def evidence_key(nodeid: str) -> "Evidence | None":
+    """The evidence a collected node id is, its cell found by its label, which names one route.
 
-    ``None`` for one that is no row's: a control or a witness, each accounted beside its
-    contract. And for a record that observed nothing: an exclusion says the row was not
-    asked there, so it completes no item. The cell is found by its label, which names one
-    route.
+    ``None`` for one that is no row's: a control or a witness.
 
     Raises:
         ValueError: it is a row's, on a cell no venue has.
     """
-    if isinstance(item, str):
-        contract, label = contract_of(item), item.partition("[")[2].removesuffix("]")
-    elif item["kind"] != OBSERVATION:
-        return None
-    else:
-        contract, label = item["contract"], item["cell_label"]
+    contract, label = contract_of(nodeid), nodeid.partition("[")[2].removesuffix("]")
     row = surface_for(contract)
-    if row is None:
-        return None
+    return None if row is None else _evidence(row, route_labelled(label))
+
+
+def route_labelled(label: str) -> Route:
+    """The route of the cell *label* names, in either venue.
+
+    Raises:
+        ValueError: no venue has such a cell.
+    """
     route = _routes_by_label().get(label)
     if route is None:
-        raise ValueError(f"{contract}: no venue has a cell {label!r}")
-    return _evidence(row, route)
-
-
-def excluded(
-    contract: str, module: ModuleType, cells: "list[ResolvedCell]"
-) -> "list[ResolvedCell]":
-    """The first of *cells* at each key *contract*, in *module*, cannot be asked at.
-
-    One cell per key and never one a draw left out: a run says once that a row does not
-    apply, and a row that does apply is not excluded by the cells it was not sampled on.
-    """
-    rule = applicability(module)
-    first: "dict[str, ResolvedCell]" = {}
-    for resolved in cells:
-        if rule is not None and not rule.applies(resolved):
-            first.setdefault(key_of(contract, resolved), resolved)
-    return list(first.values())
+        raise ValueError(f"no venue has a cell {label!r}")
+    return route
 
 
 @functools.cache
@@ -208,22 +182,9 @@ def obligations(venue: str) -> "tuple[Obligation, ...]":
     return tuple(sorted(found, key=lambda owed: (owed.behaviour, owed.key)))
 
 
-def account(
-    owed: "Iterable[Obligation]",
-    *,
-    collected: "Iterable[Evidence]",
-    selected: "Iterable[Evidence]",
-    completed: "Iterable[Evidence]",
-    published: "Iterable[tuple[str, str]]",
-) -> Account:
-    """Compare what is *owed* with a whole collection, a run's selection, its records and the file.
-
-    *collected* is every cell's collection and *selected* the run's own, which a sample of
-    the cells makes smaller. *completed* is the evidence this run left a record of, never an
-    earlier one's. *published* is the row and key of each entry of the matrix file.
-    """
-    owed = list(owed)
-    have, chosen = set(collected), set(selected)
+def account(owed: "Iterable[Obligation]", collected: "Iterable[Evidence]") -> Account:
+    """Compare what is *owed* with *collected*, every cell's whole collection."""
+    have = set(collected)
     answered = {(one.behaviour, one.key) for one in have}
     gaps: "list[Gap]" = []
     due: "set[Evidence]" = set()
@@ -235,13 +196,7 @@ def account(
         gaps += [Gap(*evidence, why=MISSING) for evidence in expected - have]
         if not expected and (one.behaviour, one.key) not in answered:
             gaps.append(Gap(one.behaviour, one.key, route="", why=SAMPLED_AWAY))
-    return Account(
-        not_collected=tuple(sorted(gaps)),
-        unowed=tuple(sorted(have - due)),
-        sampled_away=tuple(sorted(have - chosen)),
-        not_completed=tuple(sorted(chosen - set(completed))),
-        not_published=tuple(sorted({(one.behaviour, one.key) for one in owed} - set(published))),
-    )
+    return Account(not_collected=tuple(sorted(gaps)), unowed=tuple(sorted(have - due)))
 
 
 def selection_for(row: Surface) -> Selection:

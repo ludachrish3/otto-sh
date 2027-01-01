@@ -446,6 +446,8 @@ def test_a_called_list_with_an_item_that_is_not_a_string_is_refused_not_a_traceb
     assert hosted.main(["lanes", "--event", "push", "--called", called]) == 2
 
 
+_NO_LANE = {"unix": [], "guests": [], "results": []}
+
 # --- the table and the lanes of a run -------------------------------------------------------
 
 
@@ -477,11 +479,12 @@ def test_the_table_is_the_runner_contract_each_lane_has_labs_downloads_and_produ
     lane = hosted.RunnerLane
     expected = {
         "make coverage-bed-unix": lane("unix"),
-        "make conformance-bed-unix": lane("unix"),
+        "make conformance-bed-unix": lane("unix", records=True),
         gate_scope.STABILITY_TUNNEL: lane("unix"),
         "make conformance-bed-guests": lane(
-            "unix,busybox,embedded,chaos", firmware=True, guest_files=True
+            "unix,busybox,embedded,chaos", firmware=True, guest_files=True, records=True
         ),
+        "make conformance-results": lane("", judges=True),
         "make coverage-bed-guests": lane(
             "unix,busybox,embedded,chaos",
             firmware=True,
@@ -516,12 +519,13 @@ def test_no_lane_that_starts_by_hand_is_hosted():
     assert not by_hand & set(gate_scope.HOSTED_LANES)
 
 
-def test_the_table_hosts_exactly_the_nine_proven_lanes():
+def test_the_table_hosts_exactly_these_lanes():
     assert gate_scope.HOSTED_LANES == {
         "make coverage-bed-unix": "coverage-bed-unix",
         "make conformance-bed-unix": "conformance-bed-unix",
         gate_scope.STABILITY_TUNNEL: "stability-tunnel",
         "make conformance-bed-guests": "conformance-bed-guests",
+        "make conformance-results": "conformance-results",
         "make coverage-bed-guests": "coverage-bed-guests",
         "make coverage-bed-modules": "coverage-bed-modules",
         gate_scope.STABILITY_UNIX: "stability-unix",
@@ -533,7 +537,7 @@ def test_the_table_hosts_exactly_the_nine_proven_lanes():
 
 def test_a_pull_requests_own_bed_run_has_no_lane_because_a_ci_job_hosts_each():
     """bed.yml's own run: every lane is hosted by a CI job or is a nightly one."""
-    assert hosted.lanes_for("pull_request") == {"unix": [], "guests": []}
+    assert hosted.lanes_for("pull_request") == _NO_LANE
 
 
 def test_every_hosted_lane_is_a_runner_lane_with_its_job_name():
@@ -546,21 +550,23 @@ def _keys(records):
     return [r["command"] for r in records]
 
 
+def _all_keys(groups):
+    return [key for records in groups.values() for key in _keys(records)]
+
+
 def test_a_manual_run_has_every_lane_but_the_nightly_ones_and_a_push_has_none():
     every = hosted.lanes_for("workflow_dispatch")
-    assert sorted(_keys(every["unix"]) + _keys(every["guests"])) == sorted(
-        set(hosted.RUNNER_LANES) - set(hosted.NIGHTLY_LANES)
-    )
-    assert hosted.lanes_for("push") == {"unix": [], "guests": []}
+    assert sorted(_all_keys(every)) == sorted(set(hosted.RUNNER_LANES) - set(hosted.NIGHTLY_LANES))
+    assert hosted.lanes_for("push") == _NO_LANE
 
 
 def test_the_nightly_lanes_are_in_a_call_but_never_in_a_pull_requests_or_a_manual_run():
     nightly = list(hosted.NIGHTLY_LANES)
     asked = hosted.lanes_for("pull_request", json.dumps(nightly))
-    assert sorted(_keys(asked["unix"]) + _keys(asked["guests"])) == sorted(nightly)
+    assert sorted(_all_keys(asked)) == sorted(nightly)
     for event in ("pull_request", "workflow_dispatch"):
         ran = hosted.lanes_for(event)
-        assert not set(nightly) & set(_keys(ran["unix"]) + _keys(ran["guests"])), event
+        assert not set(nightly) & set(_all_keys(ran)), event
 
 
 def test_a_lane_the_local_gate_leaves_out_runs_in_the_nightly():
@@ -572,7 +578,7 @@ def test_the_word_nightly_asks_for_the_nightly_lanes_on_any_event():
     assert all(hosted.RUNNER_LANES[key].by_hand for key in hosted.NIGHTLY_LANES)
     for event in ("schedule", "workflow_dispatch", "pull_request"):
         asked = hosted.lanes_for(event, "nightly")
-        assert sorted(_keys(asked["unix"]) + _keys(asked["guests"])) == sorted(hosted.NIGHTLY_LANES)
+        assert sorted(_all_keys(asked)) == sorted(hosted.NIGHTLY_LANES)
 
 
 def test_a_record_names_the_job_the_command_and_the_labs():
@@ -586,6 +592,7 @@ def test_a_record_names_the_job_the_command_and_the_labs():
             "firmware": "true",
             "guest_files": "true",
             "products": "",
+            "records": "true",
         },
         {
             "lane": "coverage-bed-guests",
@@ -657,11 +664,11 @@ def test_the_lanes_of_a_pull_request_and_of_a_call_are_disjoint_and_add_up_to_th
 ):
     monkeypatch.setattr(gate_scope, "HOSTED_LANES", held)
     pull = hosted.lanes_for("pull_request")
-    ran = _keys(pull["unix"]) + _keys(pull["guests"])
+    ran = _all_keys(pull)
     asked: "list[str]" = []
     if held:
         called = hosted.lanes_for("pull_request", json.dumps(list(held)))
-        asked = _keys(called["unix"]) + _keys(called["guests"])
+        asked = _all_keys(called)
     by_hand = [key for key, lane in hosted.RUNNER_LANES.items() if lane.by_hand]
     assert not set(ran) & set(held), "no lane runs twice"
     assert sorted(asked) == sorted(held)
@@ -675,6 +682,7 @@ def test_a_called_run_has_exactly_the_lanes_asked_for_whatever_the_event():
         got = hosted.lanes_for(event, json.dumps([UNIX, "make conformance-bed-guests"]))
         assert _keys(got["unix"]) == [UNIX]
         assert _keys(got["guests"]) == ["make conformance-bed-guests"]
+        assert got["results"] == []
 
 
 @pytest.mark.parametrize("called", ['["make nothing"]', "[]", "not json", '{"a": 1}'])
@@ -688,15 +696,15 @@ def test_an_unknown_event_is_refused():
         hosted.lanes_for("schedule")
 
 
-def test_the_lanes_verb_prints_the_two_output_lines_and_refuses_with_exit_two(capsys):
+def test_the_lanes_verb_prints_an_output_line_for_each_group_and_refuses_with_exit_two(capsys):
     assert hosted.main(["lanes", "--event", "workflow_dispatch"]) == 0
     lines = capsys.readouterr().out.splitlines()
-    assert [line.split("=", 1)[0] for line in lines] == ["unix", "guests"]
+    assert [line.split("=", 1)[0] for line in lines] == ["unix", "guests", "results"]
     assert json.loads(lines[1].split("=", 1)[1])[0]["lane"] == "conformance-bed-guests"
     assert hosted.main(["lanes", "--event", "push", "--called", "[]"]) == 2
     assert hosted.main(["lanes", "--event", "push", "--called", '["make nothing"]']) == 2
     assert hosted.main(["lanes", "--event", "push"]) == 0
-    assert capsys.readouterr().out.splitlines()[-2:] == ["unix=[]", "guests=[]"]
+    assert capsys.readouterr().out.splitlines()[-3:] == ["unix=[]", "guests=[]", "results=[]"]
 
 
 # --- the union and what still has to run ----------------------------------------------------

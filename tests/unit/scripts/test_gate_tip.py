@@ -57,7 +57,7 @@ def _repo(tmp_path: Path) -> Path:
     (repo / "tests" / "unit").mkdir(parents=True)
     _git(repo, "init", "-q", "-b", "main")
     (repo / "pyproject.toml").write_text('[tool.pytest.ini_options]\ntestpaths = ["tests"]\n')
-    (repo / "schemas" / "support_matrix.json").write_text('{"as_of": "2026-10-01"}\n')
+    (repo / "schemas" / "kmodcov_matrix.json").write_text('{"as_of": "2026-10-01"}\n')
     (repo / "tests" / "unit" / "test_a.py").write_text("def test_a():\n    pass\n")
     _git(repo, "add", "-A")
     _git(repo, "commit", "-qm", "base")
@@ -138,8 +138,8 @@ def _peer_write(root: Path, write, deferred: list) -> None:
 
 def _measure(repo: Path, text: str) -> str:
     """Rewrite the support matrix as a lane would and return its blob."""
-    (repo / "schemas" / "support_matrix.json").write_text(text)
-    return _git(repo, "hash-object", "schemas/support_matrix.json").strip()
+    (repo / "schemas" / "kmodcov_matrix.json").write_text(text)
+    return _git(repo, "hash-object", "schemas/kmodcov_matrix.json").strip()
 
 
 class TestGoals:
@@ -203,7 +203,7 @@ class TestKeysAndFiles:
         tree = tree_hash(repo)
         path = gt.write_stamp(root, tree=tree, key="make coverage-bed", base="b", checkout="/x")
         data = json.loads(path.read_text())
-        data["measured"] = {"schemas/support_matrix.json": "0" * 40}
+        data["measured"] = {"schemas/kmodcov_matrix.json": "0" * 40}
         path.write_text(json.dumps(data))
         stamp = gt.read_stamp(path)
         assert stamp is not None
@@ -826,7 +826,7 @@ class FakeRunner:
 
 
 LANE = gs.STABILITY_UNIX
-SUPPORT = "schemas/support_matrix.json"
+MATRIX = "schemas/kmodcov_matrix.json"
 
 
 def _options(repo, runner, **kw):
@@ -1211,7 +1211,7 @@ class TestRunner:
         runner = FakeRunner(effects={bed: lambda: _measure(repo, '{"as_of": "2026-10-20"}\n')})
         status, out, _ = _go(monkeypatch, repo, [bed, "make kmodcov"], runner)
         assert status == 1
-        assert f"NOT STAMPED (the tree changed under the lane: {SUPPORT})" in out
+        assert f"NOT STAMPED (the tree changed under the lane: {MATRIX})" in out
         assert gt.exact_stamp(gt.stamps_root(repo, gt.STORE), tree_hash(repo), bed) is None
         assert "gate-tip: 0 stamped," in out
 
@@ -1366,10 +1366,10 @@ class TestCensus:
     def test_every_tip_line_the_oracle_can_emit_has_exactly_one_kind(self):
         seen = _census()
         parts = {part.split()[1] for found in gs.LANE_PARTS.values() for part in found}
-        known = set(gs.BED_GOALS + gs.LIVE_GOALS)  # a tip names no static goal (#2439)
+        known = set(gs.STAMPED_GOALS + gs.LIVE_GOALS)  # a tip names no static goal (#2439)
         assert parts <= known
         assert seen == known - parts, "a lane is named whole until a part of it is held back"
-        assert gt.STAMPED_GOALS == gs.STAMPED_GOALS == gs.BED_GOALS, "the runner reads the oracle's"
+        assert gt.STAMPED_GOALS == gs.STAMPED_GOALS, "the runner reads the oracle's"
         assert not any("hostless" in g for g in gs.STAMPED_GOALS), "the PR's CI owns them (#795)"
 
     @pytest.mark.parametrize(
@@ -1598,13 +1598,12 @@ class TestReleaseCommits:
     _LOCK = 'version = 1\n\n[[package]]\nname = "otto-sh"\nversion = "1.0.0"\n'
 
     def _released(self, tmp_path, *, pyproject_extra: str = "") -> _Released:
-        """Publish a base, then add the release's three commits on top of it."""
+        """Publish a base, then add the release's commits on top of it."""
         repo = _fresh_repo(tmp_path)
         files = {
             "pyproject.toml": self._PYPROJECT,
             "uv.lock": self._LOCK,
             "CHANGELOG.md": "# Changelog\n",
-            "schemas/support_matrix.json": '{"cells": {"a": {"as_of": "2026-10-18"}}}\n',
             "schemas/kmodcov_matrix.json": '{"cells": {"b": {"as_of": "2026-10-18"}}}\n',
         }
         for path, text in files.items():
@@ -1616,10 +1615,8 @@ class TestReleaseCommits:
         bare = _bare(tmp_path, "origin")
         _git(repo, "remote", "add", "origin", str(bare))
         _git(repo, "push", "-q", "origin", "HEAD:refs/heads/main")
-        for matrix in ("schemas/support_matrix.json", "schemas/kmodcov_matrix.json"):
-            _commit_file(
-                repo, matrix, files[matrix].replace("18", "19"), "chore(matrix): re-measure"
-            )
+        matrix = "schemas/kmodcov_matrix.json"
+        _commit_file(repo, matrix, files[matrix].replace("18", "19"), "chore(matrix): re-measure")
         (repo / "pyproject.toml").write_text(
             self._PYPROJECT.replace('version = "1.0.0"', 'version = "1.1.0"') + pyproject_extra
         )
@@ -2090,7 +2087,7 @@ class TestLease:
         spy = _lease_spy(monkeypatch, runner, fg.scripted_gh([]))
         status, out, _ = _go(monkeypatch, repo, BED, spy.runner, gh=spy.gh)
         assert status == 1
-        assert "NOT STAMPED (the tree changed under the lane: schemas/support_matrix.json)" in out
+        assert "NOT STAMPED (the tree changed under the lane: schemas/kmodcov_matrix.json)" in out
         assert spy.events == ["run make check-python"]
 
     def test_a_reap_that_raises_keeps_the_lease(self, monkeypatch, tmp_path):

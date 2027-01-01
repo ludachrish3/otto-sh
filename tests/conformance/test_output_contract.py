@@ -12,7 +12,7 @@ TWO ARMS, ONE RULE. On a POSIX shell the cases are
 chose -- blank lines, trailing spaces, a tab, ``\\r``, invalid UTF-8, no
 trailing newline. A Zephyr shell has no ``printf`` and no ``echo``, so its
 cases are the stock commands whose output the firmware fixes: the same rule,
-weaker evidence. Which arm ran is what the cell's observable names.
+weaker evidence.
 
 The selection and the comparison are
 :func:`~tests.conformance._frame_stimuli.cases_of` and
@@ -22,7 +22,6 @@ proves the very comparison the contract makes.
 """
 
 import dataclasses
-from collections.abc import Callable
 
 import pytest
 
@@ -32,7 +31,6 @@ from tests.conformance._frame_stimuli import cases_of
 from tests.conformance._output_cases import mismatches
 from tests.conformance._resolved import ResolvedCell
 from tests.conformance._sample import cell_label
-from tests.conformance._vocabulary import OutputArm
 
 pytestmark = [pytest.mark.asyncio, pytest.mark.conformance]
 
@@ -57,28 +55,8 @@ def control_case(cases: "list[OutputCase]") -> OutputCase:
     raise LookupError(f"no output case has whitespace inside a line: {[c.id for c in cases]}")
 
 
-def _arm(arm: OutputArm, cases: "list[OutputCase]") -> str:
-    """The observable *arm* offers: the shipped table, as carried, or a firmware's output."""
-    if arm is OutputArm.SHIPPED_TABLE:
-        return f"every row of the table `otto.testing.EXACT_OUTPUT_CASES` ({len(cases)} cases)"
-    if arm is OutputArm.UNESCAPED_IAC:
-        return (
-            f"the table `otto.testing.EXACT_OUTPUT_CASES` ({len(cases)} cases) "
-            "as a console that does not escape 0xFF carries them"
-        )
-    return (
-        f"the stock commands whose output this firmware fixes ({len(cases)}: "
-        f"{', '.join(f'`{case.command}`' for case in cases)})"
-    )
-
-
 @pytest.mark.entries("run", "exec")
-@pytest.mark.observable(
-    "`value` of every output case this userland can produce, compared for equality"
-)
-async def test_a_commands_value_is_its_exact_output(
-    resolved_cell: ResolvedCell, note_observable: "Callable[[str], None]"
-) -> None:
+async def test_a_commands_value_is_its_exact_output(resolved_cell: ResolvedCell) -> None:
     """Every case's ``output`` and ``retcode`` are exactly the case's own.
 
     Where the expected results say that a console sends 0xFF unescaped, a row
@@ -86,9 +64,7 @@ async def test_a_commands_value_is_its_exact_output(
     escaping the byte this goes red and the entry must go.
     """
     async with opened(resolved_cell) as host:
-        chosen = cases_of(resolved_cell)
-        cases = chosen.cases
-        note_observable(f"`value` and retcode of {_arm(chosen.arm, cases)}, compared for equality")
+        cases = cases_of(resolved_cell).cases
         got = [await issue(host, resolved_cell, case.command) for case in cases]
     wrong = mismatches(got, cases)
     assert not wrong, f"{cell_label(resolved_cell)}: {wrong[:5]}"
@@ -98,7 +74,7 @@ async def test_a_commands_value_is_its_exact_output(
 # POSITIVE CONTROL -- proof that this observable CAN GO RED on this cell
 # ==========================================================================
 # See `tests/conformance/_controls.py`. Same `entries` marker as the contract:
-# the collator judges a control's cells by the control's own marker.
+# each item of the contract owes one of the control.
 
 
 @pytest.mark.entries("run", "exec")

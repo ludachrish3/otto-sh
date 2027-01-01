@@ -19,6 +19,7 @@ from tests._fixtures.kmodcov_matrix import (
 from tests._fixtures.kmodcov_published_all import published_all  # noqa: F401 -- a fixture
 from tests.e2e.cov._kmodcov_observation import (
     observation_record,
+    outcome_of,
     profile_of_item,
     read_records,
     record_phase,
@@ -34,6 +35,37 @@ TWO_SIX_SIXTEEN = ["kg2616-64-gcc", "kg2616-64-clang", "kg2616-32-gcc", "kg2616-
 
 
 BOOTED = "ab" * 32
+
+
+def _report(when: str, outcome: str, wasxfail: str = "") -> pytest.TestReport:
+    """A real report, which decides for itself what ``failed`` and ``skipped`` mean."""
+    report = pytest.TestReport(f"{CONTRACT}[x]", ("x", 1, "x"), {}, outcome, None, when)
+    if wasxfail:
+        report.wasxfail = wasxfail
+    return report
+
+
+@pytest.mark.parametrize(
+    ("phases", "outcome"),
+    [
+        (["passed", "passed", "passed"], "passed"),
+        (["passed", "failed", "passed"], "failed"),
+        (["failed"], "error"),
+        (["passed", "passed", "failed"], "error"),
+        (["skipped"], "skipped"),
+        (["passed", "skipped", "passed"], "skipped"),
+        (["passed", "skipped known", "passed"], "xfailed"),
+        (["passed", "failed known", "passed"], "xpassed"),
+        (["passed"], "not-run"),
+    ],
+)
+def test_the_outcome_is_read_from_every_phase(phases, outcome):
+    """Each phase can veto a pass, and a skip is never one."""
+    built = {
+        when: _report(when, *said.split())
+        for when, said in zip(("setup", "call", "teardown"), phases, strict=False)
+    }
+    assert outcome_of(built) == outcome
 
 
 def _record(profile: str, *, venue: str = "guest", outcome: str = "passed", **images) -> dict:

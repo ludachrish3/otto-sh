@@ -809,7 +809,7 @@ def arms(resolved: ResolvedCell, *, login: "str | None") -> "list[OptionArm]":
 
     *login* is the user a plain whoami answered on this host before any arm,
     or ``None`` where the vocabulary has no whoami. An honoured option whose
-    stimulus the userland lacks has no arm (:func:`unrun_notes` says so); a
+    stimulus the userland lacks has no arm; a
     refused option always has one, since its refusal needs no stimulus.
     """
     words = resolved.vocabulary
@@ -841,7 +841,7 @@ def arms(resolved: ResolvedCell, *, login: "str | None") -> "list[OptionArm]":
         prompting_whoami = words.prompting_whoami_command
         if expects_ok and prompting_whoami is not None and prompt is not None:
             # The effective user and the answer, so the arm cannot pass with
-            # sudo ignored where the login is not root (unrun_notes says so).
+            # sudo ignored where the login is not root.
             token = fresh_token()
             built.append(
                 OptionArm(
@@ -875,54 +875,6 @@ def arms(resolved: ResolvedCell, *, login: "str | None") -> "list[OptionArm]":
     elif whoami is not None and (sudo_user := sudo_user_arm(resolved, whoami)) is not None:
         built.append(sudo_user)
     return built
-
-
-def unrun_notes(resolved: ResolvedCell, *, login: "str | None") -> "list[str]":
-    """Why this cell skips an arm, or runs one that cannot discriminate; in a reader's words."""
-    words = resolved.vocabulary
-    notes: "list[str]" = []
-    if honours(resolved, "expects") and words.prompting_command is None:
-        notes.append(
-            "expects= is honoured but this userland has no command that prompts and reads a "
-            "line, so it is asserted by the unit tests, not here"
-        )
-    honoured_users = honours(resolved, "user") and words.whoami_command is not None
-    if honoured_users and resolved.switch_user is None:
-        notes.append("the login has no second user, so user= and as_user() are not run")
-    if (
-        honoured_users
-        and resolved.switch_user is not None
-        and honours(resolved, "sudo")
-        and second_user_target(resolved) is None
-    ):
-        notes.append("what sudo does for the second user is unknown here, so sudo+user is not run")
-    if (
-        honoured_users
-        and resolved.switch_user is not None
-        and honours(resolved, "sudo")
-        and not resolved.switch_user_may_sudo
-        and second_user_target(resolved) is not None
-    ):
-        notes.append("the second user may not run sudo here, so sudo+user owes sudo's refusal")
-    if (
-        honoured_users
-        and resolved.switch_user is not None
-        and honours(resolved, "sudo")
-        and resolved.switch_user_may_sudo
-        and resolved.switch_user_stand_in
-    ):
-        notes.append("sudo+user is proved by the stand-in sudo only on this cell")
-    if honoured_users and resolved.switch_user_stand_in:
-        notes.append(
-            f"the second user {resolved.switch_user!r} is a stand-in: `su - USER` sets the "
-            "identity `id` reports, with no login, rc or profile of theirs"
-        )
-    if login == ROOT_LOGIN and honours(resolved, "sudo"):
-        notes.append(
-            "the login is root, so the sudo and expects+sudo arms cannot tell an elevation "
-            "from none"
-        )
-    return notes
 
 
 async def _plain_answer(host: BaseHost, resolved: ResolvedCell, token: str) -> str:

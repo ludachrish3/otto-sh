@@ -14,7 +14,7 @@ push gate had seen any of it (#661):
   the rename left under ``src/otto/`` held only a ``__pycache__``, which made
   it importable as a namespace package;
 - gitignored run output older than the committed verdicts it is checked
-  against: ``reports/conformance-observations/``;
+  against: ``reports/kmodcov-observations/``;
 - an untracked source the clean Sphinx build reads: a generated docs page
   whose ignore line the rename had re-pointed.
 

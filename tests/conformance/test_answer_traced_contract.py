@@ -70,11 +70,6 @@ def asked_parts(resolved: ResolvedCell, test_name: str) -> "list[str]":
 
 
 @pytest.mark.entries("run", "session")
-@pytest.mark.observable(
-    "after `set -x` on the entry's shell, four calls each completing with its own exit "
-    "code and its own answer as a line of its value, and no marker of otto's frame in any "
-    "value; the trace lines are not judged"
-)
 async def test_a_prior_set_x_leaves_each_answer_its_own(resolved_cell: ResolvedCell) -> None:
     """Four calls after the trace is on, judged together in the form's parts."""
     label = cell_label(resolved_cell)

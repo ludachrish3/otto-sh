@@ -25,7 +25,7 @@ def main(argv: "list[str]") -> int:
         record = release_record.read(root)
         assert record is not None
         assert record.bed_run is not None
-        release_record.set_bed_head(root, record.run, record.bed_run, head)
+        release_record.set_bed_head(root, record.run, record.bed_run, head, "7")
     return 0
 
 

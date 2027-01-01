@@ -35,7 +35,9 @@ Importing the module needs only the stdlib and ``tomli``; ``mode`` alone loads
 
 import argparse
 import json
+import re
 import sys
+from collections.abc import Collection
 from dataclasses import asdict, dataclass, replace
 from functools import partial
 from pathlib import Path
@@ -108,6 +110,29 @@ class Record:
     """The id of the GitHub run of the bed lanes the release started (absent from older records)."""
     bed_head: "str | None" = None
     """The commit ``release_bed.py wait`` judged green (and held the checkout to), once it did."""
+    bed_results: "str | None" = None
+    """The id of the artifact that holds what that run measured of the conformance contracts."""
+
+    @property
+    def results_line(self) -> str:
+        """The line of the tag's message that names the measured results (:func:`results_named`).
+
+        The commit is the one GitHub measured: the judged and the certified one can hold a matrix
+        and the version as well.
+        """
+        return (
+            f"Bed-results: run {self.bed_run} artifact {self.bed_results} "
+            f"commit {self.trusted_head}"
+        )
+
+
+def results_named(message: str) -> "tuple[str, str, str] | None":
+    """Return the run, the artifact and the commit a tag's *message* names in its one line."""
+    lines = re.findall(r"^Bed-results:.*$", message, re.MULTILINE)
+    named = re.fullmatch(
+        r"Bed-results: run (\d+) artifact (\d+) commit ([0-9a-f]+)", "\n".join(lines)
+    )
+    return None if named is None else (named[1], named[2], named[3])
 
 
 def identity(pid: int) -> RunIdentity:
@@ -179,8 +204,10 @@ def set_bed_run(repo: Path, run: RunIdentity, bed_run: str) -> None:
     _store(repo, _require(repo, run, PENDING), bed_run=bed_run)
 
 
-def set_bed_head(repo: Path, run: RunIdentity, bed_run: str, bed_head: str) -> None:
-    """Record the commit GitHub's lanes were judged on, for *run* and the *bed_run* judged.
+def set_bed_head(
+    repo: Path, run: RunIdentity, bed_run: str, bed_head: str, bed_results: str
+) -> None:
+    """Record the commit GitHub's lanes were judged on and the artifact of what they measured.
 
     The record must be *run*'s ``pending`` and hold that very bed run: a judgement belongs to
     the release and the run of the lanes as ``wait`` read them at its start.
@@ -191,7 +218,7 @@ def set_bed_head(repo: Path, run: RunIdentity, bed_run: str, bed_head: str) -> N
             f"the record holds run {current.bed_run}, not the judged run {bed_run}: "
             "the judgement is not for it"
         )
-    _store(repo, current, bed_head=bed_head)
+    _store(repo, current, bed_head=bed_head, bed_results=bed_results)
 
 
 def _bump_configuration(repo: Path, rev: str) -> "tuple[set[str], str]":
@@ -245,22 +272,35 @@ def _version_only_refusals(
     return why
 
 
+def release_refusals(
+    repo: Path,
+    base: str,
+    head: str,
+    version: str,
+    *,
+    base_is: str,
+    also: "Collection[str]" = (),
+) -> "list[str]":
+    """Why *head*, at *version*, is not *base* plus what a release writes after it.
+
+    That is the changelog, the version and nothing else, but for the files of *also*.
+    """
+    files, old = _bump_configuration(repo, base)
+    return differs_only_in(
+        repo, base, head, files | set(also), base_is=base_is
+    ) or _version_only_refusals(repo, base, head, files, old, version)
+
+
 def _judgement_refusals(repo: Path, current: "Record", head: str, version: str) -> "list[str]":
     """Why *head* is not what GitHub's lanes were judged on, plus what the release writes."""
     if not current.bed_run:
         return ["the record holds no run of the bed lanes: GitHub's side was never started"]
     if not current.bed_head:
         return [f"GitHub's run {current.bed_run} was never judged green (release_bed.py wait)"]
-    files, old = _bump_configuration(repo, current.bed_head)
-    why = differs_only_in(
-        repo,
-        current.bed_head,
-        head,
-        files,
-        base_is="the commit GitHub's lanes were judged on",
-    )
-    if not why:
-        why = _version_only_refusals(repo, current.bed_head, head, files, old, version)
+    if not current.bed_results:
+        return [f"the record names no measured results of GitHub's run {current.bed_run}"]
+    judged_on = "the commit GitHub's lanes were judged on"
+    why = release_refusals(repo, current.bed_head, head, version, base_is=judged_on)
     return why + checkout_refusals(repo)
 
 

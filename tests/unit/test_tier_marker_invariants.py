@@ -37,7 +37,7 @@ from _pytest.mark.expression import Expression
 
 from scripts.gate_stamp_common import test_roots as pyproject_testpaths
 from tests._fixtures.conformance_child import conformance_child_env
-from tests._fixtures.make_recipes import expand_macro_calls, macro_definition
+from tests._fixtures.make_recipes import expand_macro_calls
 from tests._fixtures.paths import CHECKOUT_ROOT, TESTS_ROOT
 
 pytestmark = pytest.mark.interpreter_agnostic
@@ -1340,8 +1340,8 @@ def test_a_lane_that_selects_by_path_cannot_reach_the_busybox_tier():
 
 
 def _makefile_recipes() -> "dict[str, str]":
-    """Target name -> its recipe text, for every Makefile target with a recipe."""
-    makefile = (CHECKOUT_ROOT / "Makefile").read_text()
+    """Target name -> its recipe text (its macros expanded), for every target with a recipe."""
+    makefile = expand_macro_calls((CHECKOUT_ROOT / "Makefile").read_text())
     blocks = re.finditer(r"^([a-zA-Z0-9_.-]+):[^\n]*\n((?:\t[^\n]*\n)+)", makefile, re.MULTILINE)
     return {block.group(1): block.group(2) for block in blocks}
 
@@ -2286,66 +2286,6 @@ def test_no_ci_workflow_invokes_the_bed_venues_lane():
     )
 
 
-def _conformance_part_targets() -> "dict[str, str]":
-    """Target -> recipe for every target that runs a part of the bed selection (#1047).
-
-    The parts' pytest command is the one `conformance_part` macro, written once, so no
-    recipe names the venue knob or a marker expression of its own and the guards above, which
-    read recipe text, do not see them. Found by the macro they call.
-    """
-    return {
-        target: recipe
-        for target, recipe in _makefile_recipes().items()
-        if "$(call conformance_part," in recipe
-    }
-
-
-def _conformance_part_macro() -> str:
-    makefile = (CHECKOUT_ROOT / "Makefile").read_text()
-    found = macro_definition(makefile, "conformance_part")
-    assert found, "the Makefile defines no `conformance_part` macro (guard misparse?)"
-    return found.group(1)
-
-
-def test_the_parts_of_the_bed_lane_together_run_the_whole_selection_in_the_bed_venue():
-    """G11i for the parts: the union of the parts is what reaches the bed and every host kind.
-
-    G11i reads the recipe that exports the venue knob and selects `-m conformance`; the
-    parts export it through one macro. So the same two halves are asserted of that macro: it
-    sets the venue knob and the whole `conformance` selection (a part is a division of the
-    items by the host, never by a marker), and between the targets that call it the parts
-    are exactly the venue's, so a host kind no part owns cannot exist.
-    """
-    from tests.conformance._venue import PARTS
-
-    macro = _conformance_part_macro()
-    assert "OTTO_CONFORMANCE_BED=1" in macro
-    assert 'pytest -m "conformance"' in macro, "the whole selection: the part divides it"
-    assert "OTTO_CONFORMANCE_PART=$(1)" in macro
-    parts = _conformance_part_targets()
-    assert sorted(parts) == sorted(f"conformance-bed-{part}" for part in PARTS), sorted(parts)
-    for target, recipe in parts.items():
-        part = target.removeprefix("conformance-bed-")
-        assert f"$(call conformance_part,{part})" in recipe, (target, recipe)
-
-
-def test_no_ci_workflow_names_a_part_of_the_bed_lane():
-    """G11k for the parts: a workflow job that names one would run it with no lab.
-
-    ``bed.yml`` brings a lab up first and takes its lanes from ``scripts/bed/hosted.py``, so it
-    names none. G11k derives the bed lane as whichever target exports the venue knob in its own
-    recipe; a part exports it through a macro, so it is named here by the macro it calls.
-    """
-    lanes = sorted(_conformance_part_targets())
-    assert lanes, "no Makefile target calls the conformance_part macro (G11i for parts covers this)"
-    running = sorted({(lane, *pair) for lane in lanes for pair in _workflow_jobs_invoking(lane)})
-    assert not running, (
-        f"a workflow job names a part of the conformance suite's BED lane: {running}. Only "
-        f"bed.yml has a lab, and it reads its lanes from scripts/bed/hosted.py; elsewhere every "
-        f"cell would fail to open for the one reason that says nothing about otto."
-    )
-
-
 @pytest.mark.timeout(_CHILD_COLLECTION_TIMEOUT_S + 30)
 def test_the_bed_lane_collects_the_bed_venue():
     """G11l: G11g's reading, taken on the other lane — a real collection.
@@ -2391,19 +2331,20 @@ def test_the_bed_lane_collects_the_bed_venue():
     lanes = _makefile_targets_setting("OTTO_CONFORMANCE_BED")
     assert lanes, "no Makefile lane sets OTTO_CONFORMANCE_BED (G11i covers this)"
     variables = _makefile_simple_variables((CHECKOUT_ROOT / "Makefile").read_text())
-    for target, recipe in sorted(lanes.items()):
+    whole = {
+        target: recipe
+        for target, recipe in lanes.items()
+        if "OTTO_CONFORMANCE_PART" not in _makefile_recipe_env(recipe, variables)
+    }
+    assert whole, "every lane of the bed venue runs only a part of it"
+    for target, recipe in sorted(whole.items()):
         _assert_lane_collects_the_bed_venue(target, recipe, variables)
 
 
 def _assert_lane_collects_the_bed_venue(
     target: str, recipe: str, variables: "dict[str, str]"
 ) -> None:
-    """One knob-setting lane's collection, asserted. See G11l for the reasoning.
-
-    Split out of the test so the guard covers EVERY lane that sets the venue
-    knob rather than a first-sorted one -- there is one today, and a second
-    would otherwise be the lane nobody checked.
-    """
+    """One whole lane's collection, asserted. See G11l for the reasoning."""
     from tests.conformance._bed import bed_space
 
     lane_env = _makefile_recipe_env(recipe, variables)
@@ -2611,17 +2552,16 @@ def test_release_invokes_the_campaign_which_runs_every_excluded_lane_once():
     )
 
 
-def test_the_release_campaign_runs_after_the_matrices():
-    """G13b: the matrices commit, so they follow the functional legs; the campaign holds the bed.
+def test_the_release_campaign_runs_after_the_matrix():
+    """G13b: the matrix commits, so it follows the functional legs; the campaign holds the bed.
 
-    The single docs build after the matrices and the campaign is pinned in
+    The single docs build after the matrix and the campaign is pinned in
     tests/unit/test_make_release_lanes.py
-    (test_the_release_builds_the_docs_once_after_the_matrices_and_the_campaign).
+    (test_the_release_builds_the_docs_once_after_the_matrix_and_the_campaign).
     """
     order = _make_invocations(_makefile_recipes()["release"])
     for earlier, later in (
-        ("nox-release", "release-matrix"),
-        ("release-matrix", "release-kmodcov-matrix"),
+        ("nox-release", "release-kmodcov-matrix"),
         ("release-kmodcov-matrix", "release-campaign"),
     ):
         assert order.index(earlier) < order.index(later), (
@@ -2642,7 +2582,7 @@ def test_the_release_always_runs_coverage_and_runs_no_duplicate_stage():
     selection) is `nox-release` (3.11 to 3.14 only); `profile` (its 38 checks
     run inside the coverage selection) and the trailing `build` (`wheel-check`
     already builds and checks the wheel that is published) leave. `make coverage`
-    runs BEFORE any stage that commits (the matrices) — Q5. Propagation is make's
+    runs BEFORE the stage that commits (the matrix) — Q5. Propagation is make's
     own: a red `make coverage` ends the `&&` chain.
     """
     release = _makefile_recipes()["release"]
@@ -2659,8 +2599,8 @@ def test_the_release_always_runs_coverage_and_runs_no_duplicate_stage():
     )
     assert "stamp" not in release.lower(), "nothing the release runs may read a coverage stamp"
     # Coverage runs before any stage that commits (Q5).
-    assert order.index("coverage") < order.index("release-matrix"), (
-        f"coverage must precede release-matrix; stages: {order}"
+    assert order.index("coverage") < order.index("release-kmodcov-matrix"), (
+        f"coverage must precede release-kmodcov-matrix; stages: {order}"
     )
 
 

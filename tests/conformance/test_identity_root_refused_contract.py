@@ -39,10 +39,6 @@ def asked_parts(resolved: ResolvedCell, test_name: str) -> "list[str]":
 
 @pytest.mark.entries("run", "exec")
 @pytest.mark.legs("proxied", "chained")
-@pytest.mark.observable(
-    "where the login may sudo and the cell declares no password for root: otto's refusal of "
-    "user='root', naming root, and a call naming no user then answering the login"
-)
 async def test_root_by_name_is_refused_and_the_next_call_answers(
     resolved_cell: ResolvedCell,
 ) -> None:

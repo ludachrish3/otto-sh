@@ -28,9 +28,9 @@ runs:
     # upstream in-place rebuild reddens on the push, which is why that job must
     # never cache (see its comment in ci.yml). Detection lives there and stays there.
     #
-    # The hostless legs merely CONSUME them. Ten tests in
-    # `tests/unit/test_support_matrix.py` drive a real hermetic conformance run,
-    # and the hermetic venue builds its BusyBox cells from these artifacts — so
+    # The hostless legs merely CONSUME them. Tests of the
+    # conformance suite (`tests/unit/test_conformance_obligations.py`) collect its
+    # hermetic venue, and that venue builds its BusyBox cells from these artifacts — so
     # an unreachable artifact source reds a DEFAULT-gate job, on the
     # PRIMARY Python only (that module is `interpreter_agnostic`: on the primary
     # the `tests_hostless_guards` session alone runs that family, and every other

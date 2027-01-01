@@ -73,8 +73,7 @@ HOOKED_SUFFIX = "-hooked"
 PROXIED_SUFFIX = "+proxied"
 """What a proxied leg's label adds to its kind: ``bed-unix+proxied[test1:ssh:scp:run]``.
 
-On the kind, as the hooked suffix is, so the label still ends in the cell's axes
-(``tests/_fixtures/support_matrix.py`` checks an observed label against them)."""
+On the kind, as the hooked suffix is, so the label still ends in the cell's axes."""
 
 
 TERMINAL_WORDS: "dict[bool | None, str]" = {None: "unset", True: "on", False: "off"}

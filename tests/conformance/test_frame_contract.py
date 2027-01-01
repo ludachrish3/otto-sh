@@ -37,8 +37,6 @@ Not to be confused with :mod:`otto.testing.conformance`, which asserts that
 pluggable backend interfaces conform. This tree is about host contracts.
 """
 
-from collections.abc import Callable
-
 import pytest
 
 from otto.host.host import BaseHost, exec_own, run_own
@@ -88,16 +86,7 @@ async def own_call(host: BaseHost, resolved: ResolvedCell, command: str) -> Comm
 @pytest.mark.entries("run", "exec")
 @pytest.mark.legs("proxied")
 @pytest.mark.terminals("unset", "another", "refused")
-@pytest.mark.observable(
-    "the value of the first output case of each shape this userland has and of a "
-    "`__OTTO_<id>_BEGIN__` lookalike, under one terminal mode, and of the one-line case "
-    "through otto's own dispatcher for the entry: exact, and none of otto's frame in it or in "
-    "the console, console.log or verbose.log; or, for a value the entry refuses, its refusal "
-    "and none of otto's frame in any of the three"
-)
-async def test_output_of_every_shape_keeps_the_frame_hidden(
-    resolved_cell: ResolvedCell, note_observable: "Callable[[str], None]"
-) -> None:
+async def test_output_of_every_shape_keeps_the_frame_hidden(resolved_cell: ResolvedCell) -> None:
     """No output, one line, many lines and a lookalike come back exact, with no frame.
 
     The sinks are judged for this item by the capture every item of this tree
@@ -127,37 +116,26 @@ async def test_output_of_every_shape_keeps_the_frame_hidden(
                 issue(host, resolved_cell, one_line.command, **terminal_keyword(resolved_cell)),
                 resolved_cell,
             )
-            note_observable(
-                f"{asked}: refused, and none of otto's frame in the console, console.log or "
-                f"verbose.log"
-            )
             return
         cases = [*by_shape.values(), lookalike_case(resolved_cell.vocabulary)]
         keyword = terminal_keyword(resolved_cell)
         got = [await issue(host, resolved_cell, case.command, **keyword) for case in cases]
         wrong = mismatches(got, cases)
         assert not wrong, f"{label}: with {asked}: {wrong}"
-        own = ""
         if resolved_cell.terminal is None:
             answer = await own_call(host, resolved_cell, one_line.command)
             assert mismatches([answer], [one_line]) == [], (
                 f"{label}: otto's own dispatcher for {resolved_cell.entry} returned "
                 f"{answer.output!r} ({answer.retcode}) for `{one_line.command}`"
             )
-            own = ", and of the one-line case through otto's own dispatcher"
     assert_never_minted(resolved_cell, mark)
-    note_observable(
-        f"the exact value of the first output case of each shape ({', '.join(by_shape)}) "
-        f"and a lookalike marker under {asked}{own}: none of otto's frame in a value or in the "
-        f"console, console.log or verbose.log"
-    )
 
 
 # ==========================================================================
 # POSITIVE CONTROL -- proof that this observable CAN GO RED on this cell
 # ==========================================================================
 # See `tests/conformance/_controls.py`. Same `entries` and `legs` markers as
-# the contract: the collator judges a control's cells by its own marker.
+# the contract: each item of the contract owes one of the control.
 
 
 @pytest.mark.entries("run", "exec")

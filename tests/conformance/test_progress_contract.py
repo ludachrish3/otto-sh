@@ -194,10 +194,6 @@ def _promise_of(resolved: ResolvedCell) -> ProgressGranularity:
     return ProgressGranularity(put=put, get=get, note="one event, at the end")
 
 
-@pytest.mark.observable(
-    "the progress events `{cell.transfer}` emits while put() and then get() move a payload "
-    "sized from the backend's own declared stride"
-)
 async def test_progress_events_track_the_bytes_in_both_directions(
     resolved_cell: ResolvedCell, remote_scratch: Path, tmp_path: Path, worker_id: str
 ) -> None:

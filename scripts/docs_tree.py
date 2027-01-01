@@ -54,7 +54,7 @@ RENDERED = (
 )
 """Every git-ignored page (or page asset) rendered at build time, with its renderer.
 
-Their sources are schemas/support_matrix.json, schemas/kmodcov_matrix.json,
+Their sources are tests/conformance/expected.toml, schemas/kmodcov_matrix.json,
 src/otto/check/proven.json, tach.toml, pyproject.toml's Python classifiers and,
 for the release notes, git history: the tags merged into HEAD and the commits
 they hold, rendered through cliff.toml. Makefile SPHINX_SRCS lists every source

@@ -41,7 +41,7 @@ def _judged(repo: TmpGitRepo, *, bed_run: "str | None" = "99") -> str:
     rr.write_pending(repo.root, RUN, trusted_run="u", trusted_head=head)
     if bed_run:
         rr.set_bed_run(repo.root, RUN, bed_run)
-        rr.set_bed_head(repo.root, RUN, bed_run, head)
+        rr.set_bed_head(repo.root, RUN, bed_run, head, "7")
     return head
 
 
@@ -152,7 +152,7 @@ def test_the_cli_writes_the_states_with_make_s_pid(repo: TmpGitRepo) -> None:
     _copy_required(repo)
     assert _pending(repo, _gh(_all_success())) == 0
     rr.set_bed_run(repo.root, RUN, "99")
-    rr.set_bed_head(repo.root, RUN, "99", repo.git("rev-parse", "HEAD").strip())
+    rr.set_bed_head(repo.root, RUN, "99", repo.git("rev-parse", "HEAD").strip(), "7")
     assert rr.main(["--repo", str(repo.root), "certify", "--pid", pid, "--version", "0.18.1"]) == 0
     record = rr.read(repo.root)
     assert record is not None
@@ -441,18 +441,23 @@ def test_the_bed_run_rides_every_later_state_and_a_new_pending_drops_it(repo: Tm
     with pytest.raises(rr.ReleaseError):
         rr.set_bed_run(repo.root, other, "11")  # pending by another run
     rr.set_bed_run(repo.root, RUN, "11")
-    rr.set_bed_head(repo.root, RUN, "11", head)
+    rr.set_bed_head(repo.root, RUN, "11", head, "7")
     record = rr.read(repo.root)
     assert record is not None
-    assert (record.state, record.bed_run, record.bed_head) == ("pending", "11", head)
+    assert (record.state, record.bed_run, record.bed_head, record.bed_results) == (
+        "pending",
+        "11",
+        head,
+        "7",
+    )
     rr.certify(repo.root, RUN, head=head, tree="t", version="0.18.1")
     record = rr.read(repo.root)
     assert record is not None
-    assert (record.bed_run, record.bed_head) == ("11", head)
+    assert (record.bed_run, record.bed_head, record.bed_results) == ("11", head, "7")
     rr.mark_landed(repo.root, RUN, url="u")
     record = rr.read(repo.root)
     assert record is not None
-    assert (record.bed_run, record.bed_head) == ("11", head)
+    assert (record.bed_run, record.bed_head, record.bed_results) == ("11", head, "7")
     _judged(repo, bed_run="12")
     rr.certify(repo.root, RUN, head=head, tree="t", version="0.18.1")
     rr.tip_certified(repo.root, RUN, head=head, tree="t", version="0.18.1")
@@ -462,7 +467,7 @@ def test_the_bed_run_rides_every_later_state_and_a_new_pending_drops_it(repo: Tm
     rr.write_pending(repo.root, RUN, trusted_run="u", trusted_head=head)
     record = rr.read(repo.root)
     assert record is not None
-    assert (record.bed_run, record.bed_head) == (None, None)  # a restart holds the new run only
+    assert (record.bed_run, record.bed_head, record.bed_results) == (None,) * 3  # the new run only
 
 
 def test_a_record_written_before_the_bed_run_existed_reads_with_none(repo: TmpGitRepo) -> None:
@@ -499,9 +504,17 @@ def test_certify_refuses_a_record_whose_run_was_never_judged(repo: TmpGitRepo) -
         _certify(repo)
 
 
+def test_certify_refuses_a_record_that_names_no_measured_results(repo: TmpGitRepo) -> None:
+    _judged(repo)
+    path = repo.root / rr.RECORD
+    path.write_text(json.dumps(json.loads(path.read_text()) | {"bed_results": None}))
+    with pytest.raises(rr.ReleaseError, match="no measured results"):
+        _certify(repo)
+
+
 def test_set_bed_head_needs_a_pending_record_and_is_dropped_by_a_restart(repo: TmpGitRepo) -> None:
     with pytest.raises(rr.ReleaseError):
-        rr.set_bed_head(repo.root, RUN, "99", "h")
+        rr.set_bed_head(repo.root, RUN, "99", "h", "7")
     head = _judged(repo)
     rr.write_pending(repo.root, RUN, trusted_run="u", trusted_head=head)
     record = rr.read(repo.root)
@@ -580,13 +593,15 @@ def test_a_judged_head_belongs_to_the_run_and_the_release_that_read_it(repo: Tmp
     rr.set_bed_run(repo.root, RUN, "99")
     other = rr.RunIdentity(RUN.pid, RUN.pid_started + 1)
     with pytest.raises(rr.ReleaseError, match="by"):
-        rr.set_bed_head(repo.root, other, "99", head)  # another release
+        rr.set_bed_head(repo.root, other, "99", head, "7")  # another release
     with pytest.raises(rr.ReleaseError, match="run 99"):
-        rr.set_bed_head(repo.root, RUN, "12", head)  # another run of the lanes than the judged one
+        rr.set_bed_head(
+            repo.root, RUN, "12", head, "7"
+        )  # another run of the lanes than the judged one
     record = rr.read(repo.root)
     assert record is not None
     assert record.bed_head is None
-    rr.set_bed_head(repo.root, RUN, "99", head)
+    rr.set_bed_head(repo.root, RUN, "99", head, "7")
 
 
 # --- the version files change by the version and nothing else ---

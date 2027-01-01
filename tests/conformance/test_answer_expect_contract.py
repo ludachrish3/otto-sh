@@ -108,14 +108,7 @@ async def _expect(host: BaseHost, pattern: "re.Pattern[str]", label: str) -> str
 # --------------------------------------------------------------------------
 
 
-@pytest.mark.observable(
-    "three rounds of send then expect of the shell's prompt on a host just opened, each "
-    "reading its own answer line up to the prompt after it, with no earlier answer, no earlier "
-    "prompt and no marker of otto's frame"
-)
-async def test_each_expect_returns_its_own_round(
-    resolved_cell: ResolvedCell, note_observable: "Callable[[str], None]"
-) -> None:
+async def test_each_expect_returns_its_own_round(resolved_cell: ResolvedCell) -> None:
     """Three rounds; a round after a failed one is not judged."""
     label = cell_label(resolved_cell)
     pattern = _prompt(resolved_cell)
@@ -148,10 +141,6 @@ async def test_each_expect_returns_its_own_round(
     if judged < ROUNDS:
         later = [part for number in range(judged + 1, ROUNDS + 1) for part in _round_parts(number)]
         parts.leave(*later, after=_round_parts(judged))
-        note_observable(
-            f"round {judged} of send then expect failed, so rounds {judged + 1} to {ROUNDS} "
-            f"were not judged"
-        )
     parts.finish()
 
 

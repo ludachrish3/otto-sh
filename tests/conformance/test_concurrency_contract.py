@@ -26,9 +26,6 @@ _CALLS = 4
 
 
 @pytest.mark.entries("exec")
-@pytest.mark.observable(
-    "each of 4 concurrent execs' value against the token its `distinct_answer_template` printed"
-)
 async def test_concurrent_execs_each_return_their_own_result(resolved_cell: ResolvedCell) -> None:
     """Gathered execs: each value carries its own token and no other call's."""
     words = resolved_cell.vocabulary

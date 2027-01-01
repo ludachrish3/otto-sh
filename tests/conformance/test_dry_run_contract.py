@@ -115,11 +115,6 @@ async def _issue_and_check(resolved: ResolvedCell, *, dry: bool) -> _Issued:
 
 
 @pytest.mark.entries("run", "exec")
-@pytest.mark.observable(
-    "CommandResult.status, .retcode, .command and .value of a command that leaves "
-    "a file at a fresh scratch path, issued under a dry run on an opened host, and whether "
-    "that file is there when the host is asked live afterwards"
-)
 async def test_a_dry_run_reaches_no_device_and_returns_one_shape(
     resolved_cell: ResolvedCell,
 ) -> None:
@@ -133,7 +128,7 @@ async def test_a_dry_run_reaches_no_device_and_returns_one_shape(
 # POSITIVE CONTROL -- proof that this observable CAN GO RED on this cell
 # ==========================================================================
 # See `tests/conformance/_controls.py`. Same `entries` marker as the contract:
-# the collator judges a control's cells by the control's own marker.
+# each item of the contract owes one of the control.
 
 
 @pytest.mark.entries("run", "exec")

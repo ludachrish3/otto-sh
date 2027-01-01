@@ -225,9 +225,9 @@ def test_a_listed_part_never_asked_fails_an_item_with_no_failure():
     parts = Parts("cell", ["put", "get"])
     with parts.bounded("put"):
         pass
-    with pytest.raises(AssertionError, match=r"without asking \['get'\]") as raised:
+    with pytest.raises(PartsFailed, match=r"without asking \['get'\]") as raised:
         parts.finish()
-    assert not isinstance(raised.value, PartsFailed)
+    assert (raised.value.parts, raised.value.left) == (set(), {"get": []})
     with parts.bounded("get", known=False):
         pass
     parts.finish()
@@ -254,9 +254,10 @@ def test_a_known_failure_hides_exactly_the_parts_it_is_said_to(hides, absorbed):
     with parts.bounded("put"):
         raise AssertionError("broken")
     parts.leave("get", after=["put"])
-    with pytest.raises(AssertionError) as raised:
+    with pytest.raises(PartsFailed) as raised:
         parts.finish()
     assert isinstance(raised.value, known.raises) is absorbed
+    assert (raised.value.parts, raised.value.left) == ({"put"}, {"get": ["put"]})
 
 
 def test_a_failure_excuses_no_part_that_was_not_left_for_it():
@@ -265,11 +266,10 @@ def test_a_failure_excuses_no_part_that_was_not_left_for_it():
     with parts.bounded("put"):
         raise AssertionError("broken")
     parts.leave("get", after=["put"])
-    with pytest.raises(
-        AssertionError, match=r"without asking \['after'\]\n\[put\] broken"
-    ) as raised:
+    with pytest.raises(PartsFailed, match=r"without asking \['after'\]\n\[put\] broken") as raised:
         parts.finish()
-    assert not isinstance(raised.value, PartsFailed)
+    assert not isinstance(raised.value, parts_failed("put"))
+    assert (raised.value.parts, raised.value.left) == ({"put"}, {"get": ["put"], "after": []})
 
 
 def test_a_part_is_not_left_for_one_that_did_not_fail():
@@ -278,6 +278,21 @@ def test_a_part_is_not_left_for_one_that_did_not_fail():
         pass
     with pytest.raises(AssertionError, match="left unasked, and none of"):
         parts.leave("get", after=["put"])
+
+
+@pytest.mark.parametrize("asked_first", [True, False])
+def test_a_part_that_was_asked_is_never_left_too(asked_first):
+    """Else the known failure would hide a part that could be asked after all."""
+    parts = Parts("cell", ["put", "get"])
+    if asked_first:
+        with parts.bounded("get"):
+            pass
+    with parts.bounded("put"):
+        raise AssertionError("broken")
+    if not asked_first:
+        parts.leave("get", after=["put"])
+    with pytest.raises(AssertionError, match="both asked and left unasked"):
+        parts.leave("get", after=["put"]) if asked_first else parts.bounded("get")
 
 
 def test_parts_lets_any_other_exception_through_at_once() -> None:

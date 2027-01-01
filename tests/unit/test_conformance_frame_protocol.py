@@ -8,9 +8,8 @@ ordering, not of this code, so it is pinned here by running the conftest's own
 hooks and fixture, imported, under an inner session and reading every phase
 report back.
 
-Also pinned: how the observation classifies each verdict
-(``_observation.outcome_of``), who may carry ``frame_leak_expected``, and that
-a contract's draw is keyed by its whole selection.
+Also pinned: what record each verdict leaves (``_observation.Record``), who may carry
+``frame_leak_expected``, and that a contract's draw is keyed by its whole selection.
 """
 
 import ast
@@ -34,6 +33,7 @@ from tests.conformance._controls import (
 from tests.conformance._entry import RUN, Selection, selection_of, with_entry
 from tests.conformance._framing import PERSON_PLACES, Finding
 from tests.conformance._login_capture import LOGIN_PLACES
+from tests.conformance._observation import Record, read_records, write_record
 from tests.conformance._sample import cell_label
 
 # Its subject is the conformance suite's own plan and judges; the suite runs on one Python.
@@ -60,7 +60,6 @@ from tests.conformance.conftest import (  # noqa: F401
     pytest_runtest_makereport,
     pytest_runtest_setup,
 )
-from tests.conformance._observation import failure_summary, outcome_of
 
 # The probes stand in for the injecting controls; the refusal of an unlisted
 # test is read from this same constant.
@@ -75,6 +74,8 @@ _controls.FRAME_LEAK_INJECTORS = (
     "test_probes.py::test_login_marker_on_the_terminal_only",
     "test_probes.py::test_login_planted_but_never_printed",
     "test_green.py::test_marker_leak",
+    "test_both.py::test_marker_leak",
+    "test_both.py::test_marker_console_only",
 )
 
 _REPORTS = {}
@@ -98,8 +99,6 @@ def pytest_runtest_logreport(report):
         return
     row = {
         "name": report.nodeid.split("::", 1)[1].split("[", 1)[0],
-        "outcome": outcome_of(reports),
-        "summary": failure_summary(reports),
         "properties": dict(report.user_properties),
     }
     for when, phase in reports.items():
@@ -121,7 +120,7 @@ import pytest
 from otto.host.command_frame import SessionMarkers
 from otto.result import CommandResult
 from otto.utils import Status
-from tests.conformance import _framing
+from tests.conformance import _framing, _recording
 from tests.conformance import conftest as _conftest
 from tests.conformance._cells import hermetic_space
 from tests.conformance._framing import PERSON_PLACES, Finding
@@ -171,7 +170,10 @@ def known_leak(resolved, test_name, item):
 
 
 # These tests are no row of the matrix: each is its own behaviour, with the leak above.
-_conftest.behaviour_of = lambda node: (getattr(node, "originalname", node.name), "contract")
+_conftest.behaviour_of = _recording.behaviour_of = lambda node: (
+    getattr(node, "originalname", node.name),
+    "control" if "test_marker_" in node.name else "contract",
+)
 _conftest._promise.known_leak = known_leak
 
 
@@ -489,7 +491,7 @@ def test_a_session_with_one_leak_exits_one(pytester, monkeypatch):
 
 
 def test_the_item_mark_is_set_in_the_body_and_reset_after(rows):
-    assert rows["test_mark_is_set_in_the_body"]["outcome"] == "passed"
+    assert rows["test_mark_is_set_in_the_body"]["call"]["outcome"] == "passed"
     assert all(row["properties"]["mark_after"] is None for row in rows.values())
 
 
@@ -502,20 +504,12 @@ def test_an_xfail_marked_item_whose_cleanup_raises_and_leaks_is_red(rows):
     assert row["teardown"]["wasxfail"] is None
     assert "cleanup broke" in row["teardown"]["text"]
     assert _LEAK_LINE in row["teardown"]["text"]
-    assert row["outcome"] == "failed"
 
 
 def test_an_expected_leak_does_not_hide_a_cleanup_exception(rows):
     row = rows["test_hook_cleanup_error_leak"]
     assert row["teardown"]["outcome"] == "failed"
     assert "cleanup broke" in row["teardown"]["text"]
-
-
-def test_a_failing_body_with_its_expected_leak_is_summarised_by_the_body(rows):
-    row = rows["test_hook_fails_leak"]
-    assert row["outcome"] == "failed"
-    assert row["teardown"]["outcome"] == "skipped"
-    assert row["summary"].startswith("call: "), row["summary"]
 
 
 @pytest.mark.parametrize(
@@ -533,11 +527,11 @@ def test_a_wrong_frame_declaration_is_an_error_of_its_item(rows, name, message):
 
 
 def test_the_sizing_id_minted_by_a_wide_fixture_is_not_refused(rows):
-    assert rows["test_sizing_fixture"]["outcome"] == "passed"
+    assert rows["test_sizing_fixture"]["call"]["outcome"] == "passed"
 
 
 def test_frame_text_of_a_session_opened_in_an_earlier_item_fails_the_item_it_appears_in(rows):
-    assert rows["test_held_mint"]["outcome"] == "passed"
+    assert rows["test_held_mint"]["call"]["outcome"] == "passed"
     row = rows["test_held_leak"]
     assert row["teardown"]["outcome"] == "failed"
     text = row["teardown"]["text"]
@@ -549,7 +543,6 @@ def test_frame_text_of_a_session_opened_in_an_earlier_item_fails_the_item_it_app
 def test_a_clean_item_is_untouched(rows):
     row = rows["test_pass_clean"]
     assert row["teardown"]["outcome"] == "passed"
-    assert row["outcome"] == "passed"
 
 
 def test_a_leak_fails_a_passing_item_at_teardown(rows):
@@ -559,8 +552,6 @@ def test_a_leak_fails_a_passing_item_at_teardown(rows):
     assert "frame text reached a person" in row["teardown"]["text"]
     assert _LEAK_LINE in row["teardown"]["text"]
     assert "__OTTO_a1b2c3d4e5f6_BEGIN__" in row["teardown"]["text"]
-    # A leak is the contract failing, not the run erroring.
-    assert row["outcome"] == "failed"
 
 
 def test_a_failing_body_and_a_leak_both_show(rows):
@@ -578,9 +569,6 @@ def test_a_strict_xfail_does_not_absorb_a_leak_when_the_body_fails(rows):
     assert row["teardown"]["outcome"] == "failed"
     assert row["teardown"]["wasxfail"] is None
     assert _LEAK_LINE in row["teardown"]["text"]
-    assert row["outcome"] == "failed"
-    assert row["summary"].startswith("teardown: "), row["summary"]
-    assert "__OTTO_a1b2c3d4e5f6_BEGIN__" in row["summary"]
 
 
 def test_a_strict_xfail_whose_body_passes_names_both(rows):
@@ -589,14 +577,12 @@ def test_a_strict_xfail_whose_body_passes_names_both(rows):
     assert "[XPASS(strict)] body defect" in row["call"]["text"]
     assert row["teardown"]["outcome"] == "failed"
     assert _LEAK_LINE in row["teardown"]["text"]
-    assert row["outcome"] == "failed"
 
 
 def test_a_strict_xfail_with_no_leak_stays_an_expected_failure(rows):
     row = rows["test_xfail_fails_clean"]
     assert row["call"]["outcome"] == "skipped"
     assert row["teardown"]["outcome"] == "passed"
-    assert row["outcome"] == "xfailed"
 
 
 def test_a_known_leak_declared_by_the_module_found_is_an_expected_failure(rows):
@@ -605,18 +591,13 @@ def test_a_known_leak_declared_by_the_module_found_is_an_expected_failure(rows):
     assert row["call"]["outcome"] == "passed"
     assert row["teardown"]["outcome"] == "skipped"
     assert row["teardown"]["wasxfail"] == reason
-    assert row["outcome"] == "xfailed"
-    assert row["summary"] == f"teardown: expected failure -- frame leak: {reason}"
 
 
 def test_a_control_whose_injected_leak_reaches_every_place_passes(rows):
-    # The collator counts only a control that PASSED as backing a cell.
     row = rows["test_marker_leak"]
     assert row["call"]["outcome"] == "passed"
     assert row["teardown"]["outcome"] == "passed"
     assert row["teardown"]["wasxfail"] is None
-    assert row["outcome"] == "passed"
-    assert row["summary"] is None
 
 
 @pytest.mark.parametrize("name", ["test_hook_clean", "test_marker_clean"])
@@ -625,7 +606,6 @@ def test_an_expected_leak_not_found_fails(rows, name):
     reason = "known leak by hook" if "hook" in name else "injected on purpose"
     assert row["teardown"]["outcome"] == "failed"
     assert f"expected a frame leak ({reason}) and found none" in row["teardown"]["text"]
-    assert row["outcome"] == "failed"
 
 
 def test_a_control_whose_frame_misses_a_place_a_person_reads_fails_naming_it(rows):
@@ -635,40 +615,10 @@ def test_a_control_whose_frame_misses_a_place_a_person_reads_fails_naming_it(row
     text = row["teardown"]["text"]
     assert "expected the frame in console.log, verbose.log (injected on purpose)" in text
     assert "console: " in text
-    assert row["outcome"] == "failed"
-
-
-@pytest.mark.parametrize(
-    ("probe", "backed"),
-    [("test_marker_leak", True), ("test_marker_console_only", False)],
-    ids=["leak in every place", "leak in the console only"],
-)
-def test_a_frame_control_record_backs_its_cell_exactly_when_its_leak_reached_every_place(
-    rows, probe, backed
-):
-    """The collator pairs a contract's pass with a control that PASSED on the same cell.
-
-    The control's outcome is the one the inner session's real reports gave,
-    filed as the observation record files it (``_observation.outcome_of``).
-    """
-    from scripts.collate_support_matrix import _passed_controls, _unbacked_passes
-    from tests.conformance._controls import positive_control_for
-    from tests.conformance._observation import PASSED
-
-    cell = "bed-unix[test1:ssh:scp:run]"
-    control = {
-        "outcome": rows[probe]["outcome"],
-        "nodeid": f"{positive_control_for('frame-output')}[{cell}]",
-        "cell_label": cell,
-    }
-    passed, refusal = _passed_controls("frame-output", [control])
-    assert refusal is None
-    unbacked = _unbacked_passes([{"cell_label": cell, "outcome": PASSED}], passed)
-    assert unbacked == ([] if backed else [cell])
 
 
 def test_a_control_whose_frame_reaches_every_place_misses_nothing(rows):
-    assert rows["test_marker_leak"]["outcome"] == "passed"
+    assert rows["test_marker_leak"]["call"]["outcome"] == "passed"
     assert not _conformance_conftest.frame_places_missing(_FOUND, _DECLARED)
 
 
@@ -714,14 +664,12 @@ def test_a_control_holding_its_injection_and_another_marker_fails(rows):
     text = row["teardown"]["text"]
     assert "frame text the control did not inject" in text
     assert "__OTTO_a1b2c3d4e5f6_BEGIN__" in text
-    assert row["outcome"] == "failed"
 
 
 def test_a_control_whose_own_marker_misses_a_sink_fails_though_another_is_there(rows):
     row = rows["test_marker_missing_with_another"]
     assert row["teardown"]["outcome"] == "failed"
     assert "expected the frame in console.log, verbose.log" in row["teardown"]["text"]
-    assert row["outcome"] == "failed"
 
 
 def test_a_value_only_leak_under_a_strict_xfail_fails(rows):
@@ -730,7 +678,6 @@ def test_a_value_only_leak_under_a_strict_xfail_fails(rows):
     assert row["teardown"]["outcome"] == "failed"
     assert "value: " in row["teardown"]["text"]
     assert "__OTTO_b9b8b7b6b5b4_BEGIN__" in row["teardown"]["text"]
-    assert row["outcome"] == "failed"
 
 
 def test_a_leaking_cleanup_value_after_an_expected_body_failure_fails(rows):
@@ -738,7 +685,6 @@ def test_a_leaking_cleanup_value_after_an_expected_body_failure_fails(rows):
     assert row["call"]["outcome"] == "skipped"
     assert row["teardown"]["outcome"] == "failed"
     assert "__OTTO_d9d8d7d6d5d4_BEGIN__" in row["teardown"]["text"]
-    assert row["outcome"] == "failed"
 
 
 def test_a_known_leak_outside_the_places_its_hook_bounds_fails(rows):
@@ -747,7 +693,6 @@ def test_a_known_leak_outside_the_places_its_hook_bounds_fails(rows):
     text = row["teardown"]["text"]
     assert "frame text reached a person" in text
     assert "console: " in text
-    assert row["outcome"] == "failed"
 
 
 def test_a_setup_error_with_a_leak_reports_both(rows):
@@ -908,7 +853,6 @@ def test_a_child_leak_fails_an_item_under_an_unrelated_strict_xfail(rows):
     assert row["teardown"]["outcome"] == "failed"
     assert row["teardown"]["wasxfail"] is None
     assert "terminal: child __OTTO_a7a7a7a7a7a7_BEGIN__" in row["teardown"]["text"]
-    assert row["outcome"] == "failed"
 
 
 def test_a_child_leak_fails_an_item_whose_body_raised_first(rows):
@@ -917,13 +861,11 @@ def test_a_child_leak_fails_an_item_whose_body_raised_first(rows):
     assert "body broke first" in row["call"]["text"]
     assert row["teardown"]["outcome"] == "failed"
     assert "__OTTO_a7a7a7a7a7a7_" in row["teardown"]["text"]
-    assert row["outcome"] == "failed"
 
 
 def test_a_login_control_passes_when_its_marker_is_in_both_login_places(rows):
     row = rows["test_login_marker_in_both"]
     assert row["teardown"]["outcome"] == "passed"
-    assert row["outcome"] == "passed"
 
 
 def test_a_login_control_missing_a_login_place_fails_naming_it(rows):
@@ -931,7 +873,6 @@ def test_a_login_control_missing_a_login_place_fails_naming_it(rows):
     assert row["teardown"]["outcome"] == "failed"
     text = row["teardown"]["text"]
     assert "expected the frame in session.log (injected on purpose)" in text
-    assert row["outcome"] == "failed"
 
 
 def test_a_login_control_whose_child_never_printed_its_marker_fails_naming_both_places(rows):
@@ -947,11 +888,10 @@ def test_a_login_control_whose_child_never_printed_its_marker_fails_naming_both_
     text = row["teardown"]["text"]
     places = ", ".join(LOGIN_PLACES)
     assert f"expected the frame in {places} (injected on purpose) and found it in none" in text
-    assert row["outcome"] == "failed"
 
 
 _BOTH = """\
-from tests.conformance._parts import parts_failed
+from tests.conformance._parts import Parts, parts_failed
 
 KNOWN = parts_failed("run-codes", "run-answers")
 OTHER = parts_failed("run-codes")
@@ -989,7 +929,130 @@ def test_hook_both_extra_leak(resolved_cell):
     leak()
     child_leak()
     raise KNOWN("lagged")
+
+
+@pytest.mark.parametrize("resolved_cell", [CELL])
+def test_hook_both_clean_up_raises(resolved_cell, broken_cleanup):
+    pass
+
+
+@pytest.fixture
+def quiet_broken_cleanup():
+    yield
+    raise RuntimeError("cleanup broke")
+
+
+@pytest.mark.parametrize("resolved_cell", [CELL])
+def test_plain_clean_up_raises(resolved_cell, quiet_broken_cleanup):
+    pass
+
+
+@pytest.fixture
+def broken_setup():
+    raise RuntimeError("setup broke")
+
+
+@pytest.mark.parametrize("resolved_cell", [CELL])
+def test_hook_both_no_call(resolved_cell, broken_setup):
+    pass
+
+
+@pytest.mark.parametrize("resolved_cell", [CELL])
+def test_plain_skipped(resolved_cell):
+    pytest.skip("not today")
+
+
+@pytest.mark.xfail(reason="body defect", strict=True, raises=parts_failed("asked"))
+@pytest.mark.parametrize("resolved_cell", [CELL])
+def test_plain_hidden_part(resolved_cell):
+    parts = Parts("probe", owed=["asked", "other", "read"])
+    with parts.bounded("other"):
+        pass
+    with parts.bounded("asked"):
+        assert False, "no answer"
+    parts.leave("read", after=["asked"])
+    parts.finish()
+
+
+@pytest.mark.parametrize("resolved_cell", [CELL])
+def test_plain_raises_before_it_finishes(resolved_cell):
+    with Parts("probe", owed=["asked"]).bounded("asked"):
+        raise OSError("the connection was lost")
+
+
+@pytest.mark.parametrize("resolved_cell", [CELL])
+def test_plain_passes(resolved_cell):
+    pass
+
+
+@pytest.mark.frame_leak_expected("injected on purpose")
+@pytest.mark.parametrize("resolved_cell", [CELL])
+def test_marker_leak(resolved_cell):
+    inject()
+
+
+@pytest.mark.frame_leak_expected("injected on purpose")
+@pytest.mark.parametrize("resolved_cell", [CELL])
+def test_marker_console_only(resolved_cell):
+    from otto.console import CONSOLE
+
+    markers = SessionMarkers.for_session(session_id="c1c2c3c4c5c6")
+    _framing.declare_injection(markers)
+    CONSOLE.print(markers.begin)
 """
+
+
+_RECORDED = {
+    "test_hook_both_present": ("known", ["run-answers", "run-codes"], "expected", ""),
+    "test_hook_both_body_fixed": ("xpassed", [], "expected", ""),
+    "test_hook_both_leak_fixed": ("known", ["run-answers", "run-codes"], "missing", ""),
+    "test_hook_both_wrong_parts": ("failed", ["run-codes"], "expected", ""),
+    "test_hook_both_extra_leak": ("known", ["run-answers", "run-codes"], "leaked", ""),
+    "test_hook_both_clean_up_raises": ("passed", [], "expected", "cleanup"),
+    "test_plain_clean_up_raises": ("passed", [], "clean", "cleanup"),
+    "test_hook_both_no_call": ("not run", [], "unasked", "setup"),
+    "test_plain_skipped": ("skipped", [], "clean", ""),
+    "test_plain_hidden_part": ("known", ["asked"], "clean", ""),
+    "test_plain_raises_before_it_finishes": ("failed", [], "clean", ""),
+    "test_plain_passes": ("passed", [], "clean", ""),
+    "test_marker_leak": ("passed", [], "clean", ""),
+    "test_marker_console_only": ("passed", [], "missing", ""),
+}
+"""By probe, its record's body, failed parts, frame and trouble."""
+
+
+def test_a_record_says_the_body_the_frame_and_the_trouble_each_apart(pytester, monkeypatch):
+    """Also without a directory for records, where the verdicts are the same and nothing is left."""
+    _inner(pytester, monkeypatch, test_both=_BOTH)
+    monkeypatch.setenv("OTTO_CONFORMANCE_RUN", "the-run")
+    args = (*INNER_ARGS, "-p", "no:randomly")
+    with_records = pytester.runpytest_subprocess(*args)
+    records = read_records(pytester.path / "observations")
+    found = {one.behaviour: (one.body, one.failed, one.frame, one.trouble) for one in records}
+    why = {one.behaviour: one.why for one in records}
+    assert found == _RECORDED, why
+    assert len(records) == len(_RECORDED)
+    assert {one.run for one in records} == {"the-run"}
+    controls = {one.behaviour for one in records if one.item == "control"}
+    assert controls == {"test_marker_leak", "test_marker_console_only"}
+    assert len({one.route for one in records}) == 1
+    left = {one.behaviour: one.left for one in records if one.left}
+    assert left == {"test_plain_hidden_part": {"read": ["asked"]}}
+    assert "no answer" not in why["test_plain_passes"]
+    assert "cleanup broke" in why["test_hook_both_clean_up_raises"]
+    assert "found none" in why["test_hook_both_leak_fixed"]
+
+    monkeypatch.delenv("OTTO_CONFORMANCE_OBSERVATIONS")
+    before = sorted(pytester.path.rglob("*.json"))
+    without = pytester.runpytest_subprocess(*args)
+    assert without.parseoutcomes() == with_records.parseoutcomes()
+    assert sorted(pytester.path.rglob("*.json")) == before
+
+
+def test_a_second_record_of_one_item_is_kept_beside_the_first(tmp_path):
+    one = Record(run="r", behaviour="b", route="x", item="contract", body="passed")
+    assert write_record(tmp_path, one) != write_record(tmp_path, one)
+    assert read_records(tmp_path) == [one, one]
 
 
 def test_a_body_expectation_and_a_leak_expectation_stand_apart(pytester, monkeypatch):

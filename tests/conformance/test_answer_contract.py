@@ -80,10 +80,6 @@ async def asked_by(host: BaseHost, resolved: ResolvedCell) -> "AsyncIterator[Cal
 
 
 @pytest.mark.entries("run", "exec", "session", "app_shell")
-@pytest.mark.observable(
-    "each of two follow-up calls through one entry returns exactly its own distinct answer "
-    "and, for a command, its own exit code; an application shell's reply carries no exit code"
-)
 async def test_a_follow_up_returns_only_its_own_answer(resolved_cell: ResolvedCell) -> None:
     """Two follow-ups through the entry, each exactly its own answer."""
     label = cell_label(resolved_cell)

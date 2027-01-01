@@ -201,6 +201,22 @@ def gh_api(
     return result.stdout
 
 
+def gh_bytes(endpoint: str) -> bytes:
+    """Return what ``gh api <endpoint>`` answers as it is, for a file; raise ``OSError``."""
+    try:
+        done = subprocess.run(  # noqa: S603
+            ["gh", "api", endpoint],  # noqa: S607
+            capture_output=True,
+            timeout=GH_API_TIMEOUT,
+            check=False,
+        )
+    except subprocess.TimeoutExpired as exc:
+        raise OSError(f"gh api {endpoint}: {exc}") from exc
+    if done.returncode != 0:
+        raise OSError(f"gh api {endpoint}: {done.stderr.decode(errors='replace').strip()}")
+    return done.stdout
+
+
 def gh_rows(api: "Callable[..., str]", endpoint: str, jq: str) -> "list[dict]":
     """Return every row of a paginated list, read through *api* (:func:`gh_api`).
 

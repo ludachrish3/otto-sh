@@ -7,16 +7,13 @@ driven through the conformance conftest's own hooks.
 
 import asyncio
 import contextlib
-import json
 from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 
-from scripts.collate_support_matrix import collate
 from tests._fixtures.ftp_jail import SCRIPT, ftp_jail
 from tests._fixtures.profiles import Cell
-from tests._fixtures.support_matrix import MATRIX_PATH
 from tests.conformance import _ftp_jail_cell, _path_domain, _spaces
 from tests.conformance import conftest as _conformance_conftest
 from tests.conformance import test_path_contract as _path_contract
@@ -30,7 +27,6 @@ from tests.conformance._ftp_jail_cell import (
     server_dir,
     transfer_dir,
 )
-from tests.conformance._observation import observation_record, profile_for
 from tests.conformance._promise import known_failure
 from tests.conformance._sample import cell_label
 from tests.conformance._venue import BED, HERMETIC
@@ -233,28 +229,6 @@ def test_each_contract_on_the_jail_is_its_own_known_failure_and_no_control_is(on
         known = known_failure(jail_cell, row)
         assert (None if known is None else known.raises.parts) == parts, row
         assert known_failure(jail_cell, row, CONTROL) is None, row
-
-
-def test_a_jail_record_names_no_profile_and_the_collator_discards_it(on_the_bed):
-    committed = json.loads(MATRIX_PATH.read_text())
-    (resolved,) = ftp_jail_space()
-    contract = f"tests/conformance/test_path_contract.py::{_CONTRACTS[0]}"
-    assert profile_for(resolved.cell.element) is None
-    record = observation_record(
-        resolved=resolved,
-        venue=BED,
-        contract=contract,
-        nodeid=f"{contract}[{cell_label(resolved)}]",
-        outcome="xfailed",
-    )
-    assert record["profile"] is None
-
-    result = collate(committed, [record])
-
-    assert result.kept == 0
-    reasons = [bucket.reason for bucket in result.discarded]
-    assert any(reason.startswith("names no profile column") for reason in reasons), reasons
-    assert result.matrix["cells"] == committed["cells"]
 
 
 def test_an_opted_in_unmarked_module_whose_extras_add_no_cell_takes_the_session_draw(

@@ -334,17 +334,6 @@ def see_login(login: LibraryLogin, directory: Path) -> LoginSeen:
 @pytest.mark.entries("login")
 @pytest.mark.legs("proxied", "chained")
 @pytest.mark.logins("unnamed", "server-refused")
-@pytest.mark.observable(
-    "for host.login() called from Python on a pseudo-terminal, naming no user -- on the host's "
-    "login reached through one switch, and through two where the host declares a user reached "
-    "by a proxy -- the who-am-I command typed "
-    "at its prompt answers exactly the proxied login, "
-    "the accounts on the session's own process ancestry are the ones the switches pass "
-    "through, and the login ends when it is left with exit; host.login(user=) naming a "
-    "declared login the server refuses is denied by that server, by name, and no switch is "
-    "started; on an "
-    "embedded host, which has no accounts, a login naming no user opens a shell that answers"
-)
 async def test_a_library_login_lands_as_the_user_it_is_for(
     resolved_cell: ResolvedCell, tmp_path: Path
 ) -> None:

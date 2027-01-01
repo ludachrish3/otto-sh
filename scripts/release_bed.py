@@ -15,7 +15,8 @@ runners. Three verbs:
     Polls the run until it is completed and every lane is green (the event), bounded by
     ``--timeout-s`` (which only turns a hang into an error), then holds the checkout to the code
     GitHub tested (:func:`code_refusals`) and writes the judged HEAD into the record
-    (``bed_head``), which ``release_record.py certify`` requires and holds the final HEAD to.
+    (``bed_head``) with the artifact of what the run measured (``bed_results``), which
+    ``release_record.py certify`` requires and holds the final HEAD to.
 
 The judgement (:func:`judge`) reads the jobs of EVERY attempt of the run: a job counts for its
 lane when its step ``Run the lane`` started, so a rerun fills a gap (a job that never ran its
@@ -43,6 +44,7 @@ from scripts.gate_stamp_common import (  # noqa: E402
 from scripts.local_gate_status import (  # noqa: E402
     GhRunner,
     gh_api,
+    gh_rows,
     poll,
     run_gh,
     run_jobs,
@@ -54,6 +56,8 @@ POLL_INTERVAL_S = 60.0
 LANE_STEP = "Run the lane"
 MATRIX_FILES = frozenset(gate_scope.MEASURED_ROWS)
 """What the release's matrix stages commit after the commit GitHub tested."""
+RESULTS_FILE = "conformance-results.json"
+"""The measured conformance results: the file of a bed run, of its artifact and of a release."""
 _RUN_FIELDS = "{status, head_sha, html_url, run_attempt}"
 _SUCCESS = "success"
 _SKIPPED = "skipped"
@@ -129,31 +133,71 @@ class _State(NamedTuple):
     finished: bool
     attempt: int
     url: str
+    results: "str | None"
+    """The artifact with what copy 1 of the conformance lane measured, once the run has it."""
+
+
+RESULTS_LANE = next(key for key, lane in hosted.RUNNER_LANES.items() if lane.judges)
+
+
+def results_artifact(copy: "int | str", attempt: "int | str", status: str) -> str:
+    """Name what ``bed.yml`` keeps the measured results under: THE ONE SPELLING."""
+    return f"conformance-results-copy{copy}-attempt{attempt}-{status}"
+
+
+def _results_artifact(
+    api: "Callable[..., str]", slug: str, run_id: str, jobs: "list[dict]"
+) -> "str | None":
+    """Return the id of the artifact the green job of copy 1 of the results lane kept."""
+    name = f"{hosted.job_name(RESULTS_LANE)} (copy 1)"
+    attempts = [
+        int(job["run_attempt"])
+        for job in jobs
+        if str(job.get("name", "")).endswith(name)
+        and _counted(job)
+        and _finished(job)
+        and job.get("conclusion") == _SUCCESS
+    ]
+    if not attempts:
+        return None
+    kept = results_artifact(1, max(attempts), _SUCCESS)
+    endpoint = f"repos/{slug}/actions/runs/{run_id}/artifacts?name={kept}"
+    ids = [str(row["id"]) for row in gh_rows(api, endpoint, ".artifacts[]") if not row["expired"]]
+    return ids[0] if len(ids) == 1 else None
 
 
 def _read(api: "Callable[..., str]", slug: str, run_id: str) -> _State:
-    """Read the run, its jobs of every attempt, then the run again (``OSError``: no answer)."""
+    """Read the run, its jobs of every attempt and its results artifact, then the run again.
+
+    ``OSError``: no answer.
+    """
     endpoint = f"repos/{slug}/actions/runs/{run_id}"
     try:
         run = json.loads(api(endpoint, _RUN_FIELDS))
     except ValueError as exc:
         raise OSError(f"gh api {endpoint}: the answer is not JSON ({exc})") from exc
     jobs = run_jobs(api, slug, run_id, attempts="all")
+    completed = run.get("status") == "completed"
+    results = _results_artifact(api, slug, run_id, jobs) if completed else None
     try:
         after = json.loads(api(endpoint, _RUN_FIELDS))
     except ValueError as exc:
         raise OSError(f"gh api {endpoint}: the answer is not JSON ({exc})") from exc
     # A rerun can start between the two reads of the run: the jobs read in between may then be
-    # attempt 1's, whose greens say nothing of attempt 2. Finished means the run was completed
-    # before the jobs and after them, as the same attempt.
+    # attempt 1's, whose greens say nothing of attempt 2, and so may the results. Finished means
+    # the run was completed before the jobs and after them, as the same attempt.
     finished = (
-        run.get("status") == "completed"
+        completed
         and after.get("status") == "completed"
         and run.get("run_attempt") == after.get("run_attempt")
     )
     lanes = judge(jobs, lane_names(), run_finished=finished)
     return _State(
-        lanes, finished, int(after.get("run_attempt") or 1), str(after.get("html_url", ""))
+        lanes,
+        finished,
+        int(after.get("run_attempt") or 1),
+        str(after.get("html_url", "")),
+        results,
     )
 
 
@@ -364,6 +408,14 @@ def wait(
             flush=True,
         )
         return 1
+    if state.results is None:
+        print(
+            f"release-bed: run {state.url} is green and has no artifact with what it measured: "
+            "start the release again",
+            file=sys.stderr,
+            flush=True,
+        )
+        return 1
     head = _git(repo, "rev-parse", "HEAD").strip()  # the one HEAD of this judgement
     refusals = code_refusals(repo, record.trusted_head or "", head)
     actual = _git(repo, "rev-parse", "HEAD").strip()
@@ -371,7 +423,7 @@ def wait(
         refusals.append(f"HEAD is {actual}, not {head}, which was judged")
     if _other_code(refusals):
         return 1
-    release_record.set_bed_head(repo, record.run, run_id, head)
+    release_record.set_bed_head(repo, record.run, run_id, head, state.results)
     print(
         f"GitHub's bed is green on {record.trusted_head}, judged on {head}: {state.url}",
         flush=True,
