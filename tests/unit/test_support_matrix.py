@@ -131,6 +131,7 @@ from tests.conformance._expected import CONTRACT, KNOWN_FAILURE, entries
 from tests.conformance._halves import md5_of as md5_of_bytes
 from tests.conformance._log import logged_lines
 from tests.conformance._mints import watch_mints
+from tests.conformance._nc_rungs import NETCAT
 from tests.conformance._obligations import items_of, row_of
 from tests.conformance._parts import parts_failed
 from tests.conformance._promise import failing_routes, promised_items
@@ -4417,12 +4418,13 @@ def test_a_page_with_no_known_failure_says_so_and_keeps_what_is_refused(monkeypa
 
 
 def test_each_kind_of_host_names_the_versions_its_promises_are_tested_on():
-    """A reader looks for the version they run; the lab data is the one list of them."""
+    """A reader looks for the version they run; the lab data is the one list of them. The netcat
+    checks have a page of their own, so a host that only they reach is not one."""
     page = _page()
     drawn = {
         (one.resolved.kind, profile_for(one.resolved.cell.element))
         for one in promised_items(BED)
-        if one.promise.drawn
+        if one.promise.drawn and one.promise.behaviour != NETCAT
     }
     for kind, name in (("bed-busybox", "BusyBox"), ("bed-zephyr", "Zephyr")):
         own = page.partition(f"\n(known-failures-{kind})=\n")[2].partition("\n(known-failures-")[0]
@@ -4524,7 +4526,8 @@ def _branch_cells() -> "dict[tuple[str, int], list[ResolvedCell]]":
     }
     for venue in (BED, HERMETIC):
         for one in promised_items(venue):
-            surface = one.promise.behaviour
+            if (surface := one.promise.behaviour) == NETCAT:
+                continue  # it has a page of its own
             holds = [n for n, arm in enumerate(VOICE[surface].branches) if arm.when(one.resolved)]
             assert len(holds) <= 1, (surface, holds, one.promise.route)
             for number in holds:

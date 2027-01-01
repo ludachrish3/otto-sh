@@ -483,6 +483,51 @@ def test_a_session_of_green_shapes_exits_zero(pytester, monkeypatch):
     result.assert_outcomes(passed=3, xfailed=2)
 
 
+_SKIPS = """
+@pytest.fixture
+def skipping():
+    pytest.skip("not today")
+
+
+@pytest.mark.parametrize("resolved_cell", [CELL])
+def test_hook_skips_in_its_body(resolved_cell):
+    pytest.skip("not today")
+
+
+@pytest.mark.parametrize("resolved_cell", [CELL])
+def test_hook_skips_in_a_fixture(resolved_cell, skipping):
+    pass
+
+
+@pytest.mark.skip(reason="not today")
+def test_skips_by_its_mark():
+    pass
+
+
+@pytest.mark.xfail(reason="known", strict=True)
+def test_fails_as_known():
+    raise AssertionError
+"""
+
+
+def test_a_skip_on_the_bed_is_an_error_and_a_known_failure_is_not(pytester, monkeypatch):
+    """Its record still says that it was skipped, and nothing of the leak that is known there.
+
+    Off the bed a skip stays one: ``test_plain_skipped`` holds that.
+    """
+    _inner(pytester, monkeypatch, test_skips=_SKIPS)
+    monkeypatch.setenv("OTTO_CONFORMANCE_BED", "1")
+    result = pytester.runpytest_subprocess(*INNER_ARGS, "-p", "no:randomly")
+    assert result.ret == 1, result.stdout.str()
+    result.assert_outcomes(failed=1, errors=2, xfailed=1)
+    result.stdout.fnmatch_lines(["*no item may skip on the bed*not today*"])
+    records = read_records(pytester.path / "observations")
+    assert {(one.behaviour, one.body, one.frame, one.trouble) for one in records} == {
+        (f"test_hook_skips_in_{where}", "skipped", "unasked", "")
+        for where in ("its_body", "a_fixture")
+    }
+
+
 def test_a_session_with_one_leak_exits_one(pytester, monkeypatch):
     _inner(pytester, monkeypatch, test_leak=_ONE_LEAK)
     result = pytester.runpytest_subprocess(*INNER_ARGS, "-p", "no:randomly")

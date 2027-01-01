@@ -56,6 +56,7 @@ import asyncio
 import contextlib
 import copy
 import dataclasses
+import functools
 from collections.abc import AsyncIterator, Callable, Mapping, Sequence
 from contextlib import AbstractAsyncContextManager
 from dataclasses import dataclass
@@ -722,6 +723,11 @@ class BedCell:
     kind: str
     open_host: "Callable[[], AbstractAsyncContextManager[BaseHost]]"
 
+    @property
+    def host_element(self) -> str:
+        """The bed element this cell needs, as ``ResolvedCell.host_element`` says it: its own."""
+        return self.cell.element
+
     def open_host_as(self, login: str) -> "AbstractAsyncContextManager[BaseHost]":
         """:attr:`open_host`'s open of this cell, logged in as *login* (one of its lab creds)."""
         return _opener_for(self.cell, login=login)()
@@ -798,19 +804,26 @@ def netcat_bed_cell(element: str) -> "BedCell":
     raise RuntimeError(f"the bed lab data offers no non-console nc cell for {element!r}")
 
 
+@functools.cache
+def _nc_bed_cells() -> "dict[str, BedCell]":
+    """:func:`nc_bed_cell`'s answer for every host that has one, from one :func:`bed_topology`."""
+    cells = {element: netcat_bed_cell(element) for element in NETCAT_ONLY_ELEMENTS}
+    for bed_cell in bed_topology():
+        cell = bed_cell.cell
+        if cell.transfer == "nc" and cell.term != "console":
+            cells.setdefault(cell.element, bed_cell)
+    return cells
+
+
 def nc_bed_cell(element: str) -> "BedCell":
     """*element*'s ``nc`` cell over its first declared non-console term.
 
     The one choice of the cell a netcat contract item runs on, for the module
     and for ``tests/conformance/conftest.py``'s shared-CPU lock.
     """
-    if element in NETCAT_ONLY_ELEMENTS:
-        return netcat_bed_cell(element)
-    for bed_cell in bed_topology():
-        cell = bed_cell.cell
-        if cell.element == element and cell.transfer == "nc" and cell.term != "console":
-            return bed_cell
-    raise RuntimeError(f"the bed space offers no non-console nc cell for {element!r}")
+    if element not in _nc_bed_cells():
+        raise RuntimeError(f"the bed space offers no non-console nc cell for {element!r}")
+    return _nc_bed_cells()[element]
 
 
 def resolved_bed_cell(element: str, term: str, transfer: str) -> ResolvedCell:

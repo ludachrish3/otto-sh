@@ -10,7 +10,7 @@ from collections.abc import Mapping
 
 from otto.testing.route import Route
 from tests._fixtures.profiles import axes_for, axis_space
-from tests.conformance._bed import BED_LABS
+from tests.conformance._bed import BED_LABS, NETCAT_ONLY_ELEMENTS
 from tests.conformance._entry import MARKING_SETUP_HOOK, SWITCHES_FROM_THE_LOGIN
 from tests.conformance._resolved import ResolvedCell, RouteFacts
 from tests.conformance._sample import TERMINAL_WORDS, cell_label
@@ -22,7 +22,7 @@ NONE = "none"
 @functools.cache
 def _profiles() -> "Mapping[str, str]":
     elements = {cell.element for lab in BED_LABS for cell in axis_space(lab)}
-    return {element: axes_for(element).userland for element in elements}
+    return {element: axes_for(element).userland for element in {*elements, *NETCAT_ONLY_ELEMENTS}}
 
 
 def profile_for(element: str) -> str:

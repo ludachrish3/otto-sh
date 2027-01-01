@@ -23,35 +23,15 @@ from pathlib import Path
 from tests._fixtures.paths import CHECKOUT_ROOT
 from tests.conformance._nc_rungs import (
     BED_NETCAT,
-    DOES_NOT_WORK,
     LADDERS,
     LISTENER,
     PIN_OPTION,
     PORT,
-    TOOL_ABSENT,
-    WORKS,
     BedNetcat,
-    ListenerCheck,
 )
 
 PAGE_PATH = CHECKOUT_ROOT / "docs" / "cli" / "host" / "netcat-compatibility.md"
 """The committed page."""
-
-ISSUE_URL = "https://github.com/ludachrish3/otto-sh/issues/"
-"""Where a ``does-not-work`` cell's issue number points."""
-
-_STATE_WORDS = {WORKS: "works", TOOL_ABSENT: "tool absent", DOES_NOT_WORK: "does not work"}
-"""The words a listener check's state is shown as."""
-
-
-def _cell(check: ListenerCheck) -> str:
-    """One listener check's table cell: its state, and for a failure its reason and issue."""
-    word = _STATE_WORDS[check.state]
-    if check.state != DOES_NOT_WORK:
-        return word
-    issue = check.issue.lstrip("#")
-    reason = check.reason.replace("|", "\\|")
-    return f"{word}: {reason} ([#{issue}]({ISSUE_URL}{issue}))"
 
 
 def _hosts(elements: list[str]) -> str:
@@ -61,13 +41,13 @@ def _hosts(elements: list[str]) -> str:
 def _implementation_rows(table: dict[str, BedNetcat]) -> list[tuple[list[str], list[str]]]:
     """``(hosts, cells)`` per distinct implementation row, in the table's order.
 
-    Hosts whose implementation, selecting name, route and every check's state
+    Hosts whose implementation, selecting name, route and listener checks
     agree share one row.
     """
     rows: dict[tuple[str, ...], tuple[list[str], list[str]]] = {}
     for element, host in table.items():
+        checks = ["works" if r in host.listener else "tool absent" for r in LADDERS[LISTENER]]
         for impl in host.implementations:
-            checks = [_cell(impl.listener[rung]) for rung in LADDERS[LISTENER]]
             cells = [impl.package, f"`{impl.exec_name}`", host.route, *checks]
             hosts, _ = rows.setdefault(tuple(cells), ([], cells))
             hosts.append(element)
@@ -150,10 +130,8 @@ def render_netcat_compatibility(table: dict[str, BedNetcat]) -> str:
         "",
         "A listener check **works** with a netcat when otto moved a file with that",
         "check pinned, in the test bed's gate lane. **Tool absent** means the host",
-        "does not have the tool the check runs, so pinning it fails. **Does not",
-        "work** means the tool is there and the check fails with that netcat; the",
-        "cell gives the reason and the issue that tracks it. A port strategy that a",
-        "host can run was likewise used to find a port and move a file.",
+        "does not have the tool the check runs, so pinning it fails. A port strategy",
+        "that a host can run was likewise used to find a port and move a file.",
         "",
         "A direct get runs neither ladder. The host sends the file to otto, so there",
         "is no port to find and no listener to check. The listener columns therefore",

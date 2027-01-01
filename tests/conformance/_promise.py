@@ -11,6 +11,7 @@ from typing import Any
 
 from otto.testing.route import whole_key
 from tests.conformance import _expected
+from tests.conformance._bed import BedCell, nc_bed_cell
 from tests.conformance._expected import (
     CONTRACT,
     CONTROL,
@@ -24,12 +25,14 @@ from tests.conformance._expected import (
     covers,
 )
 from tests.conformance._expected_at import answer, assert_row, axes_of, matching
+from tests.conformance._nc_rungs import BED_NETCAT, NETCAT, has_tool, nc_listed
 from tests.conformance._obligations import asked_items, module_of, row_of
 from tests.conformance._parts import KnownFailure, parts_failed
 from tests.conformance._resolved import ResolvedCell
-from tests.conformance._route import route_taken
+from tests.conformance._route import profile_for, route_taken
 from tests.conformance._sample import cell_label
 from tests.conformance._sinks import KnownLeak
+from tests.conformance._venue import BED
 
 
 def known_failure(
@@ -135,7 +138,7 @@ class RoutePromise:
     venue: str
     behaviour: str
     route: str
-    """The whole key (``otto.testing.route.whole_key``)."""
+    """The whole key (``otto.testing.route.whole_key``); of netcat, the name of the check."""
 
     axes: "dict[str, str]"
     """The route axis by axis, as an entry's ``where`` names them, without the leg: two legs can
@@ -146,7 +149,8 @@ class RoutePromise:
 
     parts: "dict[str, dict[str, Any]]"
     """Each part, with what is so of it beside that it works: ``refuses`` (the class), ``fails``
-    or ``hidden`` (the issue) or ``not_covered`` (true). Empty for a part that works."""
+    or ``hidden`` (the issue), ``not_covered`` (true) or, of netcat, ``listed`` (that the host
+    lacks the tool the check runs). Empty for a part that works."""
 
     leaks: "dict[str, dict[str, Any]]"
     """By item, the issue, places and text of the frame text that leaks."""
@@ -159,13 +163,22 @@ class PromisedItem:
     """One item a venue can be asked, with what the expected results say of it."""
 
     promise: RoutePromise
-    resolved: ResolvedCell
+    resolved: "ResolvedCell | BedCell"
+    """The cell it runs on. A netcat check opens the bed's own cell, which nothing resolves
+    further: it has a host and a kind, and no login, scratch or route."""
+
     entries: "tuple[Entry, ...]"
     """Every entry of the file that is about its route, in file order, its control's too."""
 
     owners: "dict[str, dict[str, Entry]]"
     """By what is said of a part (``refuses``, ``not_covered``, ``fails``, ``hidden``), the one
     entry that says it of each."""
+
+    label: str
+    """What a message calls it: its cell, as its test id does."""
+
+    items: "tuple[str, ...]" = (CONTRACT, CONTROL)
+    """What leaves a record on its route."""
 
 
 def promised_items(venue: str) -> "Iterator[PromisedItem]":
@@ -185,7 +198,31 @@ def promised_items(venue: str) -> "Iterator[PromisedItem]":
         )
         owners = _owners_of(resolved, row.id)
         promise = _promise_of(venue, row.id, resolved, drawn, owners)
-        yield PromisedItem(promise, resolved, about, owners)
+        yield PromisedItem(promise, resolved, about, owners, cell_label(resolved))
+    if venue == BED:
+        yield from netcat_items()
+
+
+def netcat_items() -> "Iterator[PromisedItem]":
+    """The netcat contract's items, as the bed's table lists them (``_nc_rungs.py``).
+
+    A check passes where the host does what its row says, so none is known to fail, and what the
+    host has no tool for is a part that says so. Its controls are the module's and not one check's,
+    so none is owed beside it.
+    """
+    nobody = {said: {} for said in ("refuses", "not_covered", "fails", "hidden")}
+    for cell, name in nc_listed():
+        promise = RoutePromise(
+            venue=BED,
+            behaviour=NETCAT,
+            route=name,
+            axes={"specimen": cell.element, "profile": profile_for(cell.element)},
+            drawn=True,
+            parts={ITEM: {} if has_tool(cell) else {"listed": "tool absent"}},
+            leaks={},
+            answer={"reached": BED_NETCAT[cell.element].route},
+        )
+        yield PromisedItem(promise, nc_bed_cell(cell.element), (), nobody, name, (CONTRACT,))
 
 
 def promises(venue: str) -> "list[RoutePromise]":
@@ -201,7 +238,7 @@ def promises(venue: str) -> "list[RoutePromise]":
         key = (made.behaviour, made.route)
         known = found.setdefault(key, made)
         if replace(known, drawn=made.drawn) != made:
-            raise ExpectedError(f"{cell_label(one.resolved)}: another item of {key} promises more")
+            raise ExpectedError(f"{one.label}: another item of {key} promises more")
         found[key] = replace(known, drawn=known.drawn or made.drawn)
     return [found[key] for key in sorted(found)]
 

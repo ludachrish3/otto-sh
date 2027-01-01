@@ -1,5 +1,6 @@
 """The loss check holds its contract: a promise that is gone or weaker needs its line."""
 
+import dataclasses
 import importlib.metadata
 import json
 import sys
@@ -15,6 +16,8 @@ from scripts import api_regen
 from scripts import check_conformance_losses as gate
 from tests._fixtures.gitrepo import TmpGitRepo
 from tests._fixtures.paths import CHECKOUT_ROOT
+from tests.conformance._nc_rungs import BED_NETCAT, NC_CONTRACTS, NETCAT, nc_listed
+from tests.conformance._promise import netcat_items
 from tests.conformance._venue import VENUES
 
 pytestmark = pytest.mark.interpreter_agnostic
@@ -390,3 +393,65 @@ def test_a_copy_of_this_tree_lists_the_same_with_the_runtime_dependencies_alone(
         tree.mkdir()
         api_regen.archive_commit(copy.root, "HEAD", tree, paths=gate.COPIED)
         assert gate.dump_of(tree, python) == gate.listing(gate.dump(), CHECKOUT_ROOT)
+
+
+# --- netcat, whose promises come from the bed's own table ---
+
+
+_UBUNTU = BED_NETCAT["ubu2404"]
+
+
+def _netcat_listing() -> gate.Listing:
+    """What the head's dump says of netcat."""
+    return gate.listing(
+        [json.loads(json.dumps(dataclasses.asdict(one.promise))) for one in netcat_items()], Path()
+    )
+
+
+@pytest.mark.parametrize(
+    ("element", "changed", "count", "change"),
+    [
+        (
+            "ubu2404",
+            {"implementations": _UBUNTU.implementations[:-1]},
+            sum(
+                (cell.element, cell.exec_name) == ("ubu2404", _UBUNTU.implementations[-1].exec_name)
+                for cell, _ in nc_listed()
+            ),
+            '  route: {"answer": ',
+        ),
+        (
+            "ubu2404",
+            {"tools": _UBUNTU.tools - {"netstat"}},
+            1 + len(_UBUNTU.implementations),
+            '  part item: works -> {"listed": "tool absent"}',
+        ),
+        (
+            "bb1350",
+            {"route": "direct"},
+            sum(cell.element == "bb1350" for cell, _ in nc_listed()),
+            '  answer: {"reached": "tunnelled"} -> {"reached": "direct"}',
+        ),
+    ],
+    ids=["a netcat", "a tool", "the hop"],
+)
+def test_a_weaker_row_of_the_netcat_table_is_a_loss(monkeypatch, element, changed, count, change):
+    """A tool counts once as a port strategy and once for each netcat as a listener check. No test
+    changes its name for the hop."""
+    base = _netcat_listing()
+    row = dataclasses.replace(BED_NETCAT[element], **changed)
+    monkeypatch.setitem(BED_NETCAT, element, row)
+    _are_losses(base, count, change)
+
+
+def test_a_netcat_contract_that_goes_is_a_loss_on_each_host(monkeypatch):
+    base = _netcat_listing()
+    monkeypatch.delitem(NC_CONTRACTS, "test_the_host_has_exactly_the_tools_the_table_records")
+    _are_losses(base, len(BED_NETCAT), '  route: {"answer": ')
+
+
+def _are_losses(base: gate.Listing, count: int, change: str) -> None:
+    losses, added = gate.compare(base, _netcat_listing())
+    assert (added, [*losses], len(losses[NETCAT])) == ([], [NETCAT], count)
+    said = gate.report(losses, added)
+    assert next(line for line in said if line.startswith("  ")).startswith(change)

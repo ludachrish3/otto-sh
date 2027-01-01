@@ -10,6 +10,9 @@ import sys
 import zipfile
 from collections.abc import Callable
 from dataclasses import replace
+from pathlib import Path
+from types import SimpleNamespace
+from typing import cast
 
 import pytest
 
@@ -32,8 +35,10 @@ from tests._fixtures.conformance_child import conformance_child_env
 from tests._fixtures.gitrepo import TmpGitRepo, git_env
 from tests._fixtures.paths import CHECKOUT_ROOT
 from tests._fixtures.support_matrix import SURFACES
+from tests.conformance._container_cells import BED_CONTAINER
 from tests.conformance._controls import positive_control_for
 from tests.conformance._expected import CONTRACT, CONTROL
+from tests.conformance._nc_rungs import NC_CONTRACT_MODULE, NETCAT, NcCell, nc_listed
 from tests.conformance._observation import (
     CLEAN,
     EXPECTED,
@@ -52,8 +57,8 @@ from tests.conformance._observation import (
 )
 from tests.conformance._parts import NOT_THE_KNOWN
 from tests.conformance._promise import PromisedItem, promised_items
-from tests.conformance._sample import cell_label
-from tests.conformance._venue import BED, GUESTS, HERMETIC, UNIX
+from tests.conformance._recording import FRAME_VERDICT, record_phase
+from tests.conformance._venue import BED, GUESTS, HERMETIC, UNIX, part_of_element
 
 pytestmark = pytest.mark.interpreter_agnostic
 
@@ -121,15 +126,19 @@ def _works(one: PromisedItem) -> bool:
 
 
 def test_what_is_owed_is_every_drawn_item_once_and_its_control():
-    """The halves share no item, and together they owe the whole."""
+    """The halves share no item, and together they owe the whole. A netcat check has no control of
+    its own, and the hermetic venue has no netcat."""
+    netcat = {name: part_of_element(cell.element) for cell, name in nc_listed()}
     drawn = [one for one in promised_items(BED) if one.promise.drawn]
-    assert len(drawn) == 2108
-    assert len(_owed(BED, WHOLE)) == 2 * len(drawn), "two items of one behaviour have one route"
-    assert {half: len(_owed(BED, half)) for half in _HALVES} == {UNIX: 2152, GUESTS: 2064}
+    assert len(drawn) == 2108 + len(netcat)
+    assert len(_owed(BED, WHOLE)) == 2 * 2108 + len(netcat), "two items of one have one route"
+    for half in _HALVES:
+        owes = {route for behaviour, route, _ in _owed(BED, half) if behaviour == NETCAT}
+        assert owes == {name for name, part in netcat.items() if part == half}
+    assert not _owed(BED, UNIX).keys() & _owed(BED, GUESTS).keys()
     assert _owed(BED, UNIX).keys() | _owed(BED, GUESTS).keys() == _owed(BED, WHOLE).keys()
-    assert {cell.family for cell in (one.resolved for one in _owed(BED, UNIX).values())} >= {
-        "container"
-    }
+    assert any(one.resolved.kind == BED_CONTAINER for one in _owed(BED, UNIX).values())
+    assert NETCAT not in {one.promise.behaviour for one in promised_items(HERMETIC)}
 
 
 def test_records_that_say_what_is_promised_are_green(green, judged):
@@ -152,7 +161,7 @@ def test_a_missing_and_a_doubled_record_are_named(green, judged, item):
     at, one = _first(green[UNIX], _works, item)
     lost = green[UNIX][at]
     without = green[UNIX][:at] + green[UNIX][at + 1 :]
-    named = f"{one.promise.behaviour} ({item}) on {cell_label(one.resolved)}"
+    named = f"{one.promise.behaviour} ({item}) on {one.label}"
     to_do = "the item did not run: read the job of the unix half, then rerun that job"
     for records, says in ((without, "no record"), ([*green[UNIX], lost], "2 records")):
         assert judged(green | {UNIX: records}).splitlines() == [
@@ -160,6 +169,65 @@ def test_a_missing_and_a_doubled_record_are_named(green, judged, item):
             f"  {says}: {named}",
             f"  -> {to_do}",
         ]
+
+
+@pytest.mark.parametrize(
+    ("name", "cell", "recorded"),
+    [
+        (
+            "test_each_port_strategy_runs_where_the_table_lists_it[bb1161:ss]",
+            NcCell("bb1161", tool="ss"),
+            True,
+        ),
+        (
+            "test_control_the_availability_check_fires_on_a_wrong_table[bb1350]",
+            NcCell("bb1350"),
+            False,
+        ),
+        ("test_control_the_identity_check_fires_on_a_wrong_path", None, False),
+    ],
+)
+def test_a_netcat_check_leaves_a_record_by_its_own_name_and_a_control_none(
+    tmp_path, monkeypatch, name, cell, recorded
+):
+    """Through every phase, as the conftest hands them: no netcat item has a resolved cell."""
+    monkeypatch.setattr("tests.conformance._recording.records_dir", lambda: tmp_path)
+    nodeid = f"tests/conformance/{NC_CONTRACT_MODULE}::{name}"
+    item = cast(
+        "pytest.Item",
+        SimpleNamespace(
+            name=name,
+            nodeid=nodeid,
+            path=Path(nodeid.partition("::")[0]),
+            callspec=SimpleNamespace(params={} if cell is None else {"nc_cell": cell}),
+            stash=pytest.Stash(),
+            get_closest_marker=lambda _: None,
+        ),
+    )
+    item.stash[FRAME_VERDICT] = CLEAN
+    call = cast("pytest.CallInfo[None]", SimpleNamespace(excinfo=None))
+    for when in ("setup", "call", "teardown"):
+        report = pytest.TestReport(nodeid, (nodeid, None, name), {}, "passed", None, when)
+        record_phase(item, report, call, None)
+    left = [(one.behaviour, one.route, one.item, one.body) for one in read_records(tmp_path)]
+    assert left == ([(NETCAT, name, CONTRACT, PASSED)] if recorded else [])
+
+
+def test_a_netcat_check_that_failed_or_is_missing_is_named_and_counted(green, judged):
+    """What to do about it is not an entry in the file of expected results."""
+    at, gone, *_ = [n for n, one in enumerate(green[UNIX]) if one.behaviour == NETCAT]
+    changed = [one for n, one in enumerate(green[UNIX]) if n != gone]
+    changed[at] = replace(changed[at], body=FAILED, why="call: boom")
+    said = judged(green | {UNIX: changed})
+    lost, red = (f"netcat (contract) on {green[UNIX][n].route}" for n in (gone, at))
+    assert f"  no record: {lost}\n" in said
+    assert f"  {red}: failed, and no part says where: call: boom\n" in said
+    assert "  -> fix it, or correct the host's row in tests/conformance/_nc_rungs.py" in said
+    made = {"date": "d", "commit": "c", "green": False, "routes": judge({UNIX: changed}, _RUNS)[1]}
+    of = len([one for one in green[UNIX] if one.behaviour == NETCAT])
+    says = f"Netcat: {of - 2} of {of} checks gave what {{}} lists."
+    assert says.format("{doc}`../cli/host/netcat-compatibility`") in measured_table(made)
+    assert says.format("the netcat page") in measured_table(made, in_docs=False)
 
 
 def test_a_record_nobody_owes_here_is_named(green, judged):
@@ -200,13 +268,15 @@ def test_the_log_has_every_failure_and_the_summary_stays_under_github_s_limit(
     }
     assert _main(tmp_path, kept) == 1
     printed = capsys.readouterr().out.splitlines()
-    assert printed[0] == "not as expected: 4216"
+    owes = len(_owed(BED, WHOLE)) - len([*nc_listed()])
+    assert printed[0] == f"not as expected: {owes}"
     failures = [line for line in printed if ": failed, and no part says where: x" in line]
-    assert len(failures) == 4216
+    assert len(failures) == len(_owed(BED, WHOLE))
     assert max(map(len, printed[:-1])) == LINE_LIMIT
     summary = (tmp_path / "summary.md").read_text()
     above = summary.partition("\n```\n")[0].splitlines()[1:]
-    assert above == [*printed[:SUMMARY_LINES], "and 3918 more: in this job's log"]
+    more = len(printed) - 1 - SUMMARY_LINES
+    assert above == [*printed[:SUMMARY_LINES], f"and {more} more: in this job's log"]
     assert len(summary.encode()) < 2**20
 
 
@@ -230,7 +300,7 @@ def test_an_item_that_works_has_no_other_way_to_be_green(green, judged, item, ch
     changed[at] = replace(changed[at], **change)
     said = judged(green | {UNIX: changed})
     assert said.startswith("not as expected: ")
-    assert f"{one.promise.behaviour} ({item}) on {cell_label(one.resolved)}: {says}" in said
+    assert f"{one.promise.behaviour} ({item}) on {one.label}: {says}" in said
 
 
 def test_a_part_that_fails_or_is_left_out_without_an_entry_is_named(green, judged):
@@ -246,7 +316,7 @@ def test_a_part_that_fails_or_is_left_out_without_an_entry_is_named(green, judge
         why="call: the first line\nthe second",
     )
     said = judged(green | {UNIX: changed})
-    named = f"{one.promise.behaviour} (contract) on {cell_label(one.resolved)}"
+    named = f"{one.promise.behaviour} (contract) on {one.label}"
     rest = f"not asked: {second}; the frame check says 'leaked': call: the first line"
     assert said.splitlines() == [
         "not as expected: 1",
@@ -262,7 +332,8 @@ def test_a_known_failure_left_unasked_is_not_called_fixed(green):
     found = conformance_results.Differences()
     compare(one, replace(record, body=FAILED, failed=record.failed[1:], left={part: []}), found)
     assert found.passes == []
-    assert any(f"not asked: {part}" in line for line in found.wrong)
+    ((line,),) = found.wrong.values()
+    assert f"not asked: {part}" in line
 
 
 def test_a_part_that_failed_in_another_way_than_the_known_one_failed(green):
@@ -283,7 +354,7 @@ def test_a_hidden_part_is_left_after_a_part_that_failed(green):
     name = next(iter(record.left))
     found = conformance_results.Differences()
     compare(hides, replace(record, left=record.left | {name: ["another part"]}), found)
-    (line,) = found.wrong
+    ((line,),) = found.wrong.values()
     assert line.endswith(f": {name} was not asked, after ['another part'], which did not fail")
 
 
@@ -339,7 +410,7 @@ def test_a_hidden_part_that_was_asked_and_a_leak_that_is_gone_are_said_by_their_
     record = _as_promised((hides.promise.behaviour, hides.promise.route, CONTRACT), hides, "r")
     found = conformance_results.Differences()
     compare(hides, replace(record, left={}), found)
-    assert found.wrong == []
+    assert not found.wrong
     assert len(found.passes) == len(record.left)
     assert all(entry.hides for entry, _ in found.passes)
 
@@ -348,7 +419,7 @@ def test_a_hidden_part_that_was_asked_and_a_leak_that_is_gone_are_said_by_their_
         at, leaks = _first(records, lambda one, item=item: item in one.promise.leaks, item)
         found = conformance_results.Differences()
         compare(leaks, replace(records[at], frame=MISSING), found)
-        assert found.wrong == []
+        assert not found.wrong
         ((entry, _),) = found.passes
         assert (entry.leaks is not None, entry.item) == (True, item)
 
@@ -376,12 +447,13 @@ def test_the_file_says_what_was_measured_where_and_when(tmp_path, green, capsys,
     made = json.loads((tmp_path / "out.json").read_text())
     assert (made["commit"], made["copy"], made["green"]) == ("abc", 2, False)
     assert made["runs"] == {UNIX: "run-unix", GUESTS: "run-guests"}
-    assert len(made["routes"]) == 2108
+    assert len(made["routes"]) == 2108 + len([*nc_listed()])
     assert sum(bool(one["parts"]) for one in made["routes"]) == 2
     assert "no record" in capsys.readouterr().out
     above, _, table = (tmp_path / "summary.md").read_text().partition("\n```\n\n")
     assert table == "\n".join(measured_table(made, in_docs=False))
-    assert above.startswith("```text\nunix: not the records owed: 2150\n"), "what is wrong first"
+    lost = len(_owed(BED, UNIX)) - 2
+    assert above.startswith(f"```text\nunix: not the records owed: {lost}\n"), "what is wrong first"
 
 
 @pytest.mark.parametrize("left", ["another copy", "two runs", "nothing"])
@@ -513,7 +585,7 @@ def test_what_a_real_run_leaves_is_what_its_judge_is_owed(tmp_path, monkeypatch)
     records = {WHOLE: read_records(where)}
     lines, routes = _said(records, {WHOLE: "real-1"}, venue=HERMETIC)
     skipped = {
-        f"  {surface.id} (contract) on {cell_label(one.resolved)}: was skipped"
+        f"  {surface.id} (contract) on {one.label}: was skipped"
         for key, one in owes.items()
         if one.resolved.kind == "local" and key[2] == CONTRACT
     }

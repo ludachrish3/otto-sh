@@ -36,6 +36,7 @@ from tests._fixtures.support_matrix import (
     discover_contracts,
 )
 from tests.conformance._entry import entries_declared
+from tests.conformance._nc_rungs import NETCAT
 
 if TYPE_CHECKING:
     # The product is reached at RUNTIME only from inside the two functions that
@@ -3575,6 +3576,11 @@ def measured_table(results: "dict[str, Any]", *, in_docs: bool = True) -> "list[
         "",
         *_by_kind(cell, functools.partial(_narrower, in_docs=in_docs)),
     ]
+    netcat = [_measured_word(one) for one in results["routes"] if one["behaviour"] == NETCAT]
+    if netcat:
+        page = "{doc}`../cli/host/netcat-compatibility`" if in_docs else "the netcat page"
+        said = f"Netcat: {netcat.count(WORKED)} of {len(netcat)} checks gave what {page} lists."
+        lines += [said, ""]
     if without:
         lines += [
             "Not measured, because nothing can ask it there or because an earlier part had failed:",
@@ -3679,14 +3685,15 @@ _SYSTEM_NAMES = {"busybox": "BusyBox", "zephyr": "Zephyr"}
 def _tested_on(kind: str) -> str:
     """Return the sentence that names the versions a run tests on *kind*.
 
-    Empty where the lab data gives no version, as of a GNU/Linux machine.
+    Empty where the lab data gives no version, as of a GNU/Linux machine. The netcat checks are
+    left out, as on the rest of the page: they have one of their own.
     """
     from tests.conformance._route import profile_for
 
     drawn = {
         profile_for(one.resolved.cell.element)
         for one in _bed_items()
-        if one.resolved.kind == kind and one.promise.drawn
+        if one.resolved.kind == kind and one.promise.drawn and one.promise.behaviour != NETCAT
     }
     found: "dict[str, list[str]]" = {}
     for profile in drawn:

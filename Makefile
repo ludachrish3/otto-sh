@@ -1709,7 +1709,7 @@ conformance-bed-guests: ## The guests part of `conformance-bed` (#1047): every o
 # Each half's records as its job kept them, one directory for each attempt, under
 # $(CONFORMANCE_RECORDS): the judge takes of each half its last green attempt.
 CONFORMANCE_COPY ?= 1
-conformance-results: ## Hold the records both parts of `conformance-bed` left to tests/conformance/expected.toml and write reports/conformance-results.json: the third part, which needs no bed. GitHub's `bed` check runs it after the other two, on the records it downloads into reports/conformance-records/. By hand, `make conformance-bed` judges its own run.
+conformance-results: ## Hold the records both parts of `conformance-bed` left to tests/conformance/expected.toml and the bed's netcat table (tests/conformance/_nc_rungs.py), and write reports/conformance-results.json: the third part, which needs no bed. GitHub's `bed` check runs it after the other two, on the records it downloads into reports/conformance-records/. By hand, `make conformance-bed` judges its own run.
 	@$(SAY) "conformance: the measured results against the expected ones"
 	@uv run python -m scripts.conformance_results judge --records $(CONFORMANCE_RECORDS) --commit $$(git rev-parse HEAD) --copy $(CONFORMANCE_COPY) --out $(CONFORMANCE_RESULTS)
 
