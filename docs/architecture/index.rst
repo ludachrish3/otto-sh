@@ -13,6 +13,8 @@ enforce all of it, then jump to the area you are changing. The extensibility
 pages
 describe the registry machinery every seam shares; the utilities are the
 cross-cutting spines; the principles are the recurring design rules.
+What otto promises for every host is tested on the test bed: how each kind
+of host did is on :doc:`Host conformance results <support-matrix>`.
 
 .. toctree::
    :caption: Overview

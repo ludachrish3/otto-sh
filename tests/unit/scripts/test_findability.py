@@ -8,7 +8,7 @@ import pathlib
 
 import pytest
 
-from scripts import findability
+from scripts import docs_tree, findability
 from scripts.check_docs_search import PREFIX
 from tests._fixtures.paths import CHECKOUT_ROOT
 
@@ -378,11 +378,14 @@ def test_every_task_names_pages_that_exist_and_has_a_unique_id() -> None:
     tasks = findability.load_tasks()
     ids = [t["id"] for t in tasks]
     assert len(ids) == len(set(ids)), "a task id is repeated"
+    # A page that a renderer writes at build time is not in a clean checkout.
+    rendered = {entry.output for entry in docs_tree.RENDERED}
     missing = [
         (t["id"], page)
         for t in tasks
         for page in t["answers"]
-        if not any((DOCS / f"{page}{ext}").is_file() for ext in (".md", ".rst"))
+        if f"{page}.md" not in rendered
+        and not any((DOCS / f"{page}{ext}").is_file() for ext in (".md", ".rst"))
     ]
     assert missing == [], f"task answers name pages the docs no longer have: {missing}"
     for task in tasks:

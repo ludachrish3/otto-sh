@@ -6921,7 +6921,7 @@ def _grid_token(page: str, surface_id: str, profile_id: str) -> str:
     Read out of the RENDERED page rather than by calling :func:`grid_token`, so the
     assertion is about what reaches a reader and not about what a function returned.
     """
-    grid = page[page.index("## At a glance") : page.index("## The profiles")]
+    grid = page[page.index("## Conformance table") : page.index("## The profiles")]
     rows = [
         line
         for line in grid.splitlines()
@@ -7078,7 +7078,7 @@ def test_a_cell_whose_drawn_cells_disagreed_never_renders_as_one_answer(committe
         grid = {
             line.split("|")[1].strip(): line
             for line in page[
-                page.index("## At a glance") : page.index("## The profiles")
+                page.index("## Conformance table") : page.index("## The profiles")
             ].splitlines()
             if line.startswith("| {ref}`")
         }
@@ -7797,7 +7797,7 @@ def test_the_page_still_names_the_registry_and_the_division_of_labour(committed)
     zero-state that said nothing at all would satisfy everything
     above, because both claims live in the `{note}` below the opening.
     """
-    heading = "## Known-broken surfaces, and whose news they are"
+    heading = "## Known failures, and whose news they are"
     none_broken = _with_no_broken_cell(committed)
     assert not [c for _, _, c, _ in _cells(none_broken) if c["status"] == "measured-broken"]
     for matrix in (committed, _with_the_nc_split(committed), none_broken):
@@ -7811,7 +7811,7 @@ def test_the_page_still_names_the_registry_and_the_division_of_labour(committed)
             "the section carrying both claims is gone from the page, and with zero broken "
             "cells the two asserts above could yet be satisfied by prose somewhere else"
         )
-        section = page[page.index(heading) : page.index("## At a glance")]
+        section = page[page.index(heading) : page.index("## Conformance table")]
         broken = [cell for _, _, cell, _ in _cells(matrix) if cell["status"] == "measured-broken"]
         if broken:
             assert f"{len(broken)} of these cells read `measured-broken`" in section, section
@@ -7851,7 +7851,7 @@ def test_the_page_dates_everything_in_utc_and_says_so_before_the_first_verdict()
     """
     matrix = json.loads(MATRIX_PATH.read_text())
     page = _page(matrix)
-    first_verdict = page.index("## At a glance")
+    first_verdict = page.index("## Conformance table")
     preamble = page[:first_verdict]
 
     assert "UTC" in preamble, "the page reaches its first verdict without saying dates are UTC"

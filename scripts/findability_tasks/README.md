@@ -11,6 +11,7 @@ findability"), one file per docs area. A task lives in the file of the area its
 | `configuration.toml` | `configuration/` |
 | `cli.toml` | `cli/` |
 | `extend.toml` | `extend/` |
+| `architecture.toml` | `architecture/` |
 | `use.toml` | `use/` (create it with its first task) |
 
 Splitting by area keeps two pull requests that each add a task from
