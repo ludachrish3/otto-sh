@@ -578,6 +578,16 @@ class TelnetOptions:
     a NAWS update on every resize so remote TUIs reflow. Off by default;
     opt in for interactive telnet sessions."""
 
+    accepts_iac_nop: bool = False
+    """Whether the program that answers telnet at the far end of this connection
+    discards the telnet no-operation command (``IAC NOP``) wherever it stands,
+    and gives the device nothing of it. Set ``True`` only for one that does:
+    through an ssh hop otto then answers output with that command, which can
+    save a command a wait of about 40 ms. With a server that does not discard
+    it, typed characters are lost or changed. Without effect on a direct
+    connection, and not carried along to another port that a probe finds.
+    A console has its own (:attr:`ConsoleOptions.accepts_iac_nop`)."""
+
     _reserved_extra: ClassVar[frozenset[str]] = frozenset()
     """``extra`` keys refused although no field has the name: none here.
 
@@ -732,6 +742,10 @@ class ConsoleOptions:
     telnet protocol requires. Set ``False`` for a server that does not, such
     as QEMU's ``-serial telnet:`` bridge; such a console declares
     ``UNESCAPED_IAC`` (:attr:`exact_output`)."""
+
+    accepts_iac_nop: bool = field(default=False, kw_only=True)
+    """As :attr:`TelnetOptions.accepts_iac_nop`, for the program that answers telnet
+    on the console's port: the console server. Neither is read for the other."""
 
     _reserved_extra: ClassVar[frozenset[str]] = frozenset()
     """``extra`` keys refused although no field has the name: none here.

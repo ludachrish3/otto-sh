@@ -1364,8 +1364,9 @@ member	otto.host.options:SshOptions.verify_host_key	field
 abstract	otto.host.options:SshOptions	@final @manifest:subclass=false
 name	otto.host.options:TelnetOptions	class
 mro	otto.host.options:TelnetOptions	-
-call	otto.host.options:TelnetOptions	sync	KO:port:I:23 KO:write_chunk_size:I:0 KO:write_chunk_delay:F:0x0.0p+0 KO:cols:I:400 KO:rows:I:24 KO:encoding:B:false KO:connect_timeout:N KO:echo_negotiation_timeout:F:0x1.8000000000000p+1 KO:login_prompt:Y:3a KO:login:B:true KO:single_client_console:B:false KO:auto_window_resize:B:false KO:extra:O
+call	otto.host.options:TelnetOptions	sync	KO:port:I:23 KO:write_chunk_size:I:0 KO:write_chunk_delay:F:0x0.0p+0 KO:cols:I:400 KO:rows:I:24 KO:encoding:B:false KO:connect_timeout:N KO:echo_negotiation_timeout:F:0x1.8000000000000p+1 KO:login_prompt:Y:3a KO:login:B:true KO:single_client_console:B:false KO:auto_window_resize:B:false KO:accepts_iac_nop:B:false KO:extra:O
 member	otto.host.options:TelnetOptions.__eq__	method	sync	PK:other:-
+member	otto.host.options:TelnetOptions.accepts_iac_nop	field
 member	otto.host.options:TelnetOptions.auto_window_resize	field
 member	otto.host.options:TelnetOptions.cols	field
 member	otto.host.options:TelnetOptions.connect_timeout	field
@@ -5820,6 +5821,7 @@ abstract	otto.models:TabSpecRecord	@final @manifest:subclass=false
 name	otto.models:TelnetOptionsSpec	model
 mro	otto.models:TelnetOptionsSpec	{otto.models:OttoModel}
 input	otto.models:TelnetOptionsSpec	@manifest:construct=false	-	-	-
+member	otto.models:TelnetOptionsSpec.accepts_iac_nop	field
 member	otto.models:TelnetOptionsSpec.auto_window_resize	field
 member	otto.models:TelnetOptionsSpec.cols	field
 member	otto.models:TelnetOptionsSpec.connect_timeout	field

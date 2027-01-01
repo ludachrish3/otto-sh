@@ -6,6 +6,8 @@ import pytest
 from rich.table import Table
 from rich.text import Text
 
+from otto.host.lab_record import host_record
+from otto.host.os_profile import register_os_profile
 from otto.host.survey.engine import NcFailedStrategy, Survey
 from otto.host.survey.report import (
     DriftRow,
@@ -15,10 +17,19 @@ from otto.host.survey.report import (
     menu_pin,
     protocol_table,
     survey_contradictions,
+    survey_pin,
+    survey_pin_notes,
 )
 from otto.host.survey.verdict import UNKNOWN_STATES, ProtocolVerdict
 from otto.host.userland import Contradiction
 from tests._fixtures.host_build import build_host
+
+_NOP = "accepts_iac_nop"
+_PREFERRED_NOTE = (
+    "telnet_options: a product's [host_preferences] has accepts_iac_nop on for this host and wins "
+    "over the false above; turn it off in that product's .otto/settings.toml too before you use "
+    "port 2323"
+)
 
 
 def _v(protocol, port, state, *, kind="term", tier="login", detail=""):
@@ -683,6 +694,80 @@ def test_a_written_null_override_survives_the_pasted_fragment():
     written = {"ssh_options": {"port": 22, "client_keys": None}}
     assert menu_pin(["ssh"], [], s, written=written) == [
         '"ssh_options": {"port": 2222, "client_keys": null}'
+    ]
+
+
+@pytest.mark.parametrize(
+    ("written", "profile", "preferred", "pinned"),
+    [
+        ({"port": 23, "accepts_iac_nop": True}, None, None, {"port": 2323, _NOP: False}),
+        ({"port": 23, "accepts_iac_nop": True}, None, False, {"port": 2323, _NOP: False}),
+        ({"port": 23}, True, None, {"port": 2323, _NOP: False}),
+        ({"port": 23}, True, False, {"port": 2323, _NOP: False}),
+        ({"port": 23}, None, True, {"port": 2323, _NOP: False}),
+        ({"port": 23}, True, True, {"port": 2323, _NOP: False}),
+        ({"port": 23}, None, False, {"port": 2323}),
+        (None, True, None, {"port": 2323, _NOP: False}),
+        ({"accepts_iac_nop": False}, True, None, {"port": 2323, _NOP: False}),
+        ({"port": 23}, None, None, {"port": 2323}),
+        (None, None, None, {"port": 2323}),
+    ],
+    ids=[
+        "written",
+        "written-and-preferred-off",
+        "profile-beside-table",
+        "profile-hidden-by-a-preference",
+        "preferred",
+        "profile-and-preferred",
+        "preferred-off",
+        "profile",
+        "written-off",
+        "off",
+        "nothing",
+    ],
+)
+def test_a_pinned_telnet_port_does_not_take_accepts_iac_nop_along(
+    written, profile, preferred, pinned
+):
+    """The server at the new port was not measured, so the pasted entry has it off.
+
+    Also where the product whose preference hid it is not loaded. Nothing is
+    added to a pin where it was off anyway. A preference that has it on still
+    wins over the pasted ``false``: that, and only that, is said under the pin.
+    """
+    register_os_profile(
+        "pin-nop",
+        base="unix",
+        defaults={} if profile is None else {"telnet_options": {_NOP: profile}},
+    )
+    entry = {"ip": "10.0.0.1", "os_type": "pin-nop"}
+    if written is not None:
+        entry["telnet_options"] = written
+    preferences = {} if preferred is None else {".*": {"telnet_options": {_NOP: preferred}}}
+    host = build_host(entry, preferences=preferences)
+    s = _survey(
+        verdicts=[_v("telnet", 23, "closed", tier="dial"), _v("telnet", 2323, "supported")],
+        declared_ports={"telnet": 23},
+        working_ports={"telnet": 2323},
+        supported=["telnet"],
+    )
+    pin = survey_pin(host, s, written=host_record(host))
+    assert json.loads("{" + ",".join(m for m in pin if "telnet_options" in m) + "}") == {
+        "telnet_options": pinned
+    }
+    pasted = build_host(_paste(entry, pin)).telnet_options
+    assert (pasted.port, pasted.accepts_iac_nop) == (2323, False)
+    still_preferred = build_host(_paste(entry, pin), preferences=preferences).telnet_options
+    assert still_preferred.accepts_iac_nop is (preferred is True)
+    assert survey_pin_notes(host, s) == ([_PREFERRED_NOTE] if preferred else [])
+
+
+def test_a_written_accepts_iac_nop_is_pinned_off_without_a_host():
+    """``menu_pin`` may be given the written entry alone."""
+    s = _survey(working_ports={"telnet": 2323})
+    written = {"telnet_options": {"port": 23, _NOP: True}}
+    assert menu_pin([], [], s, written=written) == [
+        '"telnet_options": {"port": 2323, "accepts_iac_nop": false}'
     ]
 
 

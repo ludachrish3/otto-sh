@@ -18,6 +18,7 @@ from rich.text import Text
 from ..transfer.nc_scripts import LADDER_OPTION, LISTENER_OPTION, PORT_OPTION
 from ..userland import Contradiction, pin_member, pin_table, pinned_value
 from .engine import dialling_terms, port_table
+from .login import OF_THE_DECLARED_PORT, on_at_the_declared_port
 
 if TYPE_CHECKING:
     from ..host import BaseHost
@@ -373,6 +374,7 @@ def menu_pin(
     survey: "Survey",
     *,
     written: "Mapping[str, Any] | None" = None,
+    host: "BaseHost | None" = None,
 ) -> list[str]:
     """Build the survey's pin members: differing menu lists, then one options fragment per protocol.
 
@@ -384,7 +386,9 @@ def menu_pin(
     survey measured, and drops a declared one that failed with nothing
     measured in its place. Every fragment carries the keys *written* (the
     host's :func:`~otto.host.lab_record.host_record`) has for its table
-    (:func:`~otto.host.userland.pin_table`).
+    (:func:`~otto.host.userland.pin_table`). What *written* or *host*
+    has on for the declared port only is written as off beside a moved port
+    (:func:`_off_at_a_moved_port`).
     """
     written = written or {}
     declared = {"valid_terms": host_terms, "valid_transfers": host_transfers}
@@ -394,7 +398,8 @@ def menu_pin(
         if m.value is not None and m.value != declared[m.menu]
     ]
     changes: dict[str, dict[str, object]] = {
-        proto: {"port": port} for proto, port in survey.working_ports.items()
+        proto: {"port": port, **_off_at_a_moved_port(port_table(proto), written, host)}
+        for proto, port in survey.working_ports.items()
     }
     strategies = _measured_nc_strategies(survey)
     if strategies:
@@ -403,6 +408,25 @@ def menu_pin(
         key = port_table(proto)
         lines.append(pin_member(key, pin_table(written.get(key), changes[proto])))
     return lines
+
+
+def _off_at_a_moved_port(
+    key: str, written: "Mapping[str, Any]", host: "BaseHost | None"
+) -> dict[str, object]:
+    """Return what the pin turns off in table *key* because its port moves.
+
+    Each of :data:`~otto.host.survey.login.OF_THE_DECLARED_PORT` that the entry
+    writes as on, or that is on for *host*
+    (:func:`~otto.host.survey.login.on_at_the_declared_port`): a pasted port
+    alone would keep it on for a server nobody measured. Nothing where it is
+    off anyway.
+    """
+    entry, on = written.get(key), on_at_the_declared_port(host, key)
+    return {
+        name: False
+        for name in OF_THE_DECLARED_PORT
+        if name in on or (isinstance(entry, dict) and entry.get(name))
+    }
 
 
 def _nc_ladders(survey: "Survey") -> "list[tuple[str, NcLadderResult]]":
@@ -506,7 +530,28 @@ def _menus(host: "BaseHost") -> "tuple[list[str], list[str]]":
 def survey_pin(host: "BaseHost", survey: "Survey", *, written: "Mapping[str, Any]") -> list[str]:
     """Return *host*'s survey pin members (:func:`menu_pin` over its own menus)."""
     terms, transfers = _menus(host)
-    return menu_pin(terms, transfers, survey, written=written)
+    return menu_pin(terms, transfers, survey, written=written, host=host)
+
+
+def survey_pin_notes(host: "BaseHost", survey: "Survey") -> list[str]:
+    """Return one note for each value a moved port turns off and a product's preference keeps on.
+
+    ``[host_preferences]`` win over the lab entry, so the pasted ``false`` alone
+    would not keep the value off for the server at the new port.
+    """
+    lab_entry = getattr(host, "lab_entry", None)
+    if lab_entry is None:
+        return []
+    return [
+        f"{key}: a product's [host_preferences] has {name} on for this host and wins over the "
+        f"false above; turn it off in that product's .otto/settings.toml too before you use "
+        f"port {port}"
+        for proto, port in sorted(survey.working_ports.items())
+        for key in [port_table(proto)]
+        for name in OF_THE_DECLARED_PORT
+        if name in lab_entry.option_preferences.get(key, {})
+        and getattr(getattr(host, key, None), name, False)
+    ]
 
 
 def survey_menu_pins(

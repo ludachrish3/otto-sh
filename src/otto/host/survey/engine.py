@@ -51,6 +51,7 @@ from .login import (
     attempt_ftp_login,
     attempt_term_login,
     classify_login_error,
+    on_at_the_declared_port,
     session_login,
 )
 from .own_commands import (
@@ -983,7 +984,7 @@ async def _snmp_row(
     return got
 
 
-def _resolve(survey: Survey) -> None:
+def _resolve(survey: Survey, host: "BaseHost") -> None:
     dialling = dialling_terms()
     by_proto: dict[str, list[int]] = {}
     kinds: dict[str, str] = {}
@@ -1015,7 +1016,10 @@ def _resolve(survey: Survey) -> None:
         else:
             key = port_table(proto)
             joined = " and ".join(map(str, undeclared))
-            survey.footnotes.append(f"{proto}: supported on {joined}; choose one in {key}.port")
+            note = f"{proto}: supported on {joined}; choose one in {key}.port"
+            if on := on_at_the_declared_port(host, key):
+                note += f" and turn {' and '.join(on)} off there until that server was checked"
+            survey.footnotes.append(note)
 
 
 class _UnixSurvey:
@@ -1068,7 +1072,7 @@ class _UnixSurvey:
             self.survey.nc_rungs = await self.nc_rung_tier()
             self._nc_row_from_listener()
         self.survey.verdicts = merge_verdicts(self.rows)
-        _resolve(self.survey)
+        _resolve(self.survey, self.host)
         return self.survey
 
     def _login_for(self, protocol: str) -> "str | None":
@@ -2015,7 +2019,7 @@ async def _survey_embedded(host: "RemoteHost", *, extra_ports: list[int]) -> Sur
             ]
         )
     survey.verdicts = merge_verdicts(rows)
-    _resolve(survey)
+    _resolve(survey, host)
     return survey
 
 

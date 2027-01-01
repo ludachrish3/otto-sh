@@ -12,13 +12,17 @@ import sys
 import asyncssh
 import pytest
 
+from otto.host.command_frame import ZephyrFrame
+from otto.host.connections import ConnectionManager
 from otto.host.element import Element
+from otto.host.embedded_host import EmbeddedHost
 from otto.host.errors import HostKeyRefusal, HostKeyRefusedError, SessionSetupError
 from otto.host.login_proxy import Cred, LoginProxyError
 from otto.host.options import FtpOptions, SshOptions, TelnetOptions
 from otto.host.survey.login import (
     LoginOutcome,
     _raised_by_asyncssh,
+    attempt_console_open,
     attempt_ftp_login,
     attempt_term_login,
     classify_login_error,
@@ -68,6 +72,42 @@ def test_a_telnet_copy_switches_the_term():
     assert copy.term == "telnet"
     assert copy.telnet_options.port == 2323
     assert copy.valid_terms == ["telnet"]
+
+
+@pytest.mark.parametrize("accepts", [False, True])
+@pytest.mark.parametrize("port", [23, 2323])
+@pytest.mark.asyncio
+async def test_what_the_declared_port_s_telnet_server_accepts_stays_at_that_port(
+    monkeypatch, port, accepts
+):
+    """``accepts_iac_nop`` was said of the program at the declared port, not of one found elsewhere.
+
+    Both ways a survey logs in to a telnet port, read where the connection is opened.
+    """
+    dialled: list[TelnetOptions] = []
+
+    async def telnet(self):
+        dialled.append(self.telnet_options)
+        raise ConnectionRefusedError
+
+    monkeypatch.setattr(ConnectionManager, "telnet", telnet)
+    host = _host(telnet_options=TelnetOptions(port=23, accepts_iac_nop=accepts, cols=99))
+    embedded = EmbeddedHost(
+        element=Element(name="z1"),
+        ip="127.0.0.1",
+        creds=[],
+        command_frame=ZephyrFrame(),
+        telnet_options=TelnetOptions(port=23, accepts_iac_nop=accepts, cols=99),
+        log=LogMode.QUIET,
+    )
+    await attempt_term_login(host, "telnet", port, login=None, timeout=5.0)
+    by_login = len(dialled)
+    await attempt_console_open(embedded, port, timeout=5.0)
+    assert 0 < by_login < len(dialled)
+    assert {(o.port, o.accepts_iac_nop, o.cols) for o in dialled} == {
+        (port, accepts and port == 23, 99)
+    }
+    assert host.telnet_options.accepts_iac_nop is accepts
 
 
 def test_an_ftp_copy_keeps_the_term_and_pins_the_transfer():

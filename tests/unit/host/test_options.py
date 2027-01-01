@@ -252,6 +252,16 @@ class TestTelnetOptions:
 
         assert TelnetOptions(single_client_console=True).single_client_console is True
 
+    def test_each_connection_says_for_itself_whether_iac_nop_is_accepted(self):
+        """Off in both until someone says otherwise, and no positional argument of a console's."""
+        from otto.host.options import ConsoleOptions, TelnetOptions
+
+        assert TelnetOptions().accepts_iac_nop is False
+        assert ConsoleOptions().accepts_iac_nop is False
+        assert TelnetOptions(single_client_console=True).accepts_iac_nop is False
+        before_extra = [f.name for f in dataclasses.fields(ConsoleOptions) if not f.kw_only][-2:]
+        assert before_extra == ["escapes_iac", "extra"]
+
 
 # ---------------------------------------------------------------------------
 # FtpOptions

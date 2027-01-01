@@ -314,9 +314,13 @@ the survey's changes over it, because pasting replaces the entry's table
 whole. Keys withheld from lab output, such as `*_options.extra`,
 `ftp_options.ssl` or `snmp.community`, are never printed; the note under the
 pin names each one the entry writes, so you keep it when you paste.
+A `telnet_options` fragment for another port sets `accepts_iac_nop` to `false` if
+it was on: the server found there was not tested for it
+({ref}`telnet-through-a-hop`).
 Two or more supported ports that
 are all undeclared produce no fragment at all — just a footnote naming the
 choice: `ssh: supported on 2222 and 2223; choose one in ssh_options.port`.
+For telnet it also says to turn `accepts_iac_nop` off there, if that was on.
 Nothing is applied for you.
 
 (netcat-strategy-probe)=
