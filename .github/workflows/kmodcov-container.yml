@@ -1,0 +1,63 @@
+# THROWAWAY measurement for the kernel-coverage nightly job. Never merged.
+name: kmodcov container probe
+on:
+  push:
+    branches: [kmodcov-leakprobe-1972]
+permissions:
+  contents: read
+  packages: read
+concurrency:
+  group: kmodcov-container
+  cancel-in-progress: true
+jobs:
+  lanes:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {k: kg2616-32, guests: "kg2616-32 kg2616-32-plain", lanes: "kg2616-32,kg2616-32-plain"}
+          - {k: kg515-32, guests: "kg515-32 kg515-32-plain kg515-32-gcov", lanes: "kg515-32,kg515-32-plain"}
+          - {k: kg617-64, guests: "kg617-64 kg617-64-plain kg617-64-gcov", lanes: "kg617-64,kg617-64-plain"}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    env:
+      BED_LABS: unix
+      UV_PYTHON: "3.10"
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: ./.github/actions/bed-setup
+        with:
+          python: "3.10"
+      - name: The machine
+        run: nproc; free -m; df -h /; lscpu | grep -iE 'model name|hypervisor'
+      - run: scripts/ci_apt_install.sh --no-install-recommends libxml2
+      - name: Base images
+        run: uv run --no-sync python -m scripts.bed.base_images fill --out "$RUNNER_TEMP/images"
+      - name: Bring the bed up
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: time uv run --no-sync python -m scripts.bed.runner_bed up --images "$RUNNER_TEMP/images" --ready
+      - name: The old-kernel guests in the test1 container
+        run: time scripts/kmodcov_guests_in_container.sh ${{ matrix.guests }}
+      - name: The build trees and the era images
+        run: |
+          sudo install -d -o "$(id -un)" -g "$(id -gn)" /home/vagrant /home/vagrant/build /home/vagrant/build/kmodcov-kernels
+          export OTTO_KMODCOV_BINFMT_CHECK=/dev/null OTTO_KMODCOV_STAGE_TREES=0 OTTO_KMODCOV_KERNELS_DIR=/home/vagrant/build/kmodcov-kernels
+          for g in ${{ matrix.guests }}; do
+            tree=$(uv run --no-sync python -c "from tests._fixtures.kmodcov_guests import tree_id; print(tree_id('$g'))")
+            time scripts/provision_kmodcov_kernels.sh "$tree"
+          done
+      - name: The tests of this kernel
+        run: df -h /; free -m; uv run --no-sync python -m scripts.bed.runner_bed run --log reports/bed/lane.txt -- scripts/kmodcov_container_lane.sh ${{ matrix.k }} ${{ matrix.lanes }}
+      - if: always()
+        run: |
+          docker cp test1:/var/log/kmodcov-guests reports/serial || true
+          free -m; df -h /
+          uv run --no-sync python -m scripts.bed.runner_bed diagnostics --out reports/bed/diag || true
+          sudo chown -R "$(id -un)" reports || true
+      - if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: container-${{ matrix.k }}
+          path: reports
+          retention-days: 7
