@@ -48,6 +48,7 @@ def _a_bed_of_no_guests_that_writes_under_tmp(monkeypatch, tmp_path):
     """The default view, the run files under *tmp_path*, and every SNMP agent answering."""
     monkeypatch.delenv("BED_LABS", raising=False)
     monkeypatch.delenv("BED_ACCEL", raising=False)
+    monkeypatch.delenv("BED_COPIES", raising=False)
     monkeypatch.setattr(runner_bed, "RUN_DIR", tmp_path / "run")
     monkeypatch.setattr(runner_bed, "BED_FILE", tmp_path / "run" / "bed.json")
     SNMP_ASKED.clear()
@@ -171,6 +172,15 @@ def _view(monkeypatch, view: str) -> None:
 def _guest_entries(lab: str) -> "list[dict]":
     """The lab file's own guests of *lab* (the oracle: no code under test reads them)."""
     return [h for h in flat_hosts("tech1", with_labs=True) if lab in h["labs"] and h.get("hop")]
+
+
+def _plain_guests() -> tuple:
+    return runner_bed.guest_view.bed_view(runner_bed.LAB_FILE, ["busybox"]).guests
+
+
+def _guest_entries_as_read(lab: str) -> "list[dict]":
+    """The entries as the view reads them, before any copy is laid over one."""
+    return [g.entry for g in runner_bed.guest_view.bed_view(runner_bed.LAB_FILE, [lab]).guests]
 
 
 def test_the_networks_are_the_beds_three_with_named_bridges():
@@ -2102,10 +2112,29 @@ def test_the_runners_way_to_a_hop_carries_the_stderr_of_the_command():
     assert (answer.returncode, answer.stdout, answer.stderr) == (3, "said", "complained")
 
 
-# --- guests with a unit -----------------------------------------------------------------------
+# --- copies of a guest ----------------------------------------------------------------------
 
-_UNIT = "busybox-qemu-1.35.0.service"
-_OTHER_UNIT = "busybox-qemu-1.31.0.service"
+_COPY_2 = "198.51.100.109"
+_UNIT = "busybox-qemu-1.35.0-3.service"
+_OTHER_UNIT = "busybox-qemu-1.35.0-2.service"
+
+
+def _copies(monkeypatch, text: str = "bb1350=3", view: str = "busybox") -> None:
+    _view(monkeypatch, view)
+    monkeypatch.setenv("BED_COPIES", text)
+
+
+_UNITS_WITH_COPIES = {
+    *(f"busybox-qemu-{g.version}.service" for g in GUEST_TABLE),
+    "busybox-qemu-1.35.0-2.service",
+    "busybox-qemu-1.35.0-3.service",
+}
+
+
+def _mine(guests) -> list:
+    return [g for g in guests if g.entry["element"] == "bb1350"]
+
+
 HEALTHY_UNIT = "ActiveState=active\nNRestarts=0\n"
 
 
@@ -2120,16 +2149,78 @@ def _healthy_units(rec: Recorder) -> Recorder:
     return rec
 
 
+def test_without_copies_every_guest_is_the_labs_own_and_keyed_by_its_release():
+    guests = runner_bed.bed_view(["busybox"]).guests
+    assert [g.entry for g in guests] == _guest_entries_as_read("busybox")
+    assert [(g.copy.number, g.copy.key, g.unit) for g in guests] == [
+        (1, g.version, f"busybox-qemu-{g.version}.service") for g in GUEST_TABLE
+    ]
+
+
+def test_a_copied_guest_is_one_guest_per_copy_with_the_entry_laid_over(monkeypatch):
+    monkeypatch.setenv("BED_COPIES", "bb1350=3")
+    view = runner_bed.bed_view(["busybox"])
+    mine = _mine(view.guests)
+    assert [g.unit for g in mine] == [
+        "busybox-qemu-1.35.0.service",
+        "busybox-qemu-1.35.0-2.service",
+        "busybox-qemu-1.35.0-3.service",
+    ]
+    assert mine[0].entry == _mine(_plain_guests())[0].entry
+    assert [g.entry["ip"] for g in mine] == ["198.51.100.17", _COPY_2, "198.51.100.113"]
+    assert [g.entry["console_options"]["port"] for g in mine] == [2450, 2451, 2452]
+    assert len(view.guests) == len(GUEST_TABLE) + 2
+    assert view.scripts() == {"test1": ["busybox"]}
+
+
+@pytest.mark.parametrize(
+    ("view", "text", "said"),
+    [
+        ("chaos", "bb1350=2", "bb1350"),
+        ("busybox", "ubu2404=2", "ubu2404"),
+        ("busybox", "bb1350=2,bb1161=2", "only one guest"),
+        ("busybox", "bb1350=0", "bad copy count"),
+    ],
+)
+def test_a_copy_request_the_view_cannot_serve_is_refused_before_anything_starts(
+    monkeypatch, view, text, said
+):
+    _copies(monkeypatch, text, view)
+    rec = _happy(["test1", "zephyr"])
+    with pytest.raises(BedError, match=said):
+        runner_bed.up(rec, timeout_s=5, poll_s=0.01, guest_files=GUEST_FILES)
+    assert rec.calls == []
+
+
+@pytest.mark.parametrize(
+    ("text", "line"), [("bb1350=3", "copies=bb1350=3\n"), ("bb1350=1", ""), ("", "")]
+)
+def test_the_run_file_of_the_copied_guests_host_asks_for_the_copies(monkeypatch, text, line):
+    _copies(monkeypatch, text, "busybox,chaos")
+    rec = _healthy_units(_happy(["test1", "zephyr"]))
+    runner_bed.up(rec, timeout_s=5, poll_s=0.01, guests_timeout_s=5, guest_files=GUEST_FILES)
+    assert (runner_bed.RUN_DIR / "test1").read_text() == f"test1 busybox\naccel=kvm\n{line}"
+    assert (runner_bed.RUN_DIR / "test4").read_text() == "test4 chaos\naccel=kvm\n"
+
+
+def test_every_copy_is_asked_at_its_own_telnetd_and_its_own_serial_listener(monkeypatch):
+    _copies(monkeypatch)
+    rec = _happy(["test1"])
+    runner_bed.up(rec, timeout_s=5, poll_s=0.01, guests_timeout_s=5, guest_files=GUEST_FILES)
+    telnet = {tuple(c[-2:]) for c in rec.calls if "OK" in " ".join(c) and not _is_serial_probe(c)}
+    assert {(_COPY_2, "23"), ("198.51.100.113", "23"), ("198.51.100.17", "23")} <= telnet
+    serial = {tuple(c[c.index("127.0.0.1") :][:2]) for c in rec.calls if _is_serial_probe(c)}
+    assert serial == {("127.0.0.1", "2450"), ("127.0.0.1", "2451"), ("127.0.0.1", "2452")}
+    assert all(c[:3] == ["docker", "exec", "test1"] for c in rec.calls if _is_serial_probe(c))
+
+
 @pytest.mark.parametrize("state", ["SILENT", "BUSY", "LOGGED-IN", ""])
 def test_a_guest_whose_serial_listener_does_not_answer_is_not_ready(monkeypatch, state):
-    _view(monkeypatch, "busybox")
+    _copies(monkeypatch)
     rec = _happy(["test1"])
-    rec.rules.insert(0, (_is_serial_probe, _done(f"{state}\n")))
-    with pytest.raises(BedError, match=r"not ready: bb1350 \(in test1\)"):
+    rec.rules.insert(0, (lambda c: _is_serial_probe(c) and "2451" in c, _done(f"{state}\n")))
+    with pytest.raises(BedError, match=r"not ready: bb1350 \(copy 2\) \(in test1\)"):
         runner_bed.up(rec, timeout_s=5, poll_s=0.01, guests_timeout_s=0.05, guest_files=GUEST_FILES)
-    (asked, *_) = [c for c in rec.calls if _is_serial_probe(c)]
-    assert asked[:3] == ["docker", "exec", "test1"]
-    assert asked[asked.index("127.0.0.1") + 1] == "2450"
     assert not runner_bed.BED_FILE.exists()
 
 
@@ -2140,11 +2231,11 @@ def test_a_guest_whose_serial_listener_does_not_answer_is_not_ready(monkeypatch,
         ("ActiveState=failed\nNRestarts=0\n", "is failed"),
     ],
 )
-def test_a_guest_that_ended_or_restarted_fails_up_naming_its_unit(monkeypatch, shown, why):
-    _view(monkeypatch, "busybox")
+def test_a_copy_that_ended_or_restarted_fails_up_naming_its_unit(monkeypatch, shown, why):
+    _copies(monkeypatch)
     rec = _happy(["test1"])
-    _units_answer(rec, _UNIT, shown)
-    said = rf"bb1350 \(in test1\) failed: {_UNIT} .*{why}"
+    _units_answer(rec, "busybox-qemu-1.35.0-2.service", shown)
+    said = rf"bb1350 \(copy 2\) \(in test1\) failed: busybox-qemu-1.35.0-2.service .*{why}"
     with pytest.raises(BedError, match=said):
         runner_bed.up(rec, timeout_s=5, poll_s=0.01, guests_timeout_s=60, guest_files=GUEST_FILES)
     assert not runner_bed.BED_FILE.exists()
@@ -2157,16 +2248,25 @@ def test_a_guest_that_ended_or_restarted_fails_up_naming_its_unit(monkeypatch, s
 def test_the_bed_file_says_whose_the_bed_is_and_whether_its_guests_slow_each_other(
     monkeypatch, accel, shared
 ):
-    _view(monkeypatch, "busybox")
+    _copies(monkeypatch)
     if accel:
         monkeypatch.setenv("BED_ACCEL", accel)
     rec = _healthy_units(_happy(["test1"]))
     runner_bed.up(rec, timeout_s=5, poll_s=0.01, guests_timeout_s=5, guest_files=GUEST_FILES)
     bed = bed_file.read(runner_bed.BED_FILE)
     assert (bed.own_bed, bed.guests_share_cpu) == (True, shared)
-    assert [(one.container, one.unit, one.invocation) for one in bed.starts] == [
-        ("test1", f"busybox-qemu-{g.version}.service", "first") for g in GUEST_TABLE
+    assert {(one.container, one.invocation) for one in bed.starts} == {("test1", "first")}
+    assert {one.unit for one in bed.starts} == _UNITS_WITH_COPIES
+    assert [(c.element, c.number, c.key, c.ip) for c in bed.copies] == [
+        ("bb1350", 1, "1.35.0", "198.51.100.17"),
+        ("bb1350", 2, "1.35.0-2", _COPY_2),
+        ("bb1350", 3, "1.35.0-3", "198.51.100.113"),
     ]
+
+
+def test_a_bed_without_copies_has_a_bed_file_that_names_none():
+    runner_bed.up(_happy(), timeout_s=5, poll_s=0.01)
+    assert bed_file.read(runner_bed.BED_FILE).copies == ()
 
 
 @pytest.mark.parametrize("text", ["", "[]", "{}", '{"starts": []}', '{"starts": [{"a": 1}]}'])
@@ -2206,21 +2306,26 @@ def test_a_bed_file_of_an_earlier_bed_is_gone_before_up_does_anything_and_after_
 # --- after the lane -------------------------------------------------------------------------
 
 
-def _bed_is_up() -> None:
+def _bed_is_up(monkeypatch) -> None:
+    _copies(monkeypatch)
     runner_bed.RUN_DIR.mkdir(parents=True, exist_ok=True)
     table, guests = runner_bed.hosts_table.read_hosts(), runner_bed.bed_view(["busybox"]).guests
     starts = runner_bed.noted_starts(_healthy_units(Recorder()), table, guests)
     bed_file.write(runner_bed.BED_FILE, bed_file.BedFile(True, False, starts))
+    monkeypatch.delenv("BED_COPIES")
 
 
 @pytest.mark.parametrize("status", [0, 2])
-def test_after_the_lane_every_guests_unit_is_read_and_an_intact_bed_keeps_the_status(status):
-    _bed_is_up()
+def test_after_the_lane_every_guests_unit_is_read_and_an_intact_bed_keeps_the_status(
+    monkeypatch, status
+):
+    _bed_is_up(monkeypatch)
     rec = _healthy_units(Recorder())
     rec.exit_status = status
     assert runner_bed.run(rec, ["make", "x"], init="/x") == status
     asked = [c[-1] for c in rec.calls if "NRestarts" in c]
-    assert asked == [f"busybox-qemu-{g.version}.service" for g in GUEST_TABLE]
+    assert len(asked) == len(_UNITS_WITH_COPIES)
+    assert set(asked) == _UNITS_WITH_COPIES
     lane = next(i for i, c in enumerate(rec.calls) if c[0] == "unshare")
     assert all(i > lane for i, c in enumerate(rec.calls) if "NRestarts" in c)
 
@@ -2239,9 +2344,9 @@ def test_after_the_lane_every_guests_unit_is_read_and_an_intact_bed_keeps_the_st
 )
 @pytest.mark.parametrize("status", [0, 2])
 def test_a_unit_that_is_not_intact_after_the_lane_fails_the_step_naming_it(
-    capsys, shown, returncode, why, status
+    monkeypatch, capsys, shown, returncode, why, status
 ):
-    _bed_is_up()
+    _bed_is_up(monkeypatch)
     rec = _healthy_units(Recorder())
     rec.exit_status = status
     _units_answer(rec, _UNIT, shown, returncode)
@@ -2266,7 +2371,7 @@ def test_without_a_bed_the_lane_does_not_start(text, why):
 
 
 def test_the_units_read_after_the_lane_are_those_of_the_bed_that_was_brought_up(monkeypatch):
-    _bed_is_up()
+    _bed_is_up(monkeypatch)
     monkeypatch.setenv("BED_LABS", "unix")
     rec = _healthy_units(Recorder())
     _units_answer(rec, _UNIT, "ActiveState=inactive\nNRestarts=0\n")
@@ -2277,9 +2382,9 @@ def test_the_units_read_after_the_lane_are_those_of_the_bed_that_was_brought_up(
     "shown", [HEALTHY_UNIT, "ActiveState=active\nNRestarts=1\nInvocationID=b\n"]
 )
 def test_a_guest_whose_start_cannot_be_noted_is_refused_by_name(monkeypatch, shown):
-    _view(monkeypatch, "busybox")
+    _copies(monkeypatch)
     rec = _happy(["test1"])
     table, guests = runner_bed.hosts_table.read_hosts(), runner_bed.bed_view(["busybox"]).guests
     _units_answer(rec, _UNIT, shown)
-    with pytest.raises(BedError, match=f"bb1350: {_UNIT}"):
+    with pytest.raises(BedError, match=rf"bb1350 \(copy 3\): {_UNIT}"):
         runner_bed.noted_starts(rec, table, guests)

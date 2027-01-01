@@ -55,6 +55,11 @@ class SelfLeaseError(RuntimeError):
     """A lease asked only for hosts this process already holds: it would wait on itself."""
 
 
+def lease_lock_path(element: str, lock_dir: Path | None = None) -> Path:
+    """The file whose exclusive flock is the lease of ``element``."""
+    return lock_dir_or_root(lock_dir) / f"unix_pool.{element}"
+
+
 @contextmanager
 def lease_unix_host(
     candidates: Sequence[str] = UNIX_POOL, *, lock_dir: Path | None = None
@@ -69,8 +74,7 @@ def lease_unix_host(
     already holds is skipped, and :class:`SelfLeaseError` is raised at once
     when every candidate is one.
     """
-    root = lock_dir_or_root(lock_dir)
-    paths = {element: root / f"unix_pool.{element}" for element in candidates}
+    paths = {element: lease_lock_path(element, lock_dir) for element in candidates}
     mine = {element: _HELD[path] for element, path in paths.items() if path in _HELD}
     if mine and len(mine) == len(paths):
         held = ", ".join(f"{element} by {holder}" for element, holder in mine.items())

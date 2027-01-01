@@ -48,6 +48,9 @@ those guest scripts look for it, and they take every such file from it and downl
 never opens a console: the console server is single-client, and a read would take the test's place,
 and every command it runs has a time limit.
 
+``up`` also reads ``BED_COPIES`` (``element=count``: ``scripts/bed/guest_copies.py``), asks the
+guest's script for the copies in its host's run file, and waits for and watches every copy.
+
 ``up``'s last act is to write :data:`BED_FILE` (``scripts/bed/bed_file.py``), what the tests are
 told about this bed; ``up`` removes it before anything else, and so does ``down``.
 
@@ -86,12 +89,13 @@ from otto.host.survey.snmp_check import check_snmp
 from otto.host.survey.verdict import SNMP_RETRIES, SNMP_TIMEOUT_S
 from otto.utils import WaitTimeoutError, wait_for
 from scripts._lab_document import lab_names, resolve_labs
-from scripts.bed import bed_file, ubuntu_ready, zephyr_guests
+from scripts.bed import bed_file, guest_copies, ubuntu_ready, zephyr_guests
 from scripts.bed import guest_scripts as guest_view
 from scripts.bed import hosts as hosts_table
 from scripts.bed.common import BedError
 from scripts.bed.guest_scripts import BedView, ViewGuest
 from scripts.bed.registry import Package
+from scripts.build_busybox_guest_images import bed_copies, first_copy
 from scripts.gate_tip import LANE_KNOBS
 from scripts.lab_health import (
     CONSOLE_PROBE,
@@ -491,11 +495,55 @@ def view_labs(environ: "Mapping[str, str]" = os.environ) -> "list[str]":
         raise BedError(str(exc)) from exc
 
 
+def asked_copies() -> "dict[str, tuple[guest_copies.Copy, ...]]":
+    """Return the copies ``BED_COPIES`` of the environment asks for, per guest.
+
+    Raises:
+        BedError: The value is refused (``build_busybox_guest_images.bed_copies``).
+    """
+    try:
+        return bed_copies(os.environ.get("BED_COPIES", ""))
+    except ValueError as exc:
+        raise BedError(f"BED_COPIES: {exc}") from exc
+
+
+def _with_copies(view: BedView) -> BedView:
+    """Return *view* with each guest that has a unit as one guest per copy, its entry laid over.
+
+    Raises:
+        BedError: ``BED_COPIES`` names a guest that the view has no copies of to give, or an entry
+            cannot be laid over.
+    """
+    asked = asked_copies()
+    guests: "list[ViewGuest]" = []
+    given: "set[str]" = set()
+    for guest in view.guests:
+        if not guest.row.unit:
+            guests.append(guest)
+            continue
+        element = str(guest.entry.get("element"))
+        try:
+            copies = asked.get(element) or (first_copy(element),)
+            guests += [
+                ViewGuest(guest.script, guest.hop, guest_copies.overlay(guest.entry, one), one)
+                for one in copies
+            ]
+        except ValueError as exc:
+            raise BedError(str(exc)) from exc
+        given.add(element)
+    unknown = [element for element in asked if element not in given]
+    if unknown:
+        raise BedError(f"BED_COPIES names {', '.join(unknown)}, no guest of the view with copies")
+    return BedView(view.hosts, tuple(guests), view.unserved)
+
+
 def bed_view(labs: "list[str]") -> BedView:
     """Return what the view *labs* brings up: its hosts and the guests inside them.
 
+    A guest that ``BED_COPIES`` asks copies of is one guest per copy.
+
     Raises:
-        BedError: The lab file cannot be read for the view.
+        BedError: The lab file cannot be read for the view, or ``BED_COPIES`` cannot be served.
     """
     from otto.labs.errors import LabRepositoryError
 
@@ -507,7 +555,7 @@ def bed_view(labs: "list[str]") -> BedView:
         raise BedError(
             f"the view holds guests that no guest script starts: {', '.join(view.unserved)}"
         )
-    return view
+    return _with_copies(view)
 
 
 def hosts_of(table: "dict[str, Any]", ids: "Collection[str]") -> "dict[str, dict[str, Any]]":
@@ -618,14 +666,21 @@ def bed_accel() -> str:
     return accel
 
 
-def run_file_text(key: str, scripts: "Mapping[str, list[str]]", accel: "str | None" = None) -> str:
+def run_file_text(
+    key: str, scripts: "Mapping[str, list[str]]", accel: "str | None" = None, copies: str = ""
+) -> str:
     """Return the run file of host *key*: its id, then its guest scripts in run order.
 
     With *accel* a second line ``accel=<value>`` follows, which ``boot.sh`` exports as
-    ``BED_ACCEL``; the first line keeps its form.
+    ``BED_ACCEL``; the first line keeps its form. With *copies* a line ``copies=<value>`` comes
+    last, exported as ``BED_COPIES``.
     """
-    first = " ".join([key, *scripts.get(key, [])]) + "\n"
-    return first if accel is None else f"{first}accel={accel}\n"
+    lines = [" ".join([key, *scripts.get(key, [])])]
+    if accel is not None:
+        lines.append(f"accel={accel}")
+    if copies:
+        lines.append(f"copies={copies}")
+    return "".join(f"{line}\n" for line in lines)
 
 
 def interface_addresses(text: str) -> "dict[str, str]":
@@ -756,7 +811,10 @@ def wait_for_roles(
 
 
 def _guest_name(guest: ViewGuest) -> str:
-    return str(guest.entry.get("element") or guest.entry.get("name") or guest.entry["ip"])
+    name = str(guest.entry.get("element") or guest.entry.get("name") or guest.entry["ip"])
+    if guest.copy is not None and guest.copy.number > 1:
+        return f"{name} (copy {guest.copy.number})"
+    return name
 
 
 def _snmp_answers(entry: "dict[str, Any]") -> bool:
@@ -1052,6 +1110,8 @@ def up(
     view = bed_view(labs)
     chosen = hosts_of(table, view.hosts)
     scripts = view.scripts()
+    copied = [g for g in view.guests if g.copy is not None and g.copy.element in asked_copies()]
+    copy_hosts = {g.hop for g in copied if g.copy is not None and g.copy.number > 1}
     mounted: "Path | None" = None
     if holds_zephyr(scripts):
         if firmware is None:
@@ -1103,7 +1163,8 @@ def up(
     RUN_DIR.mkdir(parents=True, exist_ok=True)
     for key in chosen:
         run_file = RUN_DIR / key
-        run_file.write_text(run_file_text(key, scripts, accel), encoding="utf-8")
+        copies = os.environ["BED_COPIES"] if key in copy_hosts else ""
+        run_file.write_text(run_file_text(key, scripts, accel, copies), encoding="utf-8")
         has_zephyr = "zephyr" in scripts.get(key, [])
         shell.run(
             container_command(
@@ -1132,7 +1193,12 @@ def up(
         base_images.check_registry_log(shell, table, listed=listed)
     starts = noted_starts(shell, table, view.guests)
     shell.run([sys.executable, "scripts/lab_health.py", "--labs", ",".join(labs)])
-    bed = bed_file.BedFile(own_bed=True, guests_share_cpu=accel == "tcg", starts=starts)
+    bed = bed_file.BedFile(
+        own_bed=True,
+        guests_share_cpu=accel == "tcg",
+        starts=starts,
+        copies=tuple(guest.copy for guest in copied if guest.copy is not None),
+    )
     bed_file.write(BED_FILE, bed)
 
 

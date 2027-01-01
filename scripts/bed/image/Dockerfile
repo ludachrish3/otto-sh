@@ -91,6 +91,7 @@ FROM host AS busybox
 # provisioner): the builder with its pins.
 COPY scripts/bed/guests/_lib.sh scripts/bed/guests/_seed.sh scripts/bed/guests/_kvm.sh \
      scripts/bed/guests/busybox.sh /opt/otto-bed/scripts/bed/guests/
+COPY scripts/bed/guest_copies.py /opt/otto-bed/scripts/bed/
 COPY scripts/build_busybox_guest_images.py /opt/otto-bed/scripts/
 COPY tests/_ambient_env.py /opt/otto-bed/tests/_ambient_env.py
 COPY tests/_fixtures/busybox.py tests/_fixtures/busybox_pins.json /opt/otto-bed/tests/_fixtures/

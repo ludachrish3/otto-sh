@@ -82,6 +82,7 @@ from otto.host.identity import ROOT_LOGIN
 from otto.host.login_proxy import _SU_PROMPT, LoginProxyError
 from otto.result import CommandResult
 from otto.utils import Status, strip_escape_sequences
+from tests._fixtures.guest_lease import require_first_copy
 from tests._fixtures.labdata import reset_console_line
 from tests.conformance._entry import is_leg, on_console
 from tests.conformance._expected_at import breaks
@@ -577,6 +578,7 @@ async def leave_line_as_found(resolved: ResolvedCell) -> None:
     the child has ended."""
     if not on_console(resolved):
         return
+    require_first_copy(resolved.host_element)  # the reset reads the lab file: copy 1
     reset = await reset_console_line(resolved.cell.element)
     assert reset.is_ok, f"{cell_label(resolved)}: the console reset failed: {reset.msg}"
 

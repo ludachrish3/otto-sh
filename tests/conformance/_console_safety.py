@@ -53,10 +53,12 @@ tree's does. So a second session driving the same guests (a concurrent
 WHERE THE BED IS THE RUN'S OWN. All of the above is for a bed that several runs
 share. A bed that a runner brings up says in its bed file
 (``tests/_fixtures/bed_facts.py``) that it belongs to one run: each device's
-console then has a lock of its own, and two guests are driven at once. It also
-says whether its guests share a processor, and where they do not, no item takes
-a shared-CPU lock. The local bed has no bed file, and everything here is as
-described.
+console then has a lock of its own, and two guests are driven at once. On a
+guest with copies that lock is the lease of the copy
+(``tests/_fixtures/guest_lease.py``), and no second one is taken. The bed file
+also says whether its guests share a processor, and where they do not, no item
+takes a shared-CPU lock. The local bed has no bed file, and everything here is
+as described.
 
 WHAT THIS DOES NOT PROTECT AGAINST, stated here rather than discovered later:
 
@@ -159,7 +161,7 @@ from otto.host.telnet import abort_console_transports
 from tests._fixtures._console_lock import GATE_NAME, RESOURCE_NAME, console_access
 from tests._fixtures.bed_facts import bed_facts
 from tests._fixtures.bed_locks import lock_dir_or_root
-from tests._fixtures.labdata import host_data
+from tests._fixtures.guest_lease import lab_entry, leased_lock
 from tests.conformance._bed import BED_BUSYBOX, BED_TECH, BED_UNIX, BED_ZEPHYR
 from tests.conformance._entry import on_console
 from tests.conformance._resolved import ResolvedCell
@@ -247,16 +249,15 @@ def console_line(resolved: ResolvedCell) -> "str | None":
 @cache
 def _reserved_by(element: str) -> "str | None":
     """What *element*'s lab entry reserves, in one name. Every item of a run asks."""
-    return "+".join(sorted(host_data(element, BED_TECH).get("resources", ()))) or None
+    return "+".join(sorted(lab_entry(element, tech=BED_TECH).get("resources", ()))) or None
 
 
 def shared_cpu_lock(kind: str, element: str) -> "SharedCpuLock | None":
     """The shared-CPU lock a cell of *element*, of venue *kind*, takes; None when it takes none.
 
-    The one decision, for every caller: ``tests/conformance/conftest.py``'s
-    ``_shared_cpu_family`` asks it for each ``resolved_cell`` item, and the
-    netcat contract's items (``tests/conformance/test_nc_rung_contract.py``),
-    whose own parameters that fixture reads. A BusyBox guest takes the family lock, by its kind. A
+    The one decision: ``tests/conformance/conftest.py``'s ``_shared_cpu_family``
+    asks it for every item that names the element it reaches
+    (``bed_element_of`` there). A BusyBox guest takes the family lock, by its kind. A
     guest whose lab entry hops through ``test4`` takes the ``test4`` guests'
     lock, unless it is a single-client console guest (the Zephyr guests),
     which this lock does not cover yet. Any other host takes none, and where the bed's guests
@@ -271,7 +272,7 @@ def shared_cpu_lock(kind: str, element: str) -> "SharedCpuLock | None":
     # bed lab data at all.
     if kind != BED_UNIX:
         return None
-    if host_data(element, BED_TECH).get("hop") == TEST4_GUESTS_HOP:
+    if lab_entry(element, tech=BED_TECH).get("hop") == TEST4_GUESTS_HOP:
         return TEST4_GUESTS_LOCK
     return None
 
@@ -303,8 +304,10 @@ def serialized_shared_cpu(lock: SharedCpuLock, lock_dir: Path | None = None) -> 
 def serialized_console(lock_dir: Path | None = None, *, device: str) -> "Iterator[None]":
     """Hold the console of *device* EXCLUSIVELY for the duration of the block.
 
-    On a bed that other runs may use, that is the one lock of every single-client console; on
-    the run's own bed (:func:`~tests._fixtures.bed_facts.bed_facts`) it is *device*'s own.
+    Which file that is (:func:`_console_line`): the lease of *device*'s copy where this
+    process holds one, which is then not locked again; a line of *device*'s own where the
+    bed belongs to this run (:func:`~tests._fixtures.bed_facts.bed_facts`); else, and always
+    without a bed file, the one console lock.
 
     Three things in one context manager because their ORDER is the contract
     and a caller that got it wrong would still look right:
@@ -319,12 +322,8 @@ def serialized_console(lock_dir: Path | None = None, *, device: str) -> "Iterato
        occupied by a transport nobody owns; releasing the lock first would
        hand the next holder a console that is still taken.
     """
-    gate_name, resource_name = GATE_NAME, RESOURCE_NAME
-    if bed_facts().own_bed:
-        gate_name, resource_name = f"console.{device}.gate", f"console.{device}.resource"
-    root = lock_dir_or_root(lock_dir)
-    with console_access(root, exclusive=True, gate_name=gate_name, resource_name=resource_name):
-        _HELD.append(root / resource_name)
+    with _console_line(lock_dir, device) as path:
+        _HELD.append(path)
         try:
             yield
         finally:
@@ -332,6 +331,21 @@ def serialized_console(lock_dir: Path | None = None, *, device: str) -> "Iterato
                 abort_console_transports()
             finally:
                 _HELD.pop()
+
+
+@contextmanager
+def _console_line(lock_dir: Path | None, device: str) -> "Iterator[Path]":
+    """Hold *device*'s console line for the block, and yield the file whose lock holds it."""
+    lease = leased_lock(device)
+    if lease is not None:
+        yield lease
+        return
+    gate_name, resource_name = GATE_NAME, RESOURCE_NAME
+    if bed_facts().own_bed:
+        gate_name, resource_name = f"console.{device}.gate", f"console.{device}.resource"
+    root = lock_dir_or_root(lock_dir)
+    with console_access(root, exclusive=True, gate_name=gate_name, resource_name=resource_name):
+        yield root / resource_name
 
 
 def unhonored_console_lock() -> "str | None":

@@ -978,25 +978,31 @@ def _check_console(host: dict, hops: dict[str, dict], *, logout: bool) -> dict:
     return {"ok": state == "AT-LOGIN", "status": state, "info": _CONSOLE_STATE_INFO[state]}
 
 
+def reset_console(host: dict, hosts: list[dict]) -> dict:
+    """Bring the console of *host*, one that logs in, to its login prompt; the result row.
+
+    *host* is its flattened lab entry, ``element`` included, and *hosts* the lab's
+    flattened entries, among which its console server is found.
+    """
+    return _check_console(host, _hop_index(hosts), logout=True)
+
+
 def reset_logged_in_consoles(
     lab_file: Path, labs: list[str] | None = None
 ) -> list[tuple[str, dict]]:
     """Reset every console that logs in to its login prompt; ``(element, result)`` per console.
 
     The consoles are the ones :func:`_print_report` gives a ``console`` row
-    (:func:`_has_console_row`), each through :func:`_check_console` with
-    *logout*, so a Zephyr console is never dialled and a console already at
-    ``login:`` costs two nudges (the probe's and the reset's confirm). The bed
-    reap runs this on every reap but ``--full``'s, where ``make
-    console-logout`` (the same reset plus the whole-bed health report) runs
-    instead. *labs* is the run's view (``None``: the whole file).
+    (:func:`_has_console_row`), each through :func:`reset_console`, so a Zephyr
+    console is never dialled and a console already at ``login:`` costs two nudges
+    (the probe's and the reset's confirm). The bed reap runs this on every reap
+    but ``--full``'s, where ``make console-logout`` (the same reset plus the
+    whole-bed health report) runs instead. *labs* is the run's view (``None``:
+    the whole file).
     """
     hosts = _load_hosts(lab_file, labs)
-    hops = _hop_index(hosts)
     return [
-        (host["element"], _check_console(host, hops, logout=True))
-        for host in hosts
-        if _has_console_row(host)
+        (host["element"], reset_console(host, hosts)) for host in hosts if _has_console_row(host)
     ]
 
 

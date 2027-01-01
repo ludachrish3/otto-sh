@@ -11,6 +11,10 @@
 # (through foreign-arch apt on an arm64 host), with its e1000.ko decompressed here because BusyBox
 # insmod cannot read .ko.zst.
 #
+# BED_COPIES (boot.sh, from the run file) asks for copies of a guest (scripts/bed/guest_copies.py):
+# the builder's table then has a row per copy, and each has its own unit, wrapper and record,
+# named by the row's key. The copies of a guest boot one image.
+#
 # The guest table and the dropbear pin are read from scripts/build_busybox_guest_images.py
 # (`--table`, `--dropbear-pin`), and nowhere else; this script restates neither.
 #
@@ -45,15 +49,15 @@ PIN_URL=
 LISTS_FRESH=
 
 # busybox_read_table: fill GUESTS with the builder's rows. A table that is empty, or has a row
-# that is not seven non-empty fields, is refused before anything is written.
+# that is not eight non-empty fields, is refused before anything is written.
 busybox_read_table() {
     local table row fields
-    table=$(python3 -B "$BUILDER" --table) || bed_fail "the builder cannot print its guest table"
+    table=$(python3 -B "$BUILDER" --table --copies "${BED_COPIES:-}") || bed_fail "the builder cannot print its guest table"
     GUESTS=()
     while IFS= read -r row; do
         [ -n "$row" ] || continue
         IFS=$'\t' read -r -a fields <<<"$row"
-        [ "${#fields[@]}" -eq 7 ] || bed_fail "a row of the builder's guest table is not seven fields: $row"
+        [ "${#fields[@]}" -eq 8 ] || bed_fail "a row of the builder's guest table is not eight fields: $row"
         GUESTS+=("$row")
     done <<<"$table"
     [ "${#GUESTS[@]}" -gt 0 ] || bed_fail "the builder's guest table is empty"
@@ -76,9 +80,9 @@ busybox_read_pin() {
 busybox_guest() {
     # shellcheck disable=SC2034
 
-    IFS=$'\t' read -r ver element gip hip tap sshd cport <<<"$1"
-    unit=busybox-qemu-$ver.service
-    wrapper=$GUEST_HOME/run-busybox-qemu-$ver.sh
+    IFS=$'\t' read -r ver element gip hip tap sshd cport key <<<"$1"
+    unit=busybox-qemu-$key.service
+    wrapper=$GUEST_HOME/run-busybox-qemu-$key.sh
 }
 
 # busybox_choose: fill ACCEL from BED_ACCEL (unset: tcg), and with kvm check the device.
@@ -275,9 +279,13 @@ busybox_build_dropbear() {
 
 # busybox_write_guest ROW: the guest's wrapper and unit, each written only when it differs.
 busybox_write_guest() {
-    local ver element gip hip tap sshd cport unit wrapper console_serial="" ssh_note="" console_note=""
-    local accel_args=""
+    local ver element gip hip tap sshd cport key unit wrapper console_serial="" ssh_note="" console_note=""
+    local accel_args="" address=""
     busybox_guest "$1"
+    # The image has the first copy's address; a further copy is told its own.
+    if [ "$key" != "$ver" ]; then
+        address=" otto.guest_ip=$gip"
+    fi
     if [ "$ACCEL" = kvm ]; then
         accel_args=$'    -accel kvm \\\n'
     fi
@@ -291,7 +299,7 @@ busybox_write_guest() {
 
     bed_put "$wrapper" 0755 <<EOF
 #!/usr/bin/env bash
-# Launch the BusyBox ${ver} bed guest on TAP ${tap} (telnet ${gip}:23).
+# Launch the BusyBox ${key} bed guest on TAP ${tap} (telnet ${gip}:23).
 # -no-reboot + panic=-1 turn a guest kernel panic, or any in-guest reboot, into a qemu exit instead
 # of an endless in-place reset. That exit carries status 0 (qemu forces a failure status only for
 # host errors), so the unit uses Restart=always: Restart=on-failure would leave a panicked guest
@@ -314,14 +322,14 @@ ${accel_args}    -m 96 \\
     ${console_serial}\\
     -kernel ${BED_DIR}/vmlinuz \\
     -initrd ${BED_DIR}/initramfs-${ver}.cpio.gz \\
-    -append "console=ttyS0 rdinit=/init panic=-1" \\
+    -append "console=ttyS0 rdinit=/init panic=-1${address}" \\
     -nic tap,model=e1000,script=no,downscript=no,ifname=${tap}
 EOF
     chown vagrant:vagrant "$BED_SYSROOT$wrapper"
 
     bed_put "/etc/systemd/system/$unit" 0644 <<EOF
 [Unit]
-Description=BusyBox ${ver} bed guest under QEMU on ${tap} (telnet ${gip}:23${ssh_note}${console_note})
+Description=BusyBox ${key} bed guest under QEMU on ${tap} (telnet ${gip}:23${ssh_note}${console_note})
 After=network.target
 
 [Service]
@@ -339,11 +347,11 @@ EOF
     bed_enable "$unit"
 }
 
-# busybox_row VERSION: the table row of that version.
+# busybox_row KEY: the table row of that key, its last field.
 busybox_row() {
     local row
     for row in "${GUESTS[@]}"; do
-        if [ "${row%%$'\t'*}" = "$1" ]; then
+        if [ "${row##*$'\t'}" = "$1" ]; then
             echo "$row"
             return 0
         fi
@@ -351,19 +359,19 @@ busybox_row() {
     bed_fail "no guest $1 in the builder's table"
 }
 
-# The two functions _lib.sh asks of a guest script. A guest is named by its version.
+# The two functions _lib.sh asks of a guest script. A guest is named by its key.
 guest_unit_of() {
     # shellcheck disable=SC2034 # the fields busybox_guest fills in; this function reads one
-    local ver element gip hip tap sshd cport unit wrapper
+    local ver element gip hip tap sshd cport key unit wrapper
     busybox_guest "$(busybox_row "$1")"
     echo "$unit"
 }
 
 guest_files_of() {
     # shellcheck disable=SC2034 # the fields busybox_guest fills in; this function reads two
-    local ver element gip hip tap sshd cport unit wrapper
+    local ver element gip hip tap sshd cport key unit wrapper
     busybox_guest "$(busybox_row "$1")"
-    printf '%s\n' "$BED/vmlinuz" "$BED/initramfs-$1.cpio.gz" "$BED_SYSROOT$wrapper" \
+    printf '%s\n' "$BED/vmlinuz" "$BED/initramfs-$ver.cpio.gz" "$BED_SYSROOT$wrapper" \
         "$BED_SYSROOT/etc/systemd/system/$unit"
 }
 
@@ -417,7 +425,7 @@ role_install() {
     sudo -u vagrant env OTTO_BUSYBOX_CACHE="$BED/cache" \
         python3 -B "$BUILDER" --dest "$BED" --kernel-module "$BED/e1000.ko" \
         --dropbear "$BED/dropbear" --dropbear-host-key "$BED/dropbear_rsa_host_key" \
-        ${GUEST_SEED:+--seed "$GUEST_SEED"}
+        --copies "${BED_COPIES:-}" ${GUEST_SEED:+--seed "$GUEST_SEED"}
     local row
     for row in "${GUESTS[@]}"; do
         busybox_write_guest "$row"
@@ -430,11 +438,11 @@ role_start() {
     kvm_access
     local row wrote names=()
     # shellcheck disable=SC2034 # the fields busybox_guest fills in; this function reads two
-    local ver element gip hip tap sshd cport unit wrapper
+    local ver element gip hip tap sshd cport key unit wrapper
     busybox_read_table
     for row in "${GUESTS[@]}"; do
         busybox_guest "$row"
-        names+=("$ver")
+        names+=("$key")
         # A wrapper written for the other accelerator would run on it, and say nothing.
         if [ -f "$BED_SYSROOT$wrapper" ]; then
             wrote=tcg

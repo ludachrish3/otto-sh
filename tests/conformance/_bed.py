@@ -70,7 +70,8 @@ from otto.host.factory import create_host_from_dict
 from otto.host.host import BaseHost
 from otto.host.limitation import Limitation
 from otto.host.remote_host import RemoteHost
-from tests._fixtures.labdata import element_for, host_data, host_data_as
+from tests._fixtures.guest_lease import bed_entry, lab_entry
+from tests._fixtures.labdata import element_for
 from tests._fixtures.profiles import Cell, _ensure_custom_frames, axes_for, axis_space
 from tests.conformance._entry import (
     CHAINED,
@@ -263,6 +264,7 @@ def build_bed_host(
     login: "str | None" = None,
     options: "Mapping[str, Mapping[str, object]] | None" = None,
     entry_transform: "EntryTransform | None" = None,
+    read_entry: "Callable[..., dict[str, Any]]" = bed_entry,
 ) -> "RemoteHost":
     """Build *cell*'s host through otto's factory, PINNED to the cell's pair.
 
@@ -331,9 +333,14 @@ def build_bed_host(
     *entry_transform* is applied to a deep copy of the entry (after *login*'s
     reorder, before the pin) and the host is built from what it returns: the
     proxied leg's opener (``tests/conformance/_entry.py``, ``leg_entry``).
+
+    *read_entry* reads the entry: :func:`~tests._fixtures.guest_lease.bed_entry`, which
+    every host that is opened takes, so that a guest with copies is opened at the copy this
+    process leases; :func:`~tests._fixtures.guest_lease.lab_entry` for a host that is built
+    to be read and never dialled.
     """
     _ensure_custom_frames()
-    entry = host_data_as(cell.element, login, BED_TECH)
+    entry = read_entry(cell.element, login, BED_TECH)
     if entry_transform is not None:
         entry = entry_transform(copy.deepcopy(entry))
     pinned = {**entry, "term": cell.term, "transfer": cell.transfer}
@@ -494,7 +501,7 @@ def _unpinned_bed_host(element: str, *, term: "str | None" = None) -> "BaseHost"
     _ensure_custom_frames()
     pin = {} if term is None else {"term": term}
     return create_host_from_dict(
-        {**host_data(element, BED_TECH), **pin}, element=element_for(element, BED_TECH)
+        {**lab_entry(element, tech=BED_TECH), **pin}, element=element_for(element, BED_TECH)
     )
 
 
@@ -504,7 +511,7 @@ def bed_exact_output(cell: "Cell") -> "Limitation | None":
     Read off the host otto builds from the lab entry pinned to *cell*'s pair,
     which dials nothing: only a ``console`` cell can declare one.
     """
-    return declared_exact_output(build_bed_host(cell))
+    return declared_exact_output(build_bed_host(cell, read_entry=lab_entry))
 
 
 def bed_host_id(element: str) -> str:
@@ -535,7 +542,7 @@ def bed_login(element: str, term: str, host: "BaseHost | None" = None) -> "str |
     *host* is *element*'s unpinned host when the caller has built it already.
     """
     built = _unpinned_bed_host(element) if host is None else host
-    return login_on(dict(host_data(element, BED_TECH)), term, family=family_of(built))
+    return login_on(dict(lab_entry(element, tech=BED_TECH)), term, family=family_of(built))
 
 
 def ssh_default_cell(element: str) -> "Cell":
@@ -571,7 +578,7 @@ def setup_cell(cell: "Cell") -> "Cell | None":
     over ``telnet`` or a console, and the judged session carries only what a contract
     asks of it. A console serves one client, and this is never a second one of it.
     """
-    if host_data(cell.element, BED_TECH).get("hop") is not None:
+    if lab_entry(cell.element, tech=BED_TECH).get("hop") is not None:
         return None
     apart = _offered_ssh_cell(cell.element)
     return None if apart is None or apart.term == cell.term else apart
@@ -691,7 +698,7 @@ def _opener_for(
 
     @contextlib.asynccontextmanager
     async def opener() -> "AsyncIterator[BaseHost]":
-        with bed_lab_context(BED_TECH) as lab:
+        with bed_lab_context(BED_TECH, read_entry=bed_entry) as lab:
             try:
                 host = build_bed_host(
                     cell,
@@ -810,7 +817,7 @@ def bed_route_facts(cells: "Sequence[Cell]") -> "dict[Cell, RouteFacts]":
                 hosts[reached] = _unpinned_bed_host(cell.element, term=cell.term)
             facts[cell] = host_route_facts(
                 hosts[reached],
-                dict(host_data(cell.element, BED_TECH)),
+                dict(lab_entry(cell.element, tech=BED_TECH)),
                 venue=BED,
                 term=cell.term,
                 transfer=cell.transfer,
@@ -874,8 +881,7 @@ def _nc_bed_cells() -> "dict[str, BedCell]":
 def nc_bed_cell(element: str) -> "BedCell":
     """*element*'s ``nc`` cell over its first declared non-console term.
 
-    The one choice of the cell a netcat contract item runs on, for the module
-    and for ``tests/conformance/conftest.py``'s shared-CPU lock.
+    The one choice of the cell a netcat contract item runs on.
     """
     if element not in _nc_bed_cells():
         raise RuntimeError(f"the bed space offers no non-console nc cell for {element!r}")
@@ -968,7 +974,7 @@ def bed_space() -> "list[ResolvedCell]":
             # session manager's own answer.
             unpinned[cell.element] = _unpinned_bed_host(cell.element)
         host = unpinned[cell.element]
-        entry = dict(host_data(cell.element, BED_TECH))
+        entry = dict(lab_entry(cell.element, tech=BED_TECH))
         proxied = proxied_on(entry, cell.term, family=family_of(host))
         switch_user = switch_user_on(entry, cell.term, family=family_of(host))
         login = bed_login(cell.element, cell.term, host)

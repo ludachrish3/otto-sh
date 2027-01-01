@@ -12,13 +12,12 @@ This imports otto, so it runs on the runner only; a container is handed the resu
 host, the scripts it runs in order (``BedView.scripts``).
 """
 
-from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
 from scripts._lab_document import cell_hosts, entry_host_id
-from scripts.build_busybox_guest_images import unit_name
+from scripts.bed.guest_copies import Copy
 
 
 @dataclass(frozen=True)
@@ -36,14 +35,14 @@ class GuestScript:
     console file their unit writes, and a failed unit or a kernel panic there is a failure at once.
     The guests of the other scripts have a console that a login prompt answers on."""
 
-    unit_of: "Callable[[str], str] | None" = None
-    """The systemd unit of a guest by its element, for guests that systemd starts again by itself
-    and that are not cloud images: a unit that ended or restarted is a failed guest. None: nothing
-    is read of the unit."""
+    unit: str = ""
+    """The name of a guest's systemd unit, with ``{key}`` for its copy's key, for guests that
+    systemd restarts and that are not cloud images: a unit that ended or restarted is a failed
+    guest. Empty: nothing is read of the unit."""
 
 
 GUEST_SCRIPTS: "tuple[GuestScript, ...]" = (
-    GuestScript("busybox", "busybox", unit_of=unit_name),
+    GuestScript("busybox", "busybox", unit="busybox-qemu-{key}.service"),
     GuestScript("zephyr", "embedded"),
     GuestScript("ubuntu_modules", "modules", cloud_init=True),
     GuestScript("chaos", "chaos", cloud_init=True),
@@ -61,20 +60,32 @@ class ViewGuest:
     script: str
     hop: str
     entry: "dict[str, Any]"
+    copy: "Copy | None" = None
+    """Which copy of the guest this is (``scripts/bed/guest_copies.py``), its addresses already
+    laid over ``entry``; ``None`` for a guest whose script has no ``unit``."""
+
+    @property
+    def row(self) -> GuestScript:
+        """The record of the script that starts this guest."""
+        return next(row for row in GUEST_SCRIPTS if row.name == self.script)
 
     @property
     def cloud_init(self) -> bool:
         """Whether the script that starts this guest starts cloud images (``GuestScript``)."""
-        return self._row.cloud_init
+        return self.row.cloud_init
 
     @property
     def unit(self) -> str:
-        """The unit of this guest (``GuestScript.unit_of``), or empty."""
-        return self._row.unit_of(str(self.entry["element"])) if self._row.unit_of else ""
+        """The unit of this copy of the guest (``GuestScript.unit``), or empty.
 
-    @property
-    def _row(self) -> GuestScript:
-        return next(row for row in GUEST_SCRIPTS if row.name == self.script)
+        Raises:
+            ValueError: The script names units and this guest has no copy: nobody would watch it.
+        """
+        if not self.row.unit:
+            return ""
+        if self.copy is None:
+            raise ValueError(f"{self.entry.get('element')}: a guest with a unit needs its copy")
+        return self.row.unit.format(key=self.copy.key)
 
 
 @dataclass(frozen=True)
