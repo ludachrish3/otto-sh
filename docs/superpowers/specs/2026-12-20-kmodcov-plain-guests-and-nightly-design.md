@@ -1,7 +1,8 @@
 # otto_kmodcov landing 3: plain guests, the stability and chaos lane, and the nightly job
 
 Status: approved by the owner, 2026-12-20; amended 2026-12-23 (5.4, 5.5, 5.9, 6 and 8)
-and 2026-12-25 (4, 5.4, 5.5 and 8).
+and 2026-12-25 (4, 5.4, 5.5 and 8). The amendment of 2027-01-01 (4, 5.3, 5.4, 5.6, 5.7, 5.8, 6 and 8) was
+approved by the owner the same day.
 It refines sections 4.7, 4.13, 4.14 and 9 of `2026-12-10-kmodcov-kernels-2-6-16-design.md` (the
 parent design) for the third landing, and replaces that design's "one build of each kernel" rule
 with the ruling of 2026-12-18.
@@ -95,13 +96,13 @@ the test checks every line.
 **How the nightly reaches a guest.** The netcat transfer has the guest dial back to a listener
 on the controlling host in one direction and the host dial a port chosen at run time in the
 other, so QEMU's user-mode networking with fixed forwards cannot carry it. (a) A second launcher
-that starts QEMU as a child process on a TAP device the job creates, with the guest's own
-address, and a generated lab in which each guest is a direct host with no hop; (b) user-mode
-networking with the shell transfer only; (c) recreate test1's systemd arrangement. Chosen: (a),
-if the hosted machine lets the job create a TAP device (measured first; the job has root), with
-(b) as the fallback and the netcat proof then staying on test1. The tests do not change: a
-fixture picks the launcher from one environment switch, and the lab data comes from the same
-guest table.
+that starts QEMU as a child process on a TAP device the job creates, with a generated lab in which
+each guest is a direct host with no hop; (b) user-mode networking with the shell transfer only;
+(c) recreate test1's systemd arrangement on the runner itself; (d) the `test1` container that GitHub's
+bed has had since then, with these guests added to it. Chosen on 2026-12-20: (a), with (b) as the
+fallback. Proposed 2027-01-01 instead: (d). Both (c) and (d) were measured on GitHub's machines and
+work, both transfers included; (c) would be a second way to be test1 beside the container, with its
+own set-up and its own job group. (d) needs neither, and no second launcher or lab (5.7).
 
 **Which images take fault injection.** The allocation-failure scenario needs
 `CONFIG_FAULT_INJECTION` and `CONFIG_FAILSLAB` built in. The kernel gained fault injection in
@@ -253,9 +254,9 @@ This is the landing's largest unknown: four export eras in one hand-written scri
 
 | Image | Runs |
 |---|---|
-| plain | the access tests; the conformance suite, gcc and clang cells; the stability lane; the writers and churn scenarios of the chaos lane |
-| debug | the access tests; one short round trip per image in `make kmodcov` (see below); the stability and chaos lanes under the checks |
-| debug with kernel gcov (`-gcov`) | the two-method comparison, both halves, as today |
+| plain | the access tests; the conformance suite, gcc and clang cells; the stability lane; two scenarios of the chaos lane, writers and churn |
+| debug | the access tests; one short round trip per image in `make kmodcov` (see below); the stability lane and all eight scenarios of the chaos lane, under the checks |
+| debug with kernel gcov (`-gcov`) | the access tests; the two-method comparison, both halves, as today |
 
 - Four lists replace the one `module_guests()`: images a module can be built for (plain and
   debug), the default conformance targets (the eleven plain images: exactly 22 default cells,
@@ -293,7 +294,7 @@ other selector already excludes `kmodcov`. `make kmodcov` adds
 `and not kmodcov_stability and not kmodcov_chaos`; the marker-invariant tests gain the rule
 and a tested nightly-only exception to "every positive kmodcov lane runs at release". The lanes
 run serially with their own measured timeouts (the suite's default is 180 s), select their test
-files by path, and their switches (venue, guests, rounds, scenario) are declared with the other
+files by path, and their switches (guests, compiler, boots, rounds, scenario) are declared with the other
 `OTTO_KMODCOV_*` variables. The selectors may not narrow with `-k`: guests and scenarios are
 chosen by those variables, read at collection, and with none set every scenario is collected on
 every guest it applies to (5.5). Every end-to-end test carries exactly one of `hostless`,
@@ -314,8 +315,8 @@ One test per guest image (plain and debug), one boot per test:
   check in the lane itself, since a differing round is fetched and decoded; a kernel whose files
   turn out not to be byte-stable fetches and decodes every round. The loop runs inside the guest as
   one script, started once and polled, and reports one line per round; the test checks every line.
-- Each image runs at least two boots a night, so an image under the 150-round ceiling still
-  sees hundreds of rounds; the chaos lane's rounds do not count towards that.
+- Each image runs at least two boots a night, one with each compiler (5.7), so an image under the
+  150-round ceiling still sees hundreds of rounds; the chaos lane's rounds do not count towards that.
 - Rounds per boot are a setting, `OTTO_KMODCOV_ROUNDS`, with a per-image ceiling on every
   image that has the lock prover. Measured on 2026-12-20 with this lane's round (load both
   modules, exercise, dump, reset, unload both), each guest from a fresh boot:
@@ -333,7 +334,8 @@ One test per guest image (plain and debug), one boot per test:
   chains, but 5.4 still grows its chain-lock table by about 368 entries a round, so later debug
   images get the same measurement before their ceiling is written down; until then they take
   300. Loading and unloading kept working after the prover turned off. Plain images and the
-  2.6.16 debug image (no lock prover) have no ceiling and run 300 by default. A ceiling is
+  2.6.16 debug images (no lock prover) have no ceiling of this kind and run 300 by default; two
+  exceptions are in 5.7 (64-bit 2.6.16, and 6.17's plain guest). A ceiling is
   counted in module loads per boot, so the chaos lane, whose scenarios load more often per
   round, measures its own.
 - The kernel log is drained during the rounds, because hundreds of rounds write more than the
@@ -442,7 +444,7 @@ this.
 | two consumers | both consumers loaded at the same moment; then the second loads and unloads in a loop while the first dumps | both register; the first consumer's counts exact at each checkpoint |
 | unload races | `rmmod` of the consumer while a `dump` write is in flight; `insmod` while the previous `rmmod` finishes | the write returns success or `-ENODEV`, or opening `dump` fails with `ENOENT`, `EACCES`, `ENODEV` or, before 2.6.23, `EINVAL`; the unload dump holds the totals |
 | churn | eight writers creating, filling and deleting files beside the coverage directory, on a sized tmpfs so the guest's memory is not exhausted | counts exact |
-| full | a filler that keeps the coverage tmpfs full while a dump rewrites valid files | at least one unit fails with `-ENOSPC` and its earlier file is lost (below); the counts in memory are kept; after space is freed the next dump is exact for every unit |
+| full | a filler that keeps the coverage tmpfs full while a dump rewrites valid files | a dump succeeds, or fails with `-ENOSPC` and may lose the unit's earlier file (below); the counts in memory are kept; after space is freed the next dump is exact for every unit |
 | read-only | remounted read-only before a dump, read-write after | the dump fails with `-EROFS`, the files are untouched, counts are kept, the next dump holds the totals |
 | removed | the coverage directory removed by one process while another dumps | the dump succeeds, with or without a file left, or fails with `-ENOENT` (below); the next dump recreates the directory and holds the totals |
 | allocation failure | allocations of the loading and dumping tasks made to fail (every debug image; the method per kernel is in 5.5) | load or dump fails with `-ENOMEM` or completes, or a dump fails with `-ENOSPC` or `-ENFILE` where the report explains it (5.5); nothing leaks; a later round is exact |
@@ -473,9 +475,15 @@ this.
   The scenario checks the second case, the one that destroys a good file. It starts from valid files,
   keeps a filler writing while the dump runs, and records per unit which of three things happened:
   the dump succeeded, it failed and the file is untouched (a dump can also fail before the
-  truncation, at the directory or the open), or it failed and the file is short or empty. An epoch
-  is vacuous, not a pass, unless at least one unit fails with `-ENOSPC` and its previously valid
-  file is short or empty. The scenario counts the qualifying epochs and requires at least one.
+  truncation, at the directory or the open), or it failed and the file is short or empty. Every loss
+  is checked: it must come with `-ENOSPC`, and the next dump after space is freed must be exact.
+
+  Changed by the owner on 2027-01-01: a run no longer fails because no file happened to be lost. That
+  needs another writer to take the freed page in the instant before the library does, and 3 of 44
+  jobs on GitHub's machines never met it. Each run records how many files were lost, and how many
+  dumps in `removed` ended in `ENOENT`, so it stays visible how often these cases are reached. The
+  first case above stays required in every epoch, and so is the attempt: each epoch rewrites three
+  valid files on a disk that is full when the rewrite begins.
 - **A dump onto a read-only filesystem.** Measured 2026-12-23 on the 2.6.16, 2.6.32 and 6.17
   debug guests: the write to `dump` fails with `EROFS`, the library logs `failed: -30` per unit,
   the files are untouched, and the dump after remounting read-write succeeds.
@@ -631,7 +639,8 @@ this.
 ### 5.6 Running the lanes, and where their results go
 
 - By hand: `make kmodcov-nightly` (bed lease, test1's guests), with `KMODCOV_GUESTS`,
-  `KMODCOV_ROUNDS` and a scenario selector. Not part of `gate-tip`, `make coverage` or
+  `KMODCOV_ROUNDS` and selectors for scenario, compiler and boots. The nightly's jobs use the same
+  selectors, and a record names them, so a hosted failure is repeated here by copying them. Not part of `gate-tip`, `make coverage` or
   `make release`.
 - The committed matrix does not take the lanes' results: it must equal what the tree
   generates, and a hosted job cannot commit. The nightly uploads the lanes' observation records
@@ -640,50 +649,315 @@ this.
 
 ### 5.7 The nightly job
 
-Measured before it is sized (the parent design's outstanding measurement), on `ubuntu-latest`:
-whether `/dev/kvm` is usable; ten boots each of an SMP 2.6.16, 2.6.25 and 6.17 guest under
-hardware virtualization, watching timer calibration and soft-lockup reports (neither old kernel
-has run under it in this project); boot to login and one conformance cell with and without it;
-and 150 rounds on one address-checker debug image, which is what sizes a leg.
+Rewritten 2027-01-01 from measurements on GitHub's machines. It replaces the earlier text (a
+local launcher, the default CPU model, one leg per kernel, chaos on alternate nights).
 
-- Launcher: `OTTO_KMODCOV_VENUE=local` makes the guest fixture start QEMU as a child process:
-  a TAP device with the guest's own address (user-mode networking with forwarded telnet and ssh
-  if the hosted machine refuses a TAP), the serial console on a socket with a log file, a
-  monitor socket, the two-socket CPU topology the guests need, the default CPU model on every accelerator, and
-  hardware virtualization when the leg asks for it. A leg sized for hardware virtualization
-  fails if it is not there; it never falls back silently. The lab for that venue is generated
-  from the guest table: each guest a direct host, no hop. On the TAP arrangement both transfers work
-  as on test1; on the fallback only the shell transfer is offered and the page says the netcat
-  proof is test1's.
-- Inputs: guest images and build trees from the guest releases; the era containers' packages
-  and compilers from the inputs release. The x86_64 clang 21 packages are already pinned there:
-  provisioning learns to pick the packages and library directory of the host's architecture.
-  No new inputs release is expected; the measurement confirms the packages run on the hosted
-  machine.
-- Caching: the fetched assets, keyed on the pin file and the leg, as the BusyBox artifacts are.
-  A cached asset is still checked against its pin on every use, and one step per night checks
-  that the release still serves every pinned asset unchanged.
-- Legs do not cancel each other (`fail-fast: false`); evidence uploads run on failure.
-- Shape: a matrix job, one leg per guest kernel (its plain, debug and twin images), each with a
-  time limit set from the measurement; added to the nightly's failure report. A leg runs that
-  kernel's conformance cells, comparison, stability lane and chaos lane.
-- If a leg cannot fit, that kernel's chaos lane moves to alternate nights before any round count
-  is cut, and the page says so.
-- The parent design's fallback (a published builder image) is taken only if old userlands are
-  measured to misbehave in containers on the hosted kernel.
+#### What was measured
+
+`ubuntu-24.04`, 4 CPUs, hardware virtualization (KVM). Times from different processor models do
+not compare; eight models were met, and the same work took 26 minutes on one and 38 on another.
+
+- **Boots:** a boot probe of all 28 images, with KVM and without, and some 490 boots in the lanes'
+  runs with KVM: every guest came up. 2.3 to 6.2 s from start to login with KVM.
+- **Clang:** modules built with it load on all 22 guests that take modules (the other 6 images are the
+  kernel-gcov twins). "Every guest" below means these 22.
+- **The ordinary tests** (conformance with both compilers, version controls, comparison of the
+  methods, debug round trip, guest access): 559 passed, none failed.
+- **The stability and chaos lanes** ran on all 22 guests with each compiler. Of 44 jobs 14 failed,
+  from the four causes under "What must be put right first".
+- **In the bed's `test1` container** (GCC, all 11 kernels, one job each with the ordinary tests, both
+  stability boots and every scenario): the same 559 ordinary tests passed, and of the 154 lane tests
+  3 failed: `full` on 3.13 and on 32-bit 2.6.25, which met no lost file (point 2 below), and the
+  memory check on 3.13's debug guest. 30 to 45 minutes a job, 4 of them set-up.
+
+Minutes of test time per kernel, added up from jobs that ran one guest each (the nightly runs a
+kernel's guests in one job); the two right-hand columns are one stability boot and its control
+boot on the plain and on the debug guest, and the chaos scenarios each of them takes (5.3). The Clang column counts
+the chaos lane at no less than GCC's time, because Clang's `allocation-failure` stopped early.
+
+| Kernel | Ordinary tests (processor) | GCC lanes | Clang lanes |
+| --- | --- | --- | --- |
+| 2.6.16 i386 | 4.1 (Xeon 6975P-C) | 18.8 | 19.7 |
+| 2.6.16 x86_64 | 3.7 (EPYC 9V45) | 18.4 | 17.8 |
+| 2.6.25 i386 | 4.2 (EPYC 9V74) | 21.3 | 22.2 |
+| 2.6.25 x86_64 | 3.7 (Xeon 6975P-C) | 21.0 | 20.7 |
+| 2.6.32 | 3.0 (EPYC 9V74) | 23.8 | 18.9 (its control boot stopped early) |
+| 3.13 | 5.7 (EPYC 9V45) | 20.7 | 20.0 |
+| 4.4 | 6.2 (EPYC 9V74) | 22.3 | 23.4 |
+| 5.4 | 6.7 (EPYC 7763) | 25.1 | 24.9 |
+| 5.15 i386 | 5.6 (Xeon 6975P-C) | 22.0 | 22.2 |
+| 5.15 x86_64 | 6.6 (EPYC 7763) | 26.5 | 27.1 |
+| 6.17 | 6.8 (EPYC 7763) | 29.0 | 28.0 |
+
+A second stability boot adds 2 to 5.5 minutes on a debug guest and 2 to 3.5 on a plain one. Set-up
+takes 1 to 3 minutes a job. The lanes' figures join guests that ran on different processors.
+In all that is 9.2 machine hours of tests a night, and about 11 with set-up: the baseline. With
+6.17's longer boots and the two nightly leak proofs a night is about 12, and the weekly night, with
+the second boots and 3.13's long ones, about 14.
+
+#### What runs when
+
+- **Every night, every kernel:** the ordinary tests, and both lanes with GCC and with Clang. No
+  compiler alternates and nothing moves to a weekly run but the item below.
+- **Stability boots, counted per compiler:** every night one boot and its control boot with GCC and
+  one with Clang, on plain and debug guests alike. Once a week a debug guest has two with each. The
+  owner confirmed this reading on 2027-01-01. A plain
+  guest keeps its two boots, one of each compiler.
+- Clang on every guest is a requirement (decided 2027-01-01): a guest where it does not build, load
+  or pass is a failure, never a skip.
+
+#### Shape
+
+- **33 jobs a night:** for each of the 11 kernels one with the ordinary tests, one with the lanes
+  under GCC and one under Clang. They do not cancel each other.
+- **One plan.** A single resolver over the published recipe, the routes and the scenario table says
+  which kernel has which images, compilers, boots and scenarios. Job rows, test collection and
+  provisioning all read it, and it says "no twin" for the five kernels that have none. The compiler
+  and the number of boots become inputs of the lanes, with the local defaults of today; the build
+  cache of a session is keyed by compiler too. A test asserts that the eleven ordinary jobs are
+  disjoint and together hold every guest test (559 today). The toolchain and kernel-build proofs and
+  the matrix check of `make kmodcov` stay out of them (#2471).
+- **The jobs are rows of `RUNNER_LANES`,** the one table of what a runner can run, generated from the
+  plan, each with a unique name, its command and its time limit, and marked both `nightly` and
+  `by_hand`, so that no pull request draws them. They run in `bed.yml`'s existing group of guest
+  lanes, with its set-up, tree check, lease and diagnostics steps. Their lab view is the old-kernel
+  lab alone, which brings up the `test1` container and no other, so the reap does not look for
+  machines the runner has not got. The nightly's failure report needs no change. They are not in
+  `HOSTED_LANES`: nothing waits for them. Several copies by hand would exceed GitHub's 256 jobs a
+  matrix, so a selection that large is refused.
+- **The guests run in the bed's own `test1` container,** like the BusyBox and Ubuntu guests. The
+  provisioning now inside the `Vagrantfile` becomes a guest script, `scripts/bed/guests/kmodcov.sh`
+  with the verbs of the others, which the VM and the container both run; its row in `GUEST_SCRIPTS`
+  tells the bed who serves these guests. It installs them and starts none: the suite starts each
+  on demand, as today. A lane's record names its kernel and the run file passes it on, as it does
+  the accelerator; with no kernel named, as on the VM, every guest is installed. Lab, hop, transfers
+  and service units are the local bed's, and there is no second way to start a guest or to be test1.
+  This takes the place of the local launcher of 2026-12-20, which was never built. Four parts of the
+  bed have to learn of it; the measurement went around them (it brought up the Unix hosts, installed
+  the guests afterwards and called pytest itself):
+  - **The image:** a target of `runner_bed`'s `TARGETS` and of the Dockerfile that holds the script,
+    what it reads (`kmodcov_guests.py`, the recipe and the pins) and the x86 QEMU package.
+  - **Readiness:** the bed waits for every guest of its view to answer. A guest script's row gains
+    the fact that its guests start on demand; the bed then checks that the named kernel's guests are
+    installed, and does not wait for any to answer.
+  - **The lease:** `make kmodcov-nightly` takes the whole bed today, and that lease refuses a
+    narrower view. The nightly's targets take the lease of their lab view (`bed_acquire_lab`).
+  - **The job's group:** a row counts as a guest lane when it downloads firmware or guest files. The
+    guests' assets come as guest files, fetched for the kernel the row names, so the rule holds.
+- **The weekly run.** `nightly.yml` has two schedule lines, one for six nights and one for the
+  seventh. `bed.yml` is then called with `lanes: weekly` instead of `nightly`: the same jobs, with
+  two stability boots on the debug guests and the long memory boot of 3.13's. The schedule is the only place that knows the day.
+- **KVM is asked for, never assumed.** `test1_run_sh` takes the accelerator, which the guest
+  script reads from `BED_ACCEL` like the others. With KVM it names the
+  CPU and its vendor, `qemu32,vendor=GenuineIntel` or `qemu64,vendor=AuthenticAMD`: otherwise
+  the vendor is the host's, and a 32-bit guest on an AMD host logs an SMP warning and is tainted. A
+  job fails if `/dev/kvm` cannot be used. The local bed keeps emulation as it is.
+- **Architecture:** provisioning compares the host's with the target's in one place. That decides
+  whether foreign binaries need emulation, and which clang 21 packages and library directory are
+  used. Those packages need `libxml2.so.2`, so the runner stays `ubuntu-24.04`.
+- **Inputs:** a job fetches only its kernel's assets, checked against their pins on every use and
+  cached by pin file and kernel in one place that the account and the runner's own user share. The
+  era containers are built on the machine; 2.6.32's also installs packages, as in the image workflow,
+  whose staging steps are reused. One step a night, without a cache, asks both releases (guests and
+  inputs) for every pinned asset and fails on one that is missing or differs.
+- **Time limits.** Each limit lies inside the next, so there is time left to save evidence: a test's
+  in its `make` leg's, the legs' in their step's, the step's in the job's. Today's (up to 2 hours a
+  test and 10 a leg, measured under emulation) stay for the local bed. The first nights use twice
+  the time planned for each leg (the table above and what this section adds to that job); the step
+  adds what the target does around its legs, and the job the limits of its other steps: 10 minutes
+  for the files, 10 for the build trees and the compilers, 20 for the bed, 5 for the rest of the
+  set-up, 5 to get the kernel's files from the cache and 5 to keep them there, 5 for the
+  diagnostics and 5 for each of the two uploads. Those stop a step that hangs; the set-up is
+  planned with 4 minutes. The job's limit is rounded up to 10 minutes. The
+  stability and the chaos lane do not divide a job alike on every kernel, so their shares are
+  planned to overlap. The weekly night has its own limits. After a week they are set again from the
+  finished jobs in the same way. (Changed on 2027-01-02: twice the planned time for the whole job,
+  with the other limits cut out of it, left two of the short jobs less time than they had needed.)
+- **Evidence:** the records are uploaded always, guest logs and evidence when a job fails. A lane's
+  record names the compiler, the route and the processor model, and so does its artifact by the job's
+  name and the processor. An ordinary job builds with both compilers: its records name the profile and
+  the compiler, and its artifact the processor.
+
+#### What must be put right first
+
+1. **Clang and `allocation-failure`.** Four things stand in the way, the last of them in the library:
+   - The library whose allocations fail on request is always built with GCC and lacks the symbols a
+     Clang consumer needs. It is built by the tested compiler's route. Exactly one object,
+     `kmodcov.o`, defines the selector (`KMODCOV_OVERRIDE_HOME`); today only the copy's Kbuild file
+     says so, and the build without Kbuild must do the same. Clang allocates in other
+     places (`kmodcov_clang.c`), so there is one list of sites per compiler, read by the script, the
+     judge and the load budget.
+   - The build without Kbuild leaves out the demo's fault injection file. It links that file without
+     coverage and redirects the registration in `demo_main.c` alone, as Kbuild does.
+   - 3.13 and later ignore an unknown parameter. The scenario first checks those the guest must
+     have, derived from the table of injection methods: none on 2.6.16 and 2.6.32; `fail_register` on 2.6.25, 3.13 and 4.4; `fail_nth` too from 5.4.
+   - **#2108:** under Clang a failed allocation during registration is not reported. A lost unit goes
+     unnoticed, and a lost function makes the next call write into the wrong record. It is fixed as
+     a product change before the scenario runs: such a registration fails with `-ENOMEM`, is rolled
+     back, and the next one counts exactly, as with GCC.
+2. **The loss of a file in `full` depends on luck.** A valid file is lost only if another process
+   takes a block between the dump's truncation and its write, and 3 of 44 jobs never met that. The
+   demand is dropped (decided 2027-01-01; 5.5), every other check of `full` and `removed` stays, and
+   the losses are counted in the record. A pause inside the dump that forces the moment was designed
+   and not taken: it needs hook points in `kmodcov.c` and a protocol of its own, for a case few users
+   can meet. When the library learns to keep the old file until the new one is complete, that
+   promise gets a test that does not depend on luck.
+3. **The leak detector named a process of our own.** On 2.6.32 the pause between two scans was a
+   `sleep` in the guest. It ends just before the second scan, when the kernel has not yet freed its
+   credentials. In the same boots the scan reported something in 13 of 80 series with the pause in
+   the guest and in none of 80 with it on the host, and nothing was left two seconds later. The
+   pause moves to the host; its length is the detector's own rule, which names a block only once it
+   is five seconds old. Checked with that change: 8 jobs, no report.
+4. **The memory check** judged one guest too early. See below.
+
+#### The memory check
+
+**Changed by the owner on 2027-01-02, after the trial on GitHub: only the debug guests' memory is
+compared.** What follows about the plain guests is how it stood before, and why.
+
+- The plain guests run the same library code, and the debug guests find more. Seven of the eleven have
+  the kernel's leak detector, which named a planted leak of 32 bytes a module in all nine tests of
+  5.4's. The comparison stays there: it sees what grows and is still in use, and any loss on the four
+  older guests without a detector.
+- Of 204 comparisons on GitHub's machines two were over the limit, both on plain guests: 2.6.16's
+  64-bit one (480 KiB, its control boot's first reading was low) and 6.17's after 300 rounds.
+- On 2.6.32, 3.13 and 5.15 the plain guests lost about 95 KiB more than their controls after 300
+  rounds, in nearly every boot. It is no leak: after 1,200 rounds the mean of six boots each was -38,
+  -4 and -17 KiB.
+- So no plain guest has a control boot, 6.17's runs 300 rounds like the others, and the nightly proof
+  moves to two debug guests without a leak detector, which would report the loss as well: 2.6.16's
+  32-bit one (4 KiB a round) and 2.6.25's 64-bit one (8 KiB a round).
+- What is given up: a leak that only a plain kernel has.
+
+The check takes what the kernel lost between round 50 and the last round, less what the control
+boot lost, and holds it against the guest's limit. The verdict and the limits stay as they are;
+what is measured gets better.
+
+- **6.17's plain guest is measured too early.** At 300 rounds with Clang it was over its limit of
+  256 KiB in 3 of 14 boots (276, 316 and 320). Of the other 21 guests only 3.13's debug guest was
+  ever over (below); the remaining 20 were not in 174 boots (at most 256). Ten more jobs, each with its own control boot and two boots of the library, were then
+  read at rounds 50, 300, 600 and 1,200, with the kernel's own account of its memory:
+  - **Cause.** This kernel maps its memory in pages of 2 MiB and splits them as the rounds go on,
+    most likely for the modules it loads. Each split costs a page table of 4 KiB; the cost is
+    calculated from the kernel's own count of the split pages (`DirectMap4k`). It is the main cause:
+    without it the differences from the control spread by 103 KiB at round 300 instead of 172. Between round 50 and round 300 that took 384 to
+    732 KiB, at a pace that differs from boot to boot, with and without the library. By round 1,200
+    nearly every page is split, and the cost is almost the same in all 30 boots of these jobs, controls
+    included (700 to 748 KiB).
+  - **No leak was found.** Without the splits the library's boots lost less than the controls: 199
+    (Clang) and 146 (GCC) against 250 KiB by round 300, and 271 and 252 against 323 by round 1,200.
+    With 12 earlier ones, 32 boots of the library have now run 1,200 rounds, 18 of them with Clang.
+    None was over the limit; the highest was 132.
+  - **What it cannot see.** On average a control boot of 1,200 rounds loses 60 to 80 KiB more than a
+    boot with the library, so a leak below about 0.3 KiB a round could typically pass, and in the
+    least favourable boot one of 0.43. At 300 rounds the typical bound is about 1 KiB. The debug guests' leak detector looks for smaller ones.
+
+  So this guest runs 1,200 rounds. It costs about 1.5 minutes more a job. The comment in `_kmodcov_memory.py`, that the caches have their size by
+  round 50, is corrected.
+- **The remaining spread is between boots.** For the other guests the difference from the control
+  has a standard deviation of about 100 KiB. Taken as a normal distribution, that puts one of a
+  night's 40 comparisons over the limit in roughly one night in four, with nothing wrong. A reading
+  every 50 rounds and a line through the six hardly changed the spread (8 series, six boots each).
+- **3.13's debug guest cannot be judged after 150 rounds.** With GCC it was over its limit in 4 of 22
+  boots, 165 KiB on average; with Clang in none of 20. It stops at 150 rounds because its lock prover
+  gives up later on (at about 260 rounds when the ceiling was set). Eight jobs, each with its own control boot, then ran it for 1,000:
+
+  | Lost since round 50, KiB, mean | 150 | 240 | 400 | 600 | 800 | 1,000 |
+  |---|---|---|---|---|---|---|
+  | control | 176 | 247 | 429 | 667 | 820 | 982 |
+  | GCC | 384 | 585 | 622 | 822 | 924 | 1,072 |
+  | Clang | 153 | 552 | 693 | 748 | 858 | 958 |
+
+  - **It is not a steady leak.** One that explains round 240 would stand about 1,500 KiB above the
+    control at round 1,000. The difference is 90 (GCC) and -24 (Clang) against all eight controls,
+    and 140 and -74 against each job's own. A smaller leak is not excluded: without the leak
+    detector's own, the live objects in the kernel's caches rose by 285 with GCC, 226 with Clang and
+    132 in the controls, which is within the noise of those counts.
+  - **Even then it is not safely under the limit:** against its own control 1 of the 8 GCC boots was
+    over after 1,000 rounds (264 KiB), and none of the 8 Clang boots (at most 144).
+  - **Cause, in part.** At round 150 GCC's surplus is in half-empty pages of the leak detector's own
+    records. What makes up the rest of the surplus at round 240 is not known.
+  - **Tried and dropped:** leaving the detector's records out of the reading. In 36 boots of the
+    seven guests with the detector the spread was 165 KiB, and 4 were over. The ordinary reading had
+    106 KiB in 60 other boots of these guests. That shows no gain.
+  - **The lock prover cannot run that long.** With the library loaded, its dependency table was full
+    after 199 to 233 rounds in all 16 long boots, and in none of the 8 control boots; it then logs
+    `BUG: MAX_LOCKDEP_ENTRIES too low!` with a call trace and switches itself off, which the log check
+    rightly fails. The kernel has a switch for lock proving (`/proc/sys/kernel/prove_locking`). With it
+    off from before the first round, in the control boots too, 8 more jobs ran 1,000 rounds and 8 ran
+    700. Lost since round 50, KiB, mean, and the difference from each job's own control:
+
+    | Rounds | Control | GCC | Clang | GCC, largest difference | Clang, largest difference |
+    |---|---|---|---|---|---|
+    | 700 | 590 | 406 | 634 | 24 | 360 |
+    | 1,000 | 714 | 564 | 452 | -124 | 124 |
+
+    - At 1,000 rounds every GCC boot passed every check. All 8 Clang boots filled another table of the
+      lock prover, at about round 912 (`MAX_STACK_TRACE_ENTRIES`). At 700 rounds no boot logged a fault.
+    - Over the limit of 256 KiB: 1 of these 32 boots, with Clang at 700 rounds. The Clang mean was
+      lower at 1,000 rounds than at 700, which argues against a steady leak common to these boots. The
+      cause of the one excess remains unknown.
+  - **Decided 2027-01-01:** this guest's memory is compared once a week instead, in a memory boot of its own of
+    700 rounds with each compiler and lock proving off, at the same limit of 256 KiB. Nominally that
+    limit then catches a leak about a sixth of the size (650 rounds measured instead of 100). The boots
+    of 150 rounds stay nightly with every other check, lock proving included, and so does their control
+    boot, because the proof that the leak detector finds a planted leak runs in it. The ceiling of 150
+    stays for them and for chaos. The log check stays as it is, and no report is excused. The plain
+    3.13 guest, with the same library code, keeps its nightly comparison.
+  - **Cost and odds:** about 20 minutes of tests a week, as measured, and set-up. At 700 rounds 1 of 16
+    comparisons was over, so a run may be red with nothing wrong about one week in eight. The number of
+    rounds was not tuned further: that would be looking for a length that passes.
+- **One control boot, kept apart by workload.** A control belongs to one guest, compiler, number of
+  rounds and workload (ordinary, or with the leaking module loaded beside the others). Today it is
+  kept by guest alone, which would compare unlike boots.
+- **Not now: a second control boot.** By the model above the mean of two would bring one red night in
+  four down to one in ten, for 2 to 2.5 machine hours a night. But none of the 174 boots was in fact
+  over, so the nightly's own records come first (decided 2027-01-01). A guest that turns out to need
+  it can get one later. That changes later runs only; a failure that has happened stays one.
+- **Not taken:** more boots after one over the limit, all judged together. That is a retry. A
+  boot over the limit fails the job and stays failed; boots after it only help to find the cause.
+- **The check is proved every night.** A test of its own boots a guest with a module that leaks a
+  known amount a round and passes only if the memory check, and nothing else, reports it. It runs in
+  the GCC lanes job of 6.17 (plain guest, 1,200 rounds) and of 5.4 (plain guest, 300 rounds). Today
+  such a run is made by hand with `KMODCOV_LEAK` and turns the whole target red. The amount, as the
+  kernel allocates it, must exceed the limit even in the boot that lost least against its control
+  (236 KiB less at 1,200 rounds, 256 less at 300, both on 6.17's plain guest; 5.4's were at most 48
+  less): 512 bytes a round on the first (575 KiB in all),
+  4 KiB a round on the second (1,000).
+
+#### Smaller items
+
+- 64-bit 2.6.16, debug and plain, gets a ceiling of 300 rounds: it leaves 9 finished kernel threads a round, with or
+  without the library, and can start no process after about 450. `CEILINGS` then holds two kinds of
+  reason, and says which applies. The 32-bit guest frees them and ran 600 rounds. The
+  chaos lane's budget of loads comes from the same table, so it applies there too.
+- The evidence text of the 11 plain entries in `kmodcov_route_support.json` still says that their
+  guest column is not measured; it is brought up to date.
 
 ### 5.8 Rebuild and compare
 
-The image workflow gains a compare mode, on a monthly schedule and by hand: rebuild published
-guests from the recipe at the commit that pinned them, upload nothing, and compare each kernel
-image, configuration, build tree, source archive and the shared userland with the pins. The
-compare mode is separate from publishing (today an empty selector means publish). Each release
-records its build commit, inputs release and asset list, so the right recipe is rebuilt.
-Each run takes one guest per kernel era and
-rotates, so every guest is rebuilt within a quarter without a five-hour run. A difference fails
-the run, names the asset, and opens an issue. Whether each image rebuilds byte-identical has
-not been measured: the first runs are the measurement, and an image that cannot be made
-identical is recorded with its differing members, per the parent design.
+A compare mode of the image workflow, monthly and by hand: rebuild published guests from their
+recipe, upload nothing, and compare kernel image, configuration, build tree, source archive and
+userland with the pins. A difference fails the run, names the asset and opens an issue.
+
+Found on 2027-01-01, before building it:
+
+- There are 28 published images. One guest per kernel era and run does not rebuild them all within a
+  quarter. The list is split into three fixed parts of 10, 9 and 9, one a month, and a test asserts
+  that every image is in exactly one.
+- The source archive holds the id of the container image it was built in, and that id is new each
+  time the container is built. It cannot come out identical as it is.
+- The first guest release carries a tag from before the builder was in the tree. Each release in
+  use needs a recorded revision from which it can be rebuilt.
+
+So it starts with a measurement: one guest of each release in use, rebuilt by hand from that
+revision, to learn which assets come out identical. An asset that cannot is compared member by
+member and its known differences are recorded; a published release is never changed for it.
+The mode runs with read-only rights, cannot reach the step that drafts a release, and opens its
+issue from a separate job.
+
+Decided 2027-01-01: this is a pull request of its own after the nightly job, because it shares no
+code with it and its measurement is still to be made. #1972 then closes with the second of the two.
 
 ### 5.9 Rebuilding a published guest
 
@@ -829,7 +1103,8 @@ change proposed after the approval of 2026-12-23, which the owner is asked to co
    - **2b, the lanes** (refs #1972, closes #2293): starts with the commit that pins `guests-4`,
      the rebuilt images with fault injection, once the owner has published it; then 5.4, 5.5, 5.6
      and the error table.
-3. **The nightly job and rebuild-and-compare** (closes #1972): 5.7, 5.8, provisioning for an x86_64 host.
+3. **The nightly job and rebuild-and-compare** (closes #1972): 5.7, 5.8, provisioning for an x86_64
+   host. Two pull requests, 5.7 first (decided 2027-01-01).
 
 Measured first, because each can change the shape above:
 
@@ -922,3 +1197,26 @@ Two changes made after that approval, to be pointed out to the owner in the pull
   (5.5).
 - The lanes' work is proposed as two pull requests, 2a and 2b (6). The owner is asked to confirm
   the split.
+
+Made by the owner on 2027-01-01, for 5.7:
+
+- Nothing is cut before GitHub's machines are measured. One stability boot per debug guest a night
+  and both weekly.
+- Clang in the stability and chaos lanes on every guest. "All kernels should be able to build and
+  insert a Clang module. That is the main purpose for all of the Kmodcov work."
+
+Also made by the owner on 2027-01-01, after Astra had given its own choice on each:
+
+1. One stability boot a night is counted per compiler: one with GCC and one with Clang (5.7).
+2. 6.17's plain guest runs 1,200 rounds instead of 300. The limit stays.
+3. 3.13's debug guest has its memory compared weekly, over 700 rounds with lock proving off, instead of
+   nightly over 150. The limit stays. In the measurement 1 of 16 boots was over, with Clang (360 KiB
+   against 256).
+4. One control boot for the memory check for now, not two.
+5. `full` no longer fails when no file was lost, and nothing is built to force the loss: no hook points
+   in `kmodcov.c`, no held dump. "I'm not really convinced that it's that likely, and we seem to be
+   putting a lot of work into it." This changes what decision 1 of 2026-12-20 asked of the chaos
+   lane.
+6. #2108, a fault of the library under Clang, is fixed in this pull request, before the rest.
+7. Rebuild-and-compare is a pull request of its own (5.8).
+8. The guests run in the bed's own `test1` container on GitHub, in place of the local launcher (4, 5.7).
