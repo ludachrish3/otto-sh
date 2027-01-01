@@ -125,10 +125,11 @@ nox.options.sessions = [
 
 # Coverage floors: no floor lives in the noxfile. The hostless selection is
 # three sessions (one per tier, below), the unit one run as two parts on the
-# primary, whose instrumented primary legs (four) each write a partial report
-# with `--cov-fail-under=0`. The hostless floor is the Makefile's
+# primary, whose three instrumented legs (the unit parts and e2e) each write a
+# partial report with `--cov-fail-under=0`. The hostless floor is the Makefile's
 # CI_COVERAGE_THRESHOLD, judged by `make coverage-hostless-fold` on the fold of
-# those four primary legs, never on any one session's slice.
+# those three, never on any one session's slice. The guards session records none
+# (HOSTLESS_GUARDS_ARGS).
 # Every other leg runs with coverage OFF: the canary's job is "does otto
 # still work on the newest
 # interpreter", the interior's trimmed selection cannot meet a floor, and
@@ -354,12 +355,15 @@ HOSTLESS_E2E_CANARY_SERIAL_ARGS = (
 # The GUARDS leg: the `interpreter_agnostic` family, on the primary only — it
 # proves the same thing on every Python (#566 Q2). One parallel leg, no
 # serial_timing clause and no -n0 twin: tests/unit/test_make_quick.py pins
-# that no family test is `serial_timing` (the `quick-guards` shape).
+# that no family test is `serial_timing` (the `quick-guards` shape). Coverage is
+# off: the family's subject is the checkout, not otto. Recording it took a quarter
+# of the leg's time or more, for 3 lines and 13 branches of otto that no other
+# primary leg reached (2027-01-01, #2530).
 HOSTLESS_GUARDS_ARGS = (
     "tests/unit",
     "-m",
     HOSTLESS_CLAUSES + " and interpreter_agnostic",
-    "--cov-fail-under=0",
+    "--no-cov",
 )
 
 # The INTERIOR Pythons' pair (every PYTHON_VERSIONS entry not in
@@ -729,8 +733,8 @@ def tests_hostless_unit_rest(session: nox.Session) -> None:
     The second of two parts of ``tests_hostless_unit``'s primary selection, run
     by ``ci.yml`` and ``nightly.yml`` beside ``tests_hostless_unit_heavy``. A
     parallel leg and its ``-n0`` serial twin, both ignoring the heavy
-    directories. The floor is judged on the fold of the primary's four
-    sessions' data (both parts, e2e and guards).
+    directories. The floor is judged on the fold of the primary's three
+    instrumented sessions' data (both parts and e2e).
     """
     parallel_junit = _junitxml(session, "nox-hostless")
     serial_junit = _junitxml(session, "nox-hostless-serial")
@@ -795,7 +799,7 @@ def tests_hostless_e2e(session: nox.Session) -> None:
 
 @nox_uv.session(python=[PRIMARY_PYTHON], uv_groups=["dev"])
 def tests_hostless_guards(session: nox.Session) -> None:
-    """Run the ``interpreter_agnostic`` guards family, on the primary Python only.
+    """Run the ``interpreter_agnostic`` guards family, on the primary Python only, coverage off.
 
     One parallel leg: the family has no ``serial_timing`` member (see
     HOSTLESS_GUARDS_ARGS).

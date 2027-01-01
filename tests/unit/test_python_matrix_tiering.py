@@ -326,10 +326,13 @@ def instrumentation_gaps(name: str, tokens: "list[str]") -> "list[str]":
     return gaps
 
 
-def test_tests_all_runs_uninstrumented_on_the_primary_too(noxfile_tree: ast.Module) -> None:
-    """The primary session is what `make coverage` gates; a report here has no reader (#566 C3)."""
+def test_tests_all_and_the_guards_run_uninstrumented_on_the_primary_too(
+    noxfile_tree: ast.Module,
+) -> None:
+    """A report here has no reader: `make coverage` gates what `tests_all` selects (#566 C3), and
+    the guards' data is no part of the hostless fold (#2530)."""
     bundles = _bundles(noxfile_tree)
-    for name in _TESTS_ALL_PRIMARY:
+    for name in (*_TESTS_ALL_PRIMARY, *_GUARDS):
         assert instrumentation_gaps(name, bundles[name]) == [], bundles[name]
 
 
