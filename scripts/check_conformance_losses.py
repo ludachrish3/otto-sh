@@ -12,6 +12,11 @@ loss is printed, with the line that acknowledges those of one behaviour::
 
     Conformance-loss: <behaviour> <number of losses> <digest>: <reason>
 
+A host that has no route left is one decision, so it has one line, for every behaviour it
+promised and for nothing of another host::
+
+    Conformance-loss: host <host> <number of losses> <digest>: <reason>
+
 The digest is over the losses themselves, so a line never covers others than its author saw.
 The rule for authors: docs/contributing.md, "When a promise gets weaker".
 """
@@ -50,7 +55,7 @@ COPIED = ("src", "tests", "scripts", "pyproject.toml", "uv.lock")
 
 TOKEN = "Conformance-loss"  # noqa: S105 -- a footer's name
 REASON = "<why this is right>"
-_LINE = re.compile(r"(?P<losses>\S+ \d+ [0-9a-f]{12}): (?P<reason>.+)")
+_LINE = re.compile(r"(?P<losses>(?:host )?\S+ \d+ [0-9a-f]{12}): (?P<reason>.+)")
 
 Promise = Mapping[str, Any]
 """One route of a dump (``tests/conformance/_promise.py``, ``RoutePromise``)."""
@@ -67,6 +72,7 @@ class Loss(NamedTuple):
     """One promise that is gone or weaker; the fields are what the digest is over."""
 
     venue: str
+    behaviour: str
     route: str
     channel: str
     part: str
@@ -92,7 +98,9 @@ def listing(dump: Any, tree: Path) -> Listing:
 
 
 def compare(base: Listing, head: Listing) -> "tuple[dict[str, list[Loss]], list[Promise]]":
-    """Return what *head* lost against *base*, by behaviour, and what it has that is new.
+    """Return what *head* lost against *base*, by the line it needs, and what it has that is new.
+
+    That is a line for each behaviour, or for each host that *head* has no route of.
 
     A new route is an addition where its behaviour, machine or profile is new as well; any
     other has to be drawn and to work. Only :data:`COMPARED` is read of a route, so a landing
@@ -108,6 +116,7 @@ def compare(base: Listing, head: Listing) -> "tuple[dict[str, list[Loss]], list[
         field: {_about(one)[field] for one in base.values()}
         for field in ("behaviour", "specimen", "profile")
     }
+    left = {_about(one)["specimen"] for one in head.values()}
     found: "dict[str, list[Loss]]" = {}
     added = []
     for key in base.keys() | head.keys():
@@ -116,10 +125,12 @@ def compare(base: Listing, head: Listing) -> "tuple[dict[str, list[Loss]], list[
             if any(_about(new)[field] not in values for field, values in known.items()):
                 added.append(new)
                 continue
-            old = {"drawn": True, "parts": {}, "leaks": {}, "answer": new["answer"]}
+            old = {**new, "drawn": True, "parts": {}, "leaks": {}}
+        host = _about(old)["specimen"] if old and new is None else None
+        about = key[1] if host is None or host in left else f"host {host}"
         for channel, part, was, now in _weaker(old or {}, new):
             before = was if key in base else NO_ROUTE
-            found.setdefault(key[1], []).append(Loss(key[0], key[2], channel, part, before, now))
+            found.setdefault(about, []).append(Loss(*key, channel, part, before, now))
     return {one: sorted(found[one], key=_json) for one in sorted(found)}, added
 
 
@@ -168,10 +179,10 @@ def _weaker(old: Promise, new: "Promise | None") -> "Iterable[tuple[str, str, An
 
 
 def owed(losses: "Mapping[str, Sequence[Loss]]") -> "list[str]":
-    """Return the start of the line owed for each behaviour: its name, the count, the digest."""
+    """Return the start of each line owed: what it is about, the count, the digest."""
     return [
-        f"{behaviour} {len(rows)} {hashlib.sha256(_json(rows).encode()).hexdigest()[:12]}"
-        for behaviour, rows in losses.items()
+        f"{about} {len(rows)} {hashlib.sha256(_json(rows).encode()).hexdigest()[:12]}"
+        for about, rows in losses.items()
     ]
 
 
@@ -203,7 +214,7 @@ def report(losses: "Mapping[str, Sequence[Loss]]", added: "Sequence[Promise]") -
         for one in rows:
             what = " ".join(filter(None, (one.channel, one.part)))
             change = f"  {what}: {_say(one.was)} -> {_say(one.now)}"
-            changes.setdefault(change, []).append(f"    {one.venue} {one.route}")
+            changes.setdefault(change, []).append(f"    {one.venue} {one.behaviour} {one.route}")
         said += [text for change, routes in changes.items() for text in (change, *routes)]
     for one in sorted(added, key=lambda one: (not _exceptions(one), _json(one))):
         about = f"new: {one['venue']} {one['behaviour']} {one['route']}"
