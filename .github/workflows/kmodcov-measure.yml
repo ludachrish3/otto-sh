@@ -14,9 +14,9 @@ jobs:
       fail-fast: false
       max-parallel: 6
       matrix:
-        guest: [kg2616-32-plain]
+        guest: [kg2616-32-plain, kg54-64]
         compiler: [gcc, clang21]
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 300
     env:
       OTTO_KMODCOV_BINFMT_CHECK: /dev/null
@@ -30,10 +30,11 @@ jobs:
           enable-cache: false
       - name: The machine
         run: nproc; free -m; df -h /; lscpu | grep -iE 'model name|hypervisor'
-      - run: scripts/ci_apt_install.sh --no-install-recommends qemu-system-x86 openssh-server
+      - run: scripts/ci_apt_install.sh --no-install-recommends qemu-system-x86 openssh-server libxml2
       - run: uv sync --quiet
       - run: scripts/kmodcov_runner_as_test1.sh ${{ matrix.guest }}
       - name: The build tree and the era image
+        id: tree
         run: |
           tree=$(uv run python -c "from tests._fixtures.kmodcov_guests import tree_id; print(tree_id('${{ matrix.guest }}'))")
           time scripts/provision_kmodcov_kernels.sh "$tree"
@@ -42,7 +43,7 @@ jobs:
       - name: Stability
         run: uv run pytest tests/e2e/cov/test_kmodcov_stability_e2e.py -m "kmodcov and kmodcov_stability" -n0 --randomly-dont-reorganize --no-cov --durations=0 --junitxml=reports/junit/stability.xml
       - name: Chaos
-        if: success() || failure()
+        if: ${{ !cancelled() && steps.tree.outcome == 'success' }}
         run: uv run pytest tests/e2e/cov/test_kmodcov_chaos_e2e.py -m "kmodcov and kmodcov_chaos" -n0 --randomly-dont-reorganize --no-cov --durations=0 --junitxml=reports/junit/chaos.xml
       - if: always()
         run: sudo cp -r /var/log/kmodcov-guests reports/serial || true; sudo chown -R "$(id -un)" reports || true
