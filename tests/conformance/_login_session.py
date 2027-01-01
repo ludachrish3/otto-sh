@@ -20,6 +20,7 @@ from pathlib import Path
 
 from otto.result import CommandResult
 from otto.utils import ESCAPE_SEQUENCE, Status, strip_escape_sequences, wait_for
+from tests._fixtures.guest_lease import require_first_copy
 from tests.conformance import _login_child
 from tests.conformance._bed import bed_host_id, bed_lab_of
 from tests.conformance._container_cells import ensure_running
@@ -128,7 +129,11 @@ async def login_capture(resolved: ResolvedCell, directory: Path, *, plant: bool)
     A container's is the child's container form, on this worker's running
     container of the cell (started here if none is, so the child starts none).
     Any other host's is the command line (:func:`cli_argv`).
+
+    Refused unless this process holds copy 1 of a host with copies: the child reads the
+    lab file (:func:`~tests._fixtures.guest_lease.require_first_copy`).
     """
+    require_first_copy(resolved.host_element)
     if resolved.family == CONTAINER:
         parent, name = await ensure_running(resolved.cell.element)
         return LoginCapture(
@@ -152,7 +157,9 @@ def library_capture(
     naming *user* where given and inside ``as_user()`` where *as_user* is; not yet started.
 
     The child's library form: the command line has no word for a leg nor for ``as_user()``.
+    Refused like :func:`login_capture` unless this process holds copy 1.
     """
+    require_first_copy(resolved.host_element)
     run_dir = login_run_dir(directory)
     argv = _login_child.library_argv(resolved, run_dir, as_user=as_user, user=user)
     return LoginCapture(argv, directory=directory, roots=PROJECT1, form=_login_child.LIBRARY)

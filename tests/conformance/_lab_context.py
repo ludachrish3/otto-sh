@@ -77,14 +77,16 @@ against. A venue whose job is to cross ``(term, transfer)`` over otto's own
 hosts should not be handing the contracts a host it has edited.
 """
 
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
+from typing import Any
 
 from otto.context import OttoContext, reset_context, set_context
 from otto.host.factory import create_host_from_dict
 from otto.labs.loader import Lab
 from scripts._lab_document import requested_only_labs
-from tests._fixtures.labdata import element_for, flatten_lab_doc, host_data, lab_document
+from tests._fixtures.guest_lease import lab_entry
+from tests._fixtures.labdata import element_for, flatten_lab_doc, lab_document
 
 # The name the venue's lab answers to. It reaches a reader in two places: the
 # ``hop 'x' not in lab 'conformance_bed'`` KeyError otto raises when a hop
@@ -147,8 +149,10 @@ def hop_targets(tech: str) -> "list[str]":
     return targets
 
 
-def bed_lab(tech: str) -> Lab:
-    """A :class:`~otto.labs.loader.Lab` holding every hop target *tech* names.
+def bed_lab(tech: str, read_entry: "Callable[..., dict[str, Any]] | None" = None) -> Lab:
+    """A :class:`~otto.labs.loader.Lab` holding every hop target *tech* names, each built
+    from the entry *read_entry* gives (default
+    :func:`~tests._fixtures.guest_lease.lab_entry`; an opener passes ``bed_entry``).
 
     The hop targets ONLY. A lab carrying all sixteen bed hosts would resolve
     the same hops and say something this venue does not mean: the cell's own
@@ -165,12 +169,13 @@ def bed_lab(tech: str) -> Lab:
     an otto ``KeyError`` about a lab this tree assembled. It is asserted here,
     where the name is still in hand.
     """
+    read = lab_entry if read_entry is None else read_entry
     lab = Lab(name=BED_LAB_NAME)
     targets = hop_targets(tech)
     for element in targets:
         lab.add_host(
             create_host_from_dict(
-                dict(host_data(element, tech)), element=element_for(element, tech)
+                dict(read(element, tech=tech)), element=element_for(element, tech)
             )
         )
     unresolvable = [element for element in targets if element not in lab.hosts]
@@ -184,7 +189,9 @@ def bed_lab(tech: str) -> Lab:
 
 
 @contextmanager
-def bed_lab_context(tech: str) -> "Iterator[Lab]":
+def bed_lab_context(
+    tech: str, *, read_entry: "Callable[..., dict[str, Any]] | None" = None
+) -> "Iterator[Lab]":
     """Install a context whose lab resolves *tech*'s hops, for the block's duration.
 
     Bracketed by the token :func:`otto.context.set_context` returns rather
@@ -195,7 +202,7 @@ def bed_lab_context(tech: str) -> "Iterator[Lab]":
     a leak at the end of the test; this catches it at the end of the OPEN,
     which is where a second cell drawn into the same test would notice.
     """
-    lab = bed_lab(tech)
+    lab = bed_lab(tech, read_entry)
     token = set_context(OttoContext(lab=lab))
     try:
         yield lab

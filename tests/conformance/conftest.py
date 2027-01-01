@@ -43,11 +43,16 @@ NOT one about a stamp in this tree.
 """
 
 import copy
+import json
+import logging
+import os
+import time
 from collections.abc import Iterator, Mapping, Sequence
 from pathlib import Path
 
 import pytest
 
+from tests._fixtures.guest_lease import copies_of, lease_copy, reset_leased_console
 from tests.conformance import (
     _container_cells,
     _controls,
@@ -80,6 +85,7 @@ from tests.conformance._observation import (
     MISSING,
     UNASKED,
     contract_of,
+    records_dir,
 )
 from tests.conformance._recording import (
     CLEANUP_RAISED,
@@ -102,7 +108,6 @@ from tests.conformance._venue import (
     cell_budget,
     current_part,
     current_venue,
-    part_of_cell,
     part_of_element,
 )
 
@@ -117,6 +122,8 @@ collect_ignore: "list[str]" = [] if current_venue() == BED else list(BED_ONLY_MO
 watch_mints()
 
 _CONFORMANCE_ROOT = Path(__file__).parent
+
+_log = logging.getLogger(__name__)
 
 _DRAWN_KEY = pytest.StashKey["list[ResolvedCell]"]()
 
@@ -420,18 +427,40 @@ def _nc_element_of(node) -> "str | None":
     return nc_cell_element(callspec.params)
 
 
+def bed_element_of(node) -> "str | None":
+    """The bed element whose host the item *node* reaches, or ``None`` where it names none.
+
+    THE ONE ANSWER of which guest an item uses, for its part, its lease and its locks:
+
+    - an item on a cell: the element whose host the cell reaches (a container cell's parent,
+      a leg's base cell);
+    - a netcat contract item: the element it names (:func:`_nc_element_of`);
+    - any other item: the element its ``bed_guests(element=...)`` mark names, as the BusyBox
+      opener witness's does.
+
+    An item this does not answer for gets no copy of a guest, and on a bed with copies its
+    open is refused (``tests/_fixtures/guest_lease.py``, ``bed_entry``).
+    """
+    resolved = _cell_under_test(node)
+    if resolved is not None:
+        return resolved.host_element
+    element = _nc_element_of(node)
+    if element is not None:
+        return element
+    mark = node.get_closest_marker("bed_guests")
+    return None if mark is None else mark.kwargs.get("element")
+
+
 def part_of_item(item) -> str:
     """The part of the bed selection that owns *item*: ``unix`` or ``guests``.
 
     THE ONE DECISION of which part runs an item, applied to the items the draw and every
     domain left, so a part never changes what the whole selection is, only who runs each:
 
-    - an item on a cell, by the element whose host the cell reaches: a container cell by its
-      parent, a leg by its base cell (:func:`~tests.conformance._venue.part_of_cell`);
-    - a netcat contract item, by the element it names (:func:`_nc_element_of`);
-    - any other item that reaches a guest, by its ``bed_guests`` mark: the BusyBox opener
-      witness;
-    - an item with no cell, to ``unix``: a pure control opens no host.
+    - an item that names the element it reaches (:func:`bed_element_of`), by that element
+      (:func:`~tests.conformance._venue.part_of_element`);
+    - any other item that reaches a guest, by its ``bed_guests`` mark;
+    - else to ``unix``: a pure control opens no host.
 
     That last rule is not read: nothing refuses a cell-less item that names a guest and lacks
     ``bed_guests``. The shared bed-parts guard (``tests/_fixtures/bed_parts.py``) reads only
@@ -439,10 +468,7 @@ def part_of_item(item) -> str:
     new such item is the author's to mark (docs/contributing.md, the parts of
     ``conformance-bed``).
     """
-    resolved = _cell_under_test(item)
-    if resolved is not None:
-        return part_of_cell(resolved)
-    element = _nc_element_of(item)
+    element = bed_element_of(item)
     if element is not None:
         return part_of_element(element)
     return GUESTS if item.get_closest_marker("bed_guests") is not None else UNIX
@@ -515,6 +541,86 @@ def _cell_under_test(node) -> "ResolvedCell | None":
 # BusyBox cell's ``open_host`` reaches at the moment it needs the artifact.
 
 
+def _logs_in_from_the_lab_file(node) -> bool:
+    """Whether the item *node* is of a module that makes logins in a child process.
+
+    Read off what such a module already says: one of its contracts is entered by a ``login``
+    (``@pytest.mark.entries("login")``). The whole module is taken with it, its controls
+    too, which log in the same way. A login made from a module that says no such thing is
+    refused where the child would start (``_login_session.py``, ``login_capture``).
+    """
+    module = getattr(node, "module", None)
+    return module is not None and any(
+        mark.name == _entry.ENTRIES_MARK and _entry.LOGIN in mark.args
+        for value in vars(module).values()
+        for mark in getattr(value, "pytestmark", ())
+        if callable(value)
+    )
+
+
+def _log_lease(node, element: str, number: int, wait: float, held: float) -> None:
+    """One line of the lock log: who held which copy, after how long a wait and for how long.
+
+    Written beside the run's records, in a file per worker that no reader of records takes
+    (they are ``*.json``), and to this module's logger.
+    """
+    line = json.dumps(
+        {
+            "item": node.nodeid,
+            "element": element,
+            "copy": number,
+            "wait_s": round(wait, 3),
+            "held_s": round(held, 3),
+        }
+    )
+    _log.info("guest lease %s", line)
+    directory = records_dir()
+    if directory is None:
+        return
+    directory.mkdir(parents=True, exist_ok=True)
+    worker = os.environ.get("PYTEST_XDIST_WORKER", "main")
+    with (directory / f"guest-leases-{worker}.jsonl").open("a") as log:
+        log.write(line + "\n")
+
+
+@pytest.fixture(autouse=True)
+def _guest_copy(request: pytest.FixtureRequest):
+    """Lease a copy of the item's guest for the whole item, where the bed has copies of it.
+
+    Before any other lock (``_shared_cpu_family`` depends on this), outside the timed body,
+    and until after every fixture that may hold the guest open is gone. An item of a login
+    module leases copy 1 alone, which is what its child processes reach.
+
+    A console item resets its copy's console under the lease: a holder that was killed can
+    have left it logged in. A reset that fails fails the item.
+
+    The copy's number goes to the item's failure report, its junit record and the lock log.
+    A no-op where there is no bed file, as on the local bed, and for an unknown item, whose
+    open ``bed_entry`` then refuses.
+    """
+    node = request.node
+    element = bed_element_of(node)
+    if element is None or not copies_of(element):
+        yield
+        return
+    asked = time.monotonic()
+    with lease_copy(element, first_only=_logs_in_from_the_lab_file(node)) as copy:
+        assert copy is not None
+        taken = time.monotonic()
+        node.user_properties.append(("guest_copy", copy.number))
+        node.add_report_section("setup", "guest copy", f"{element} copy {copy.number}")
+        try:
+            resolved = _cell_under_test(node)
+            if resolved is not None and opens_a_single_client_console(resolved):
+                reset_leased_console(element)
+            yield
+        finally:
+            done = time.monotonic()
+            node.user_properties.append(("guest_wait_s", round(taken - asked, 3)))
+            node.user_properties.append(("guest_hold_s", round(done - taken, 3)))
+            _log_lease(node, element, copy.number, taken - asked, done - taken)
+
+
 @pytest.fixture(autouse=True)
 def _single_client_console(request: pytest.FixtureRequest, _shared_cpu_family: None):
     """Hold the console EXCLUSIVELY for any item whose cell opens a single-client one.
@@ -542,29 +648,32 @@ def _single_client_console(request: pytest.FixtureRequest, _shared_cpu_family: N
     if resolved is None or not opens_a_single_client_console(resolved):
         yield
         return
-    with serialized_console():
+    with serialized_console(device=bed_element_of(request.node)):
         yield
 
 
 def _shared_cpu_lock_of(node) -> "SharedCpuLock | None":
     """The shared-CPU lock the item *node* takes, by :func:`shared_cpu_lock`; None when none.
 
-    The cell under test is a ``resolved_cell`` item's cell, or a netcat
-    contract item's (:func:`_nc_element_of`).
+    The element is :func:`bed_element_of`'s, and the kind is the cell's under test or a
+    netcat contract item's; an item with no cell has no kind.
     """
-    resolved = _cell_under_test(node)
-    if resolved is not None:
-        return shared_cpu_lock(resolved.kind, resolved.cell.element)
-    element = _nc_element_of(node)
+    element = bed_element_of(node)
     if element is None:
         return None
-    from tests.conformance._bed import nc_bed_cell
+    resolved = _cell_under_test(node)
+    if resolved is not None:
+        return shared_cpu_lock(resolved.kind, element)
+    kind = None
+    if _nc_element_of(node) is not None:
+        from tests.conformance._bed import nc_bed_cell
 
-    return shared_cpu_lock(nc_bed_cell(element).kind, element)
+        kind = nc_bed_cell(element).kind
+    return shared_cpu_lock(kind, element)
 
 
 @pytest.fixture(autouse=True)
-def _shared_cpu_family(request: pytest.FixtureRequest):
+def _shared_cpu_family(request: pytest.FixtureRequest, _guest_copy: None):
     """Serialize items of one shared-CPU guest family against each other.
 
     The BusyBox guests are multi-client (no console to protect) but five TCG

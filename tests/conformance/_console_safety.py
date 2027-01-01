@@ -50,6 +50,14 @@ under ``tests._fixtures.bed_locks.bed_lock_root()``, as the integration
 tree's does. So a second session driving the same guests (a concurrent
 ``make coverage-embedded``, say) waits for this one, and this one for it.
 
+WHERE THE BED SAYS OTHERWISE. A bed that writes a bed file
+(``tests/_fixtures/guest_lease.py``) states two facts, and both locks read them.
+Which guests share a processor is the file's table, and replaces the kinds and
+the hop below. And on a bed that belongs to the run alone, each device's console
+has a line of its own; on a guest with copies that line is the lease of the
+copy, so no second lock is taken. Without a bed file, which is the local bed,
+everything here is as described.
+
 WHAT THIS DOES NOT PROTECT AGAINST, stated here rather than discovered later:
 
 - ANY CLIENT THAT IS NOT A PYTEST ITEM -- a person on ``telnet``, a
@@ -137,9 +145,9 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from otto.host.telnet import abort_console_transports
-from tests._fixtures._console_lock import RESOURCE_NAME, console_access
+from tests._fixtures._console_lock import GATE_NAME, RESOURCE_NAME, console_access
 from tests._fixtures.bed_locks import lock_dir_or_root
-from tests._fixtures.labdata import host_data
+from tests._fixtures.guest_lease import bed_file, lab_entry, leased_lock
 from tests.conformance._bed import BED_BUSYBOX, BED_TECH, BED_UNIX, BED_ZEPHYR
 from tests.conformance._entry import on_console
 from tests.conformance._resolved import ResolvedCell
@@ -214,7 +222,7 @@ def opens_a_single_client_console(resolved: ResolvedCell) -> bool:
     return resolved.kind in SINGLE_CLIENT_CONSOLE_KINDS or on_console(resolved)
 
 
-def shared_cpu_lock(kind: str, element: str) -> "SharedCpuLock | None":
+def shared_cpu_lock(kind: "str | None", element: str) -> "SharedCpuLock | None":
     """The shared-CPU lock a cell of *element*, of venue *kind*, takes; None when it takes none.
 
     The one decision, for every caller: ``tests/conformance/conftest.py``'s
@@ -223,8 +231,20 @@ def shared_cpu_lock(kind: str, element: str) -> "SharedCpuLock | None":
     whose own parameters that fixture reads. A BusyBox guest takes the family lock, by its kind. A
     guest whose lab entry hops through ``test4`` takes the ``test4`` guests'
     lock, unless it is a single-client console guest (the Zephyr guests),
-    which this lock does not cover yet. Any other host takes none.
+    which this lock does not cover yet. Any other host takes none. An item with no cell
+    (*kind* ``None``) takes none either.
+
+    A bed file replaces all of that with its own table: *element* takes the lock of the
+    group the file puts it in, and none where it names no group.
     """
+    bed = bed_file()
+    if bed is not None:
+        group = bed.shared_cpu.get(element)
+        if group is None:
+            return None
+        return SharedCpuLock(
+            f"the guests of {group}", f"shared_cpu.{group}.gate", f"shared_cpu.{group}.resource"
+        )
     if kind in SHARED_CPU_FAMILY_KINDS:
         return BUSYBOX_FAMILY_LOCK
     # Only a bed unix host can be a non-console guest on test4: the Zephyr
@@ -232,7 +252,7 @@ def shared_cpu_lock(kind: str, element: str) -> "SharedCpuLock | None":
     # bed lab data at all.
     if kind != BED_UNIX:
         return None
-    if host_data(element, BED_TECH).get("hop") == TEST4_GUESTS_HOP:
+    if lab_entry(element, tech=BED_TECH).get("hop") == TEST4_GUESTS_HOP:
         return TEST4_GUESTS_LOCK
     return None
 
@@ -261,8 +281,14 @@ def serialized_shared_cpu(lock: SharedCpuLock, lock_dir: Path | None = None) -> 
 
 
 @contextmanager
-def serialized_console(lock_dir: Path | None = None) -> "Iterator[None]":
-    """Hold the console EXCLUSIVELY for the duration of the block.
+def serialized_console(
+    lock_dir: Path | None = None, *, device: "str | None" = None
+) -> "Iterator[None]":
+    """Hold the console of *device* EXCLUSIVELY for the duration of the block.
+
+    Which file that is (:func:`_console_line`): the lease of *device*'s copy where this
+    process holds one, which is then not locked again; a line of *device*'s own where the
+    bed belongs to this run; else, and always without a bed file, the one console lock.
 
     Three things in one context manager because their ORDER is the contract
     and a caller that got it wrong would still look right:
@@ -277,9 +303,8 @@ def serialized_console(lock_dir: Path | None = None) -> "Iterator[None]":
        occupied by a transport nobody owns; releasing the lock first would
        hand the next holder a console that is still taken.
     """
-    root = lock_dir_or_root(lock_dir)
-    with console_access(root, exclusive=True):
-        _HELD.append(root / RESOURCE_NAME)
+    with _console_line(lock_dir, device) as path:
+        _HELD.append(path)
         try:
             yield
         finally:
@@ -287,6 +312,22 @@ def serialized_console(lock_dir: Path | None = None) -> "Iterator[None]":
                 abort_console_transports()
             finally:
                 _HELD.pop()
+
+
+@contextmanager
+def _console_line(lock_dir: Path | None, device: "str | None") -> "Iterator[Path]":
+    """Hold *device*'s console line for the block, and yield the file whose lock holds it."""
+    lease = None if device is None else leased_lock(device)
+    if lease is not None:
+        yield lease
+        return
+    gate_name, resource_name = GATE_NAME, RESOURCE_NAME
+    bed = bed_file()
+    if device is not None and bed is not None and bed.own_bed:
+        gate_name, resource_name = f"console.{device}.gate", f"console.{device}.resource"
+    root = lock_dir_or_root(lock_dir)
+    with console_access(root, exclusive=True, gate_name=gate_name, resource_name=resource_name):
+        yield root / resource_name
 
 
 def unhonored_console_lock() -> "str | None":

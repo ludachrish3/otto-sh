@@ -423,11 +423,11 @@ own lanes exercise."""
 BED_SCRIPTS = frozenset(
     {
         "scripts/_lab_document.py",
+        "scripts/bed/guest_copies.py",
         "scripts/bed/zephyr_guests.py",
         "scripts/bed_lease.py",
         "scripts/bed_reap.py",
         "scripts/bed/common.py",
-        "scripts/bed/guest_copies.py",
         "scripts/bed/kernel_headers.py",
         "scripts/bed/module_guests.py",
         "scripts/bed/ubuntu_ready.py",

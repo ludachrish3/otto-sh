@@ -942,7 +942,7 @@ def _fabricate_lab_data(monkeypatch, entries: "list[dict]") -> None:
 
     Every reader is replaced, because the module reads the file by three
     different routes -- the whole roster through ``lab_document``, one entry
-    at a time through ``host_data``, and that entry's element through
+    at a time through ``lab_entry``, and that entry's element through
     ``element_for`` -- and a fabrication that moved only some of them would
     have the derivation and the construction disagreeing about which lab they
     are in.
@@ -953,7 +953,7 @@ def _fabricate_lab_data(monkeypatch, entries: "list[dict]") -> None:
         return next(e for e in entries if e["element"] == ne)
 
     monkeypatch.setattr(_lab_context, "lab_document", lambda tech="tech1": document)
-    monkeypatch.setattr(_lab_context, "host_data", lambda ne, tech="tech1": entry_of(_flat(ne)))
+    monkeypatch.setattr(_lab_context, "lab_entry", lambda ne, tech="tech1": entry_of(_flat(ne)))
     monkeypatch.setattr(_lab_context, "element_for", lambda ne, tech="tech1": element_of(_flat(ne)))
 
 
@@ -1352,7 +1352,7 @@ import tests.conformance.conftest as _conftest
 
 
 @contextlib.contextmanager
-def _no_lock(lock_dir=None):
+def _no_lock(lock_dir=None, *, device=None):
     yield
 
 
@@ -1366,7 +1366,7 @@ import contextlib
 
 
 @contextlib.contextmanager
-def _fake_console_access(lock_dir=None, *, exclusive):
+def _fake_console_access(lock_dir=None, *, exclusive, **_names):
     yield
 
 
@@ -1703,7 +1703,7 @@ def test_the_family_fixture_locks_busybox_cells_and_only_those(monkeypatch):
 
     for triple, expect in ((("bb1281", "telnet", "nc"), ["family"]), (DEFAULT_CELL, [])):
         held.clear()
-        gen = fixture_fn(_Req(_Node(_resolved(triple))))
+        gen = fixture_fn(_Req(_Node(_resolved(triple))), None)
         next(gen)
         assert held == expect, triple
         with pytest.raises(StopIteration):
@@ -1757,7 +1757,7 @@ def test_the_guard_reads_the_kernel_and_not_its_own_bookkeeping(monkeypatch, tmp
     """
 
     @contextlib.contextmanager
-    def _locks_nothing(lock_dir=None, *, exclusive):
+    def _locks_nothing(lock_dir=None, *, exclusive, **_names):
         yield
 
     monkeypatch.setattr(_console_safety, "console_access", _locks_nothing)
@@ -2453,7 +2453,7 @@ def test_the_domain_is_read_off_the_filesystem_not_the_element_name(monkeypatch)
     # readers are replaced: the entry and the element it belongs to are two
     # arguments now, and patching one alone would leave the other reading the
     # committed file for a name that is not in it.
-    monkeypatch.setattr(_bed, "host_data", lambda element, tech=BED_TECH: entries[element])
+    monkeypatch.setattr(_bed, "lab_entry", lambda element, tech=BED_TECH: entries[element])
     monkeypatch.setattr(_bed, "element_for", lambda element, tech=BED_TECH: Element(name=element))
 
     assert bed_scratch_dir("a-name-that-says-nothing") is None
@@ -2469,7 +2469,7 @@ def test_a_host_that_declares_its_own_landing_directory_is_honoured(monkeypatch)
     """
     entry = dict(host_data("test1", BED_TECH))
     entry["default_dest_dir"] = "/var/tmp/otto-scratch"
-    monkeypatch.setattr(_bed, "host_data", lambda element, tech=BED_TECH: entry)
+    monkeypatch.setattr(_bed, "lab_entry", lambda element, tech=BED_TECH: entry)
     monkeypatch.setattr(_bed, "element_for", lambda element, tech=BED_TECH: Element(name=element))
 
     answer = bed_scratch_dir("declares-its-own")
@@ -5043,6 +5043,9 @@ class _NcItem:
     def __init__(self, params: "dict[str, object]") -> None:
         self.path = Path("tests/conformance/test_nc_rung_contract.py")
         self.callspec = types.SimpleNamespace(params=params)
+
+    def get_closest_marker(self, name: str) -> None:
+        return None
 
 
 def test_every_netcat_contract_item_takes_the_lock_the_selector_names():
@@ -8056,7 +8059,7 @@ class _PartItem:
         self._marks = set(marks)
 
     def get_closest_marker(self, name: str) -> "object | None":
-        return object() if name in self._marks else None
+        return types.SimpleNamespace(kwargs={}) if name in self._marks else None
 
     def add_marker(self, name: str) -> None:
         self.added.append(name)
@@ -8135,7 +8138,6 @@ def test_an_item_with_no_cell_is_unix_unless_it_is_marked_for_guests():
     assert _conformance_conftest.part_of_item(_PartItem(params={"transfer": "scp"})) == UNIX
     assert _conformance_conftest.part_of_item(_PartItem(marks=("bed_guests",))) == GUESTS
     nc_control = _NcItem({})
-    nc_control.get_closest_marker = lambda name: None
     assert _conformance_conftest.part_of_item(nc_control) == UNIX
 
 
