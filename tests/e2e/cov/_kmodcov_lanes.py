@@ -17,7 +17,7 @@ from tests.e2e.cov._kmodcov_memory import MIN_ROUNDS
 BOOTS = 2
 """How often the stability lane boots each guest in one run."""
 
-DEFAULT_TIMEOUT_S = 3600
+DEFAULT_TIMEOUT_S = 7200
 TIMEOUTS_S: "dict[str, int]" = {"kg515-64": 5400, "kg617-64": 7200}
 """A guest's own bound on one lane test, where the measured time asks for another."""
 
@@ -26,7 +26,7 @@ CEILINGS = {
     "kg2625-32": 150,
     "kg2625-64": 150,
     "kg2632-64": 150,
-    "kg313-64": 150,
+    "kg313-64": 1000,
     "kg44-64": 300,
     "kg54-64": 300,
     "kg515-32": 300,

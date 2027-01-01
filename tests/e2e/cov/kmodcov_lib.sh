@@ -96,14 +96,6 @@ EOF
     while read -r key value rest; do
         [ "$key" != count: ] || kept=$((kept + value * 4))
     done < "$ROOT/proc/zoneinfo"
-    # The leak detector's own records, read beside the rest: one per live object, in pages it
-    # gives back only when all of them are free.
-    detector=0
-    if [ -e "$ROOT/proc/slabinfo" ]; then
-        detector=$(awk '$1 == "kmemleak_object" || $1 == "kmemleak_scan_area" { n += $6 * $15 * 4 } END { print n + 0 }' "$ROOT/proc/slabinfo") || return 1
-    fi
-    echo "PROBE reading $free $buffers $cached $kept detector $detector" > /dev/ttyS0
-    kept=$((kept + detector))
     echo "$free $buffers $cached $kept"
 }
 

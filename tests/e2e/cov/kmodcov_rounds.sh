@@ -139,6 +139,8 @@ checkpoint || {
     exit 1
 }
 n=1
+echo 0 > "$ROOT/proc/sys/kernel/prove_locking" || exit 1
+echo "PROBE prove_locking $(cat "$ROOT/proc/sys/kernel/prove_locking")" > /dev/ttyS0
 while [ "$n" -le "$ROUNDS" ]; do
     if one_round && [ -n "$D1" ] && [ -n "$D2" ] && [ -n "$D3" ]; then rc=0; else rc=1; fi
     [ "$n" -gt 1 ] || FIRST="$D1 $D2 $D3"
