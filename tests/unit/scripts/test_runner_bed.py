@@ -1991,6 +1991,28 @@ def test_one_limit_covers_all_images(monkeypatch, summary):
     assert len(summary()) == 2
 
 
+def test_making_an_image_takes_nothing_from_the_limit_for_fetching(monkeypatch, summary):
+    """An image made here left the next one no time, so that one was made here too (#2539)."""
+    _view(monkeypatch, "unix,chaos")
+    now = [1000.0]
+    clock = type("Clock", (), {"monotonic": staticmethod(lambda: now[0])})
+    monkeypatch.setattr(ready_images, "time", clock)
+    monkeypatch.setattr(runner_bed, "time", clock)
+    rec = _happy([*HOSTS, "zephyr"])
+    _child_for(rec, "host", _said(returncode=1))
+    _child_for(rec, "chaos", _said(f"{_id('b')}\n"))
+
+    def build(command: "list[str]") -> bool:
+        taken = command[:2] == ["docker", "build"]
+        if taken:
+            now[0] += 2 * ready_images.IMAGES_LIMIT_S
+        return taken
+
+    rec.rules.insert(0, (build, _said()))
+    runner_bed.up(rec, timeout_s=5, poll_s=0.01, ready=READY, guest_files=GUEST_FILES)
+    assert [c[-1] for c in _runs(rec)] == ["otto-bed:runner-host"] * 3 + [_id("b")]
+
+
 def test_the_token_is_in_no_command_and_in_the_childs_environment_alone():
     rec = _happy()
     _child_for(rec, "host", _said(f"{_id('c')}\n"))
