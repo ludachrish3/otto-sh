@@ -482,7 +482,11 @@ def test_the_table_is_the_runner_contract_each_lane_has_labs_downloads_and_produ
         "make conformance-bed-unix": lane("unix", records=True),
         gate_scope.STABILITY_TUNNEL: lane("unix"),
         "make conformance-bed-guests": lane(
-            "unix,busybox,embedded,chaos", firmware=True, guest_files=True, records=True
+            "unix,busybox,embedded,chaos",
+            firmware=True,
+            guest_files=True,
+            records=True,
+            copies="bb1350=4",
         ),
         "make conformance-results": lane("", judges=True),
         "make coverage-bed-guests": lane(
@@ -593,6 +597,7 @@ def test_a_record_names_the_job_the_command_and_the_labs():
             "guest_files": "true",
             "products": "",
             "records": "true",
+            "copies": "bb1350=4",
         },
         {
             "lane": "coverage-bed-guests",
@@ -1553,3 +1558,12 @@ def test_bed_ymls_own_run_on_an_older_branch_lists_the_lanes_the_merged_table_le
     )
     assert ran.returncode == 0, ran.stderr
     assert UNIX not in ran.stdout, "the lane is hosted by the merged table: bed.yml leaves it out"
+
+
+def test_every_lanes_copies_are_ones_the_bed_can_start_in_a_view_that_holds_the_guest():
+    from scripts.build_busybox_guest_images import bed_copies
+
+    for key, lane in hosted.RUNNER_LANES.items():
+        if lane.copies:
+            assert bed_copies(lane.copies), key
+            assert "busybox" in lane.labs.split(","), key

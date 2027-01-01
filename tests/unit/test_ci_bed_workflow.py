@@ -334,6 +334,12 @@ def test_the_output_is_coloured_as_ci_yml_sets_it():
     }
 
 
+def test_the_guests_job_gets_the_copies_of_its_record_and_no_other_job_does():
+    assert GUESTS_JOB["env"]["BED_COPIES"] == "${{ matrix.record.copies }}"
+    assert "BED_COPIES" not in LANE_JOB["env"]
+    assert "BED_COPIES" not in RESULTS_JOB.get("env", {})
+
+
 def test_the_view_and_the_python_are_the_local_beds():
     env = LANE_JOB["env"]
     assert env["BED_LABS"] == "${{ matrix.record.labs }}"
