@@ -464,7 +464,7 @@ def test_an_inherited_bed_never_reaches_a_child(monkeypatch):
     assert hermetic_child["PYTEST_ADDOPTS"] == ""
     assert hermetic_child["PATH"] == os.environ["PATH"]
     told = {name: bed_child.get(name) for name in VENUE_ENV_VARS}
-    assert told == dict(zip(VENUE_ENV_VARS, ("1", "unix", None, None), strict=True))
+    assert told == dict(zip(VENUE_ENV_VARS, ("1", "unix", None, None, None), strict=True))
 
 
 def _child_sessions(path: Path) -> "dict[str, str]":
@@ -498,6 +498,7 @@ def test_every_test_that_collects_this_suite_in_a_child_takes_one_environment():
         "test_coverage_schema_preinit.py",  # one unit test
         "test_doctest_lane_hermeticity.py",  # doctests
         "test_env_hermeticity.py",  # the unit, integration and e2e trees
+        "test_guest_lease.py",  # one probe test of its own file
         "test_retry_semantics.py",  # a file it writes
         "test_unit_repeat_shards.py",  # tests/unit/docs
     }

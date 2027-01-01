@@ -13,9 +13,10 @@ VENUE_ENV_VARS = (
     "OTTO_CONFORMANCE_PART",
     "OTTO_CONFORMANCE_RUN",
     "OTTO_CONFORMANCE_OBSERVATIONS",
+    "OTTO_BED_FILE",
 )
-"""What selects the venue, the part, the run and where its records go: a child is told them, never
-handed them."""
+"""What selects the venue, the part, the run, where its records go and which bed it uses: a child
+is told them, never handed them."""
 
 
 def conformance_child_env(**explicit: str) -> "dict[str, str]":
