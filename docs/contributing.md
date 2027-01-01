@@ -442,7 +442,8 @@ file's own membership (`scripts/bed/guest_scripts.py`). `boot.sh` runs each one'
 `start` after the host's roles, with `BED_KVM=1` for the reboot guest, which needs `/dev/kvm` on the
 runner and fails naming it when it is missing, and the host's key in `BED_KEY`, by which a host finds
 its one module guest (the table in `scripts/render_chaos_guest_seed.py`; a module guest on a runner needs
-KVM and fails the same way). A view with Zephyr guests takes `up --firmware DIR`,
+KVM and fails the same way). The BusyBox guests run on KVM too, unless `BED_ACCEL=tcg` asks for
+emulation; on the local bed they are emulated. A view with Zephyr guests takes `up --firmware DIR`,
 the firmware job's directory: `zephyr_build.sh verify` checks it against this checkout's inputs
 before anything starts, and it is mounted read-only where `zephyr.sh` looks for it. A view with
 BusyBox, reboot or module guests takes `up --guest-files DIR` the same way (see [The bed on
@@ -456,6 +457,37 @@ ready ends `up` naming it, with the last lines of each unit of its kind. An Ubun
 until the last guest is ready, and one whose unit is `failed` or `inactive`, whose unit systemd has
 restarted, or whose console says `Kernel panic` ends `up` at once, with its console. `diagnostics`
 saves those journals for each host that runs guests, and every console file of each Ubuntu guest.
+
+(copies-of-a-bed-guest)=
+### Copies of a guest
+
+A bed on a runner can start several copies of one BusyBox guest, so that tests of it run side by
+side instead of one after the other. A copy is a whole guest: its own QEMU process, network
+interface, address and serial console. All copies boot one image. Only `bb1350` has copies, and
+only in `conformance-bed-guests`, where the whole lane waited for the checks that reach it. The
+local bed has one guest of each, and nothing described here changes it.
+
+`BED_COPIES=bb1350=4` asks for them. The lane's record in `RUNNER_LANES`
+(`scripts/bed/hosted.py`) sets it, with the number of pytest workers in the same record. By hand,
+export it before `up` and leave it set for `run`. The addresses, interface names and
+console ports of the copies are computed in one place, `scripts/bed/guest_copies.py`, and only one
+guest of a run may have copies, because two guests' copies would be given the same addresses.
+
+When every guest is ready, `up` writes `reports/bed/run/bed.json`, and `run` passes its path to
+the lane as `OTTO_BED_FILE`. The file lists the copies and says which guests share a processor
+that they slow each other down on. Without the file the tests use the lab file and the locks of the
+local bed.
+
+A conformance item leases one copy for its whole life: a free one if there is one, and copy 1 last. The items
+that make a login through an `otto` process of their own take copy 1 and no other, because that
+process reads the lab file, whose address is copy 1's. An item that opens the guest without a lease
+fails with a message that says so. To see which copy a failed item used, read its report (`guest
+copy`) or its `guest_copy` property in the JUnit file. `guest-leases-<worker>.jsonl`, beside the
+records of the run, has the wait and the hold of every lease.
+
+After the lane, `run` reads the unit of each BusyBox guest. One that ended or was restarted during
+the lane turns the job red, whatever the tests said: a guest that systemd starts again answers like
+a healthy one, and a crash would pass unseen.
 
 ### The bed on GitHub
 
