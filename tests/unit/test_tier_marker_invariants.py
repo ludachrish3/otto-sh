@@ -28,8 +28,8 @@ import re
 import shlex
 import subprocess
 import sys
-from itertools import pairwise
-from pathlib import Path
+from itertools import combinations, pairwise
+from pathlib import Path, PurePosixPath
 
 import pytest
 import yaml
@@ -38,6 +38,7 @@ from _pytest.mark.expression import Expression
 from scripts.gate_stamp_common import test_roots as pyproject_testpaths
 from tests._fixtures.conformance_child import conformance_child_env
 from tests._fixtures.make_recipes import expand_macro_calls
+from tests._fixtures.marker_folders import MARKER_FOLDERS, could_hold, may_select
 from tests._fixtures.paths import CHECKOUT_ROOT, TESTS_ROOT
 
 pytestmark = pytest.mark.interpreter_agnostic
@@ -777,6 +778,33 @@ def _can_select(expr: str, markers: "set[str]") -> bool:
     that split on ``and`` took for a positive marker no item carries.
     """
     return Expression.compile(expr).evaluate(_marker_matcher(markers))
+
+
+def test_a_folder_a_lane_skips_holds_nothing_the_lane_selects():
+    """pytest's own reading of each lane's expression agrees with every skip (#2536).
+
+    ``may_select`` reads expressions itself, since pytest's compiler has no answer
+    for a marker that may or may not be there. Here the compiler judges each skip,
+    over every set of the expression's markers that the folder can hold.
+    """
+    folders = {home for homes in MARKER_FOLDERS.values() for home in homes}
+    folders |= set(pyproject_testpaths(CHECKOUT_ROOT))
+    makefile = _makefile_marker_expressions((CHECKOUT_ROOT / "Makefile").read_text())
+    skipped = 0
+    for expr in sorted({*makefile, *_nox_marker_expressions()}):
+        compiled = Expression.compile(expr)
+        names = set(re.findall(r"\w+", expr)) - {"and", "or", "not"}
+        for path in map(PurePosixPath, sorted(folders)):
+            if may_select(expr, path):
+                continue
+            skipped += 1
+            held = sorted(n for n in names if n not in MARKER_FOLDERS or could_hold(path, n))
+            for size in range(len(held) + 1):
+                for markers in combinations(held, size):
+                    assert not compiled.evaluate(_marker_matcher(set(markers))), (
+                        f"-m {expr!r} skips {path}, which can hold a test marked {markers}"
+                    )
+    assert skipped, "no lane skips any folder, so this compares nothing"
 
 
 def _lanes_reaching_tier_unasked(marker: str) -> "list[str]":

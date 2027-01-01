@@ -1,0 +1,93 @@
+"""Which folders can hold tests of a marker, so a marker expression skips the others unread.
+
+A lane names the tests it wants by a marker expression, and most lanes name no
+folder, so that a new test tree is never forgotten. pytest then imports every
+test module of the project, in every worker, before the expression picks:
+minutes for a lane of a few hundred tests. :func:`may_select` tells from the
+expression alone that nothing in a folder can be picked, and the root
+conftest's ``pytest_ignore_collect`` skips that folder.
+
+The table is the one place that says where these tests live, and every run
+holds it to the truth: an item that carries a marker of :data:`MARKER_FOLDERS`
+outside its folders is an error (:func:`misplaced`). Without that the test
+would run in no lane, and nothing would say so. The hooks of both halves are in
+:mod:`tests._fixtures.marker_folders_hooks`.
+"""
+
+import ast
+import re
+from collections.abc import Iterable
+from pathlib import PurePosixPath
+
+_BED = ("tests/integration", "tests/e2e")
+
+MARKER_FOLDERS: "dict[str, tuple[str, ...]]" = {
+    "integration": _BED,
+    "embedded": _BED,
+    "hops": _BED,
+    "bed_guests": (*_BED, "tests/conformance"),
+    "bed_modules": _BED,
+    "conformance": ("tests/conformance",),
+    "busybox": ("tests/busybox", "tests/unit/host"),
+    "kmodcov": ("tests/e2e/cov",),
+}
+"""Each marker whose lanes need only some folders, and those folders, from the checkout's root.
+
+The conftests of some of these folders stamp the marker on all their tests. The two cannot
+drift apart unseen: a stamp outside its row is refused, and a folder too many costs only time.
+"""
+
+
+_PLAIN = re.compile(r"[\w\s()]+", re.ASCII)
+"""The expressions pytest and Python read alike: names of word characters, the three operators,
+parentheses. pytest's marker names may also hold ``[``, ``:``, ``-`` and more, which Python
+reads as operators of its own, so an expression with one is not read here."""
+
+
+def could_hold(path: PurePosixPath, marker: str) -> bool:
+    """Whether *path*, a folder or a test module, lies in or holds a folder of *marker*."""
+    homes = [PurePosixPath(home) for home in MARKER_FOLDERS[marker]]
+    return any(path.is_relative_to(home) or home.is_relative_to(path) for home in homes)
+
+
+def _value(node: ast.expr, absent: "frozenset[str]") -> "bool | None":
+    """*node*'s value for a test that carries none of *absent*; None when other markers decide."""
+    if isinstance(node, ast.Name):
+        return False if node.id in absent else None
+    if isinstance(node, ast.UnaryOp) and isinstance(node.op, ast.Not):
+        value = _value(node.operand, absent)
+        return None if value is None else not value
+    if isinstance(node, ast.BoolOp):
+        decides = isinstance(node.op, ast.Or)  # True decides an `or`, False an `and`
+        values = [_value(operand, absent) for operand in node.values]
+        if decides in values:
+            return decides
+        return None if None in values else not decides
+    return None  # a marker with arguments, or a word Python reads otherwise
+
+
+def may_select(expression: str, path: PurePosixPath) -> bool:
+    """Whether the marker *expression* may pick a test in *path*, from the checkout's root.
+
+    *path* is a folder or a test module.
+
+    True whenever the table does not settle it, so an expression this reader
+    cannot follow costs time and never a test.
+    """
+    if not _PLAIN.fullmatch(expression):
+        return True
+    try:
+        tree = ast.parse(expression.strip(), mode="eval")
+    except SyntaxError:
+        return True
+    absent = frozenset(marker for marker in MARKER_FOLDERS if not could_hold(path, marker))
+    return _value(tree.body, absent) is not False
+
+
+def misplaced(path: PurePosixPath, markers: "Iterable[str]") -> "list[str]":
+    """The markers among *markers* whose folders do not hold the test module *path*."""
+    return sorted(
+        marker
+        for marker in MARKER_FOLDERS.keys() & set(markers)
+        if not any(path.is_relative_to(home) for home in MARKER_FOLDERS[marker])
+    )

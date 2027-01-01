@@ -66,6 +66,16 @@ full list, from `pyproject.toml`:
 | `release_proof` | The bed proof of a fix, run by its own lease-taking target and by nothing else: excluded from every default lane, tip and soak, and run once in every release (`make release-campaign`). Today, the #386 console-release arms (`make console-release-bed`). |
 | `no_bundle_page` / `no_hygiene_bracket` | Narrow opt-outs for two specific autouse guards (a browser test that renders no bundle; a chaos test that manages its own hygiene bracket) |
 
+A run that names a marker and no folder does not read the whole suite first.
+`MARKER_FOLDERS` in `tests/_fixtures/marker_folders.py` names the folders that
+can hold the tests of the lab, conformance, BusyBox and kmodcov markers, and
+pytest skips every folder in which the marker expression can match nothing. It
+reads a folder whenever the table does not settle the question. A test marked
+outside its folders would run in no lane, so a run that collects one stops and
+names it. Give a new marker with a lane of its own a row there; without one,
+every worker of that lane reads all tests before its first one starts. A marker
+that moves into a new folder needs that folder in its row.
+
 Reading any test, then, is two lookups: which directory is it under (its
 realism level), and which markers does it declare or inherit (what it
 actually needs to run). Together those two answers are exactly what every
