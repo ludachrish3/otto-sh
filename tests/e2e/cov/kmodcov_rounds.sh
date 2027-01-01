@@ -107,6 +107,13 @@ take_sample() {
     echo "sample-ready $1" >> "$OUT/progress"
     until [ -e "$OUT/go-$1" ]; do sleep 1; done
     settled=$(settled_memory) || return 1
+    {
+        echo "PROBE-BEGIN $1"
+        cat /proc/meminfo
+        [ ! -e /proc/slabinfo ] || cat /proc/slabinfo
+        grep -E "^nr_" /proc/vmstat
+        echo "PROBE-END $1"
+    } > /dev/ttyS0 2>&1
     echo "mem $1 $settled" >> "$OUT/progress"
 }
 
@@ -155,7 +162,7 @@ while [ "$n" -le "$ROUNDS" ]; do
         echo "stopped $n $STEP" >> "$OUT/progress"
         exit 1
     fi
-    if [ -n "$SAMPLE" ] && { [ "$n" = "$SAMPLE" ] || [ "$n" = "$ROUNDS" ]; }; then
+    if [ -n "$SAMPLE" ] && { [ "$n" = 50 ] || [ "$n" = 150 ] || [ "$n" = "$ROUNDS" ]; }; then
         take_sample "$n" || {
             echo "stopped $n sample" >> "$OUT/progress"
             exit 1

@@ -1,0 +1,58 @@
+# THROWAWAY measurement for the kernel-coverage nightly job. Never merged.
+name: kmodcov samples probe
+on:
+  push:
+    branches: [kmodcov-leakprobe-1972]
+permissions:
+  contents: read
+concurrency:
+  group: kmodcov-samples
+  cancel-in-progress: true
+jobs:
+  lanes:
+    strategy:
+      fail-fast: false
+      matrix:
+        g: [kg313-64]
+        compiler: [clang21, gcc]
+        copy: [1, 2, 3, 4, 5, 6]
+        exclude:
+          - {compiler: clang21, copy: 6}
+          - {compiler: gcc, copy: 6}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      OTTO_KMODCOV_BINFMT_CHECK: /dev/null
+      OTTO_KMODCOV_KERNELS_DIR: /home/vagrant/build/kmodcov-kernels
+      OTTO_KMODCOV_STAGE_TREES: "0"
+      OTTO_KMODCOV_ROUNDS: "240"
+      OTTO_KMODCOV_LANE_GUESTS: ${{ matrix.g }}
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: astral-sh/setup-uv@v10.4.2
+        with:
+          enable-cache: false
+      - name: The machine
+        run: nproc; free -m; df -h /; lscpu | grep -iE 'model name|hypervisor'
+      - run: scripts/ci_apt_install.sh --no-install-recommends qemu-system-x86 openssh-server libxml2
+      - run: uv sync --quiet
+      - run: scripts/kmodcov_runner_as_test1.sh ${{ matrix.g }}
+      - name: The build trees and the era images
+        run: |
+          for g in ${{ matrix.g }}; do
+            tree=$(uv run python -c "from tests._fixtures.kmodcov_guests import tree_id; print(tree_id('$g'))")
+            time scripts/provision_kmodcov_kernels.sh "$tree"
+          done
+      - name: A control and two boots of 240 rounds, read at 50, 150 and 240
+        run: |
+          sed -i 's#{guest_id}/gcc"#{guest_id}/${{ matrix.compiler }}"#' tests/e2e/cov/_kmodcov_lane_boot.py
+          grep -n 'c = cell(f"{guest_id}/${{ matrix.compiler }}")' tests/e2e/cov/_kmodcov_lane_boot.py
+          uv run pytest tests/e2e/cov/test_kmodcov_stability_e2e.py -m "kmodcov and kmodcov_stability" -n0 --randomly-dont-reorganize --no-cov --durations=0 --junitxml=reports/junit/stability.xml
+      - if: always()
+        run: sudo cp -r /var/log/kmodcov-guests reports/serial || true; sudo chown -R "$(id -un)" reports || true
+      - if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: samples-${{ matrix.g }}-${{ matrix.compiler }}-${{ matrix.copy }}
+          path: reports
+          retention-days: 7
