@@ -306,6 +306,8 @@ from tests._fixtures._transport_leaks import (
 from tests._fixtures.active_context import active_context  # noqa: F401 — read from here by the unit tests
 from tests._fixtures.bed_parts_hooks import make_hooks as make_bed_parts_hooks
 from tests._fixtures.logger_state import preserved_logger_state
+from tests._fixtures.marker_folders_hooks import make_hooks as make_marker_folders_hooks
+from tests._fixtures.marker_folders_hooks import rules_out
 from tests._fixtures.remote_names import remote_name  # noqa: F401 — read from here by the host tests
 from tests._fixtures.run_state import preserved_run_state
 
@@ -366,8 +368,13 @@ def pytest_configure(config):  # type: ignore[no-untyped-def]
 
 
 def pytest_ignore_collect(collection_path: Path, config: pytest.Config) -> bool | None:
-    """Do not collect a doctest-free ``conftest.py`` as a doctest module.
+    """Skip a folder the marker expression rules out, and a doctest-free ``conftest.py``.
 
+    The folder: :func:`tests._fixtures.marker_folders_hooks.rules_out`. A lane that
+    wants only the tests of some folders does not read the others, which is
+    most of its start-up time.
+
+    The conftest is not collected as a doctest module.
     ``--doctest-modules`` imports every ``conftest.py`` a second time, as a
     ``DoctestModule``, under the bare name ``conftest`` when its directory is
     not a package — and without the ``sys.modules`` delete the plugin loader
@@ -381,6 +388,8 @@ def pytest_ignore_collect(collection_path: Path, config: pytest.Config) -> bool 
     ``tests/unit/test_conftest_doctest_collection.py``.
     """
     if collection_path.name == "conftest.py" and b">>>" not in collection_path.read_bytes():
+        return True
+    if rules_out(config, collection_path):
         return True
     return None
 
@@ -1708,6 +1717,9 @@ pytest_bed_parts_collection, pytest_bed_parts_setup = make_bed_parts_hooks(
     extra_tokens=BUSYBOX_PARAM_TOKENS | frozenset(EMBEDDED_BACKENDS),
     guest_groups=GUEST_XDIST_GROUPS,
 )
+
+# A test outside the folders its marker's lanes read would run in no lane (#2536).
+pytest_marker_folders_collection, pytest_marker_folders_setup = make_marker_folders_hooks()
 
 
 def embedded_param_id(backend_id: str) -> str:
