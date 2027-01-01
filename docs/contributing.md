@@ -3864,13 +3864,16 @@ new behaviour, machine or profile does not do is only listed.
 
 ```text
 Conformance-loss: <behaviour> <number of losses> <digest>: <why this is right>
+Conformance-loss: host <host> <number of losses> <digest>: <why this is right>
 ```
 
 The maintainer reads the lines and the losses in the summary of CI's `lint-python` job, so write
 the reason for someone who did not see the change. The line is a footer: it stands with the other
 trailers, after a blank line, in a commit with a conventional subject (`test: ...`). Under any
 other subject it is not read. A landing has one line for each behaviour, in any of its commits,
-and a squash has to keep it. The digest is over the very losses of the whole landing, so when they
+and a squash has to keep it. A host that no route is measured on any more has one line of its own
+(the second form), for all the routes it had and for no loss of another host. The reason then says
+which hosts keep what it promised. The digest is over the very losses of the whole landing, so when they
 change, the line is stale and the check prints the new one.
 
 ### Declaring a limitation
