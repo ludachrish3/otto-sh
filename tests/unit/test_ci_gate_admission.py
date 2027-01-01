@@ -7,7 +7,10 @@ gated. It runs the head's own code, so it decides only whether CI starts: ``loca
 required status, and the ``local-gate-stamp`` workflow posts it with main's code.
 """
 
+import itertools
 import json
+import re
+import subprocess
 
 import pytest
 import yaml
@@ -441,7 +444,9 @@ def _step_runs(job: dict) -> "list[str]":
 def test_the_budget_scope_job_asks_gate_scope_and_the_delta_s_base_tag_verb_and_names_no_path():
     job = CI["jobs"]["budget-scope"]
     assert job["needs"] == ["gate-admission"]
-    assert set(job["outputs"]) == {"run", "host_record", "tag", "base", "head", "trusted"}
+    assert set(job["outputs"]) == {
+        *("run", "every_python", "host_record", "tag", "base", "head", "trusted")
+    }
     runs = "\n".join(_step_runs(job))
     # gate_scope imports gate_stamp_common, which imports tomli on 3.10, and
     # the delta's base-tag verb reads cliff.toml's release tags through
@@ -454,15 +459,130 @@ def test_the_budget_scope_job_asks_gate_scope_and_the_delta_s_base_tag_verb_and_
     assert "pyproject" not in runs
 
 
+_ENDS, _MIDDLE = "import-budget-delta", "import-budget-delta-interior"
+
+
+def test_the_two_budget_jobs_hold_every_python_once_and_the_first_its_two_ends():
+    """A Python in neither job would be measured by no run, and no run would say so."""
+    supported = (CHECKOUT_ROOT / ".python-versions").read_text().split()
+    ends, middle = (CI["jobs"][name]["strategy"]["matrix"]["python"] for name in (_ENDS, _MIDDLE))
+    assert ends == [supported[0], supported[-1]]
+    assert middle == supported[1:-1]
+
+
+def _runs_when(condition: str, answers: "dict[str, str]", *, cancelled: bool = False) -> bool:
+    """Whether GitHub starts a job with *condition*: each ``needs`` value is taken from *answers*
+    ('' when it is not there, as on GitHub), and a job after one that did not succeed runs only
+    when its condition calls a status function."""
+    asked = re.search(r"\b(always|failure|cancelled|success)\(", condition)
+    results = [value for name, value in answers.items() if name.endswith(".result")]
+    if not asked and (cancelled or any(value != "success" for value in results)):
+        return False
+    text = re.sub(
+        r"needs\.([\w-]+\.(?:outputs\.)?\w+)", lambda m: repr(answers.get(m[1], "")), condition
+    )
+    text = text.replace("!cancelled()", repr(not cancelled)).replace("always()", "True")
+    python = text.replace("&&", "and").replace("||", "or")
+    return bool(eval(python, {"__builtins__": {}}))  # noqa: S307 -- a condition of our own ci.yml
+
+
+_NEEDED = {
+    "gate-admission.result": "success",
+    "gate-admission.outputs.tested_by": "",
+    "budget-scope.result": "success",
+    "budget-scope.outputs.run": "true",
+    "budget-scope.outputs.every_python": "false",
+    f"{_ENDS}.result": "success",
+}
+
+
+@pytest.mark.parametrize(
+    ("changes", "runs"),
+    [
+        ({}, False),
+        ({f"{_ENDS}.result": "failure"}, True),
+        ({"budget-scope.outputs.every_python": "true"}, True),
+        ({"budget-scope.outputs.every_python": "true", f"{_ENDS}.result": "failure"}, True),
+        # not needed at all: the first job is skipped, whatever the other answer is
+        (
+            {
+                "budget-scope.outputs.run": "false",
+                "budget-scope.outputs.every_python": "true",
+                f"{_ENDS}.result": "skipped",
+            },
+            False,
+        ),
+        # main, when the pull request's run tested exactly this code
+        (
+            {
+                "gate-admission.outputs.tested_by": "a run",
+                "budget-scope.result": "skipped",
+                f"{_ENDS}.result": "skipped",
+            },
+            False,
+        ),
+        ({"gate-admission.result": "failure", f"{_ENDS}.result": "failure"}, False),
+        ({"budget-scope.result": "failure", f"{_ENDS}.result": "failure"}, False),
+    ],
+)
+def test_the_middle_pythons_follow_a_red_end_or_a_change_that_needs_every_python(changes, runs):
+    job = CI["jobs"][_MIDDLE]
+    assert job["needs"] == ["gate-admission", "budget-scope", _ENDS]
+    answers = {**_NEEDED, **changes}
+    assert _runs_when(job["if"], answers) is runs
+    assert not _runs_when(job["if"], answers, cancelled=True)
+
+
+@pytest.mark.parametrize(
+    ("event", "yes", "answers"),
+    [
+        ("pull_request", "--budget-eligible", ("true", "false", "false")),
+        ("pull_request", "--budget-every-python", ("false", "true", "false")),
+        ("pull_request", "--host-record-eligible", ("false", "false", "true")),
+        ("push", "--budget-eligible", ("true", "true", "false")),
+        ("push", "--host-record-eligible", ("false", "true", "true")),
+    ],
+)
+def test_each_scope_answer_comes_from_its_own_question_and_a_push_measures_every_python(
+    tmp_path, event, yes, answers
+):
+    """The step is run with a ``uv`` that says yes to the one question *yes*."""
+    job = CI["jobs"]["budget-scope"]
+    [step] = [s for s in job["steps"] if s.get("id") == "scope"]
+    assert step["env"]["EVENT_NAME"] == "${{ github.event_name }}"
+    uv = tmp_path / "uv"
+    uv.write_text(
+        f'#!/bin/sh\ncase " $* " in *" {yes} "*) echo run=true ;; *) echo run=false ;; esac\n'
+    )
+    uv.chmod(0o755)
+    output = tmp_path / "output"
+    env = {
+        "PATH": f"{tmp_path}:/usr/bin:/bin",
+        "GITHUB_OUTPUT": str(output),
+        "EVENT_NAME": event,
+        "BASE": "a",
+        "HEAD": "b",
+    }
+    subprocess.run(["bash", "-e", "-c", step["run"]], env=env, check=True)
+    written = dict(line.split("=", 1) for line in output.read_text().splitlines())
+    names = ("run", "every_python", "host_record")
+    assert tuple(written[name] for name in names) == answers
+    for name in names:
+        assert job["outputs"][name] == f"${{{{ steps.scope.outputs.{name} }}}}"
+
+
 def test_the_budget_legs_run_only_when_the_scope_job_says_so_and_never_fail_fast():
-    job = CI["jobs"]["import-budget-delta"]
-    assert job["needs"] == ["gate-admission", "budget-scope"]
-    assert job["if"] == "needs.budget-scope.outputs.run == 'true'"
-    assert job["strategy"]["fail-fast"] is False
-    assert job["strategy"]["matrix"]["python"] == ["3.10", "3.11", "3.12", "3.13", "3.14"]
-    assert _expand("import-budget-delta", job) == [
-        f"import-budget-delta ({m})" for m in ("3.10", "3.11", "3.12", "3.13", "3.14")
-    ]
+    first = CI["jobs"][_ENDS]
+    assert first["needs"] == ["gate-admission", "budget-scope"]
+    assert first["if"] == "needs.budget-scope.outputs.run == 'true'"
+    for name in (_ENDS, _MIDDLE):
+        job = CI["jobs"][name]
+        assert job["strategy"]["fail-fast"] is False
+        assert _expand(name, job) == [
+            f"import-budget-delta ({m})" for m in job["strategy"]["matrix"]["python"]
+        ]
+        assert job["steps"] == first["steps"], "the same measurement on every Python"
+    job = first
     # A green leg does not show which two commits it compared, that the image version in the
     # cache key was empty, or that a red one would lose its report.
     steps = job["steps"]
@@ -499,18 +619,51 @@ def test_the_budget_legs_run_only_when_the_scope_job_says_so_and_never_fail_fast
     assert upload["with"]["path"] == "reports/budget/"
 
 
-def test_the_budget_certificate_is_required_always_runs_and_accepts_a_skipped_leg():
+_GREEN = {
+    # needed, every Python needed, the two ends, the middle
+    ("false", "false", "skipped", "skipped"),
+    ("false", "true", "skipped", "skipped"),
+    ("true", "false", "success", "skipped"),
+    ("true", "true", "success", "success"),
+}
+
+
+def test_the_budget_certificate_is_green_for_these_results_only():
+    """A skipped required check counts as passing, so the certificate always runs, and an answer
+    that is missing is red: it would otherwise pass for a budget nobody needs."""
     job = CI["jobs"]["import-budget"]
-    assert job["needs"] == ["gate-admission", "budget-scope", "import-budget-delta"]
-    assert job["if"].startswith("always() && ")
-    (step,) = job["steps"]
-    assert step["run"] == (
-        'test "${{ needs.gate-admission.result }}" = success'
-        ' && test "${{ needs.budget-scope.result }}" = success'
-        ' && { test "${{ needs.import-budget-delta.result }}" = success'
-        ' || test "${{ needs.import-budget-delta.result }}" = skipped; }'
-    )
+    assert job["needs"] == ["gate-admission", "budget-scope", _ENDS, _MIDDLE]
+    for name in _NEEDED:
+        for answer in ("", "success", "failure", "skipped", "true", "false"):
+            # only a push whose code was tested skips it; any other answer is judged
+            tested = name == "gate-admission.outputs.tested_by" and bool(answer)
+            for cancelled in (False, True):
+                answers = {**_NEEDED, name: answer}
+                assert _runs_when(job["if"], answers, cancelled=cancelled) is not tested, name
     assert "import-budget" in _required()
-    assert {"budget-scope", "import-budget-delta", "import-budget"} <= set(
-        CI["jobs"]["report-failure"]["needs"]
-    )
+    (step,) = job["steps"]
+    assert step["env"] == {
+        "ADMISSION": "${{ needs.gate-admission.result }}",
+        "SCOPE": "${{ needs.budget-scope.result }}",
+        "NEEDED": "${{ needs.budget-scope.outputs.run }}",
+        "EVERY_PYTHON": "${{ needs.budget-scope.outputs.every_python }}",
+        "ENDS": f"${{{{ needs.{_ENDS}.result }}}}",
+        "MIDDLE": f"${{{{ needs.{_MIDDLE}.result }}}}",
+    }
+
+    def green(admission: str, scope: str, *results: str) -> bool:
+        names = ("NEEDED", "EVERY_PYTHON", "ENDS", "MIDDLE")
+        env = {"ADMISSION": admission, "SCOPE": scope, **dict(zip(names, results, strict=True))}
+        done = subprocess.run(
+            ["bash", "-e", "-c", step["run"]], env=env, capture_output=True, text=True, check=False
+        )
+        assert done.returncode == 0 or done.stderr, "a red certificate says what it saw"
+        return done.returncode == 0
+
+    answers, results = ("true", "false", ""), ("success", "failure", "cancelled", "skipped")
+    for row in itertools.product(answers, answers, results, results):
+        assert green("success", "success", *row) is (row in _GREEN), row
+    for row in _GREEN:
+        for bad in ("failure", "cancelled", "skipped"):
+            assert not green(bad, "success", *row), (bad, row)
+            assert not green("success", bad, *row), (bad, row)

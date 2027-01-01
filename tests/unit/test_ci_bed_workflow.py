@@ -906,6 +906,7 @@ def test_the_range_comes_from_a_git_only_step_that_runs_before_any_project_code(
     assert steps[0].get("uses", "").startswith("actions/checkout")
     scope = steps[ids.index("scope")]
     assert scope["env"] == {
+        "EVENT_NAME": "${{ github.event_name }}",
         "BASE": "${{ steps.range.outputs.base }}",
         "HEAD": "${{ steps.range.outputs.head }}",
     }

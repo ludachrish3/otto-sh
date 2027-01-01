@@ -4067,16 +4067,26 @@ make import-snapshot ONLY=help_project_warm   # rewrite only these surfaces' ent
   2, never with a wrong verdict.
 - **A pull request runs the same delta in CI.** `budget-scope` asks
   `scripts/gate_scope.py --budget-eligible` whether the diff can move the
-  budget (a class that can move a count, or an edit to the approvals file)
+  budget (a class that can move a count, or a change to the approvals file)
   and resolves the base with `import_budget_delta.py base-tag --rev
   <merge-base>`. Only then do the `import-budget-delta (<minor>)` legs run,
-  one per supported Python, each `import_budget_delta.py measure --base-rev
-  <merge-base>` with the base's records cached; each uploads its records as
-  the `budget-<minor>` artifact (the other environment's numbers for a local
-  run). The one required context is `import-budget`, which passes when the
-  legs passed or were skipped. CI runners are x86 and the dev VM is ARM64, so
-  each environment compares the tag with the tip on itself; one approval
-  applies to both.
+  each `import_budget_delta.py measure --base-rev <merge-base>` with the
+  base's records cached; each uploads its records as the `budget-<minor>`
+  artifact (the other environment's numbers for a local run). The oldest and
+  the newest supported Python run first. Those between them run only when one
+  of the two fails, so that you see every result in one run, or when the
+  change touches the approvals file (`--budget-every-python`): an approval
+  can name one Python, and the release judges all of them. Read the results of
+  the others before you rerun a failed job: on a pull request that leaves the
+  approvals file unchanged, they are skipped once the rerun of the first two
+  passes, and growth that only they showed no longer fails the check. A run on
+  `main` that needs the budget measures every Python. Growth on a Python
+  between the two alone can therefore stay unseen until the release; if your
+  change depends on the Python version, run `make budget-delta`, which
+  measures them all. The one required context is `import-budget`: it accepts a
+  skipped leg only when `budget-scope` said that it is not needed. CI runners
+  are x86 and the dev VM is ARM64, so each environment compares the tag with
+  the tip on itself; one approval applies to both.
 - **The measured venv holds otto's runtime dependencies only.** The gating
   test, `--check` and `--update` measure `.venv-budget/<minor>/` of the
   checkout (gitignored), which the harness builds on first use with `uv

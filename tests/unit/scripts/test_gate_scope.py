@@ -3380,8 +3380,44 @@ _EMPTY_SCOPE = gs.classify([], lambda rev, path: None, "a", "b", set())
 def test_budget_eligible_reads_the_classes_and_the_approvals_path(classes, changed, eligible):
     import dataclasses
 
-    scope = dataclasses.replace(_EMPTY_SCOPE, classes=classes, changed_files=changed)
+    scope = dataclasses.replace(_EMPTY_SCOPE, classes=classes, changed_paths=changed)
     assert gs.budget_eligible(scope) is eligible
+
+
+_APPROVALS = "tests/unit/import_budget/approved_growth.json"
+
+
+@pytest.mark.parametrize(
+    ("before", "after", "every"),
+    [
+        ({}, {_APPROVALS: "{}"}, True),
+        ({_APPROVALS: "{}"}, {_APPROVALS: '{"base": "v1"}'}, True),
+        ({_APPROVALS: "{}"}, {_APPROVALS: None}, True),
+        ({_APPROVALS: "{}"}, {_APPROVALS: None, "docs/moved.json": "{}"}, True),
+        ({_APPROVALS: "{}"}, {"src/otto/host/x.py": "x = 1\n"}, False),
+    ],
+    ids=["added", "edited", "deleted", "renamed", "untouched"],
+)
+def test_any_change_to_the_approvals_file_measures_every_python(
+    tmp_path: Path, capsys, monkeypatch, before, after, every
+):
+    """An approval can name one Python and the release judges all of them. A deleted file is in
+    no list of the files that are left, and it takes its approvals with it."""
+    repo = _repo(tmp_path)
+    for files in (before, after):
+        for path, text in files.items():
+            if text is None:
+                (repo / path).unlink()
+            else:
+                (repo / path).parent.mkdir(parents=True, exist_ok=True)
+                (repo / path).write_text(text)
+        _git(repo, "add", "-A")
+        _git(repo, "commit", "-q", "--allow-empty", "-m", "change")
+    span = ["--tip", "HEAD", "--base", "HEAD~1"]
+    assert _main(monkeypatch, repo, "--budget-every-python", *span) == 0
+    assert capsys.readouterr().out == f"run={str(every).lower()}\n"
+    assert _main(monkeypatch, repo, "--budget-eligible", *span) == 0
+    assert capsys.readouterr().out == "run=true\n"
 
 
 def test_the_budget_eligible_flag_prints_run_true_or_false(tmp_path: Path, capsys, monkeypatch):
