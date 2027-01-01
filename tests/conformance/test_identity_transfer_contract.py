@@ -95,6 +95,12 @@ every file was refused (:func:`put_all_refused`, :func:`get_none_fetched`). Not 
 copy left anywhere but the directory asked. Not asked here: a block on a leg, or one for root
 or for a user reached through a proxy.
 
+After every transfer that names another user, by ``user=`` or by a block, one that otto refuses
+too, and after every one of the login's own that does not succeed, the next call, plain and on
+the same host, answers the login (:func:`~tests.conformance._identity.transfer_for`). It is no
+part: a session left another user's fails the item as itself, so no known break of the transfer
+absorbs it.
+
 A console serves one client and carries every transfer on its one session as
 its login, so otto refuses a transfer as any account it authenticates
 (``UnixHost._refuse_console_transfer``): a user with a credential of their
@@ -182,6 +188,7 @@ from tests.conformance._identity import (
     server_refusal,
     stop_unrecovered,
     timed_out_follow_up,
+    transfer_for,
     whoami_command,
     wrong_server_refusals,
 )
@@ -232,7 +239,6 @@ from tests.conformance._transferred import (
     refused_unchanged,
     succeeded,
     token_source,
-    transfer_for,
     transfer_text,
 )
 
@@ -1180,27 +1186,29 @@ def refused_as_known(refused: Refused, subject: Subject, verb: str) -> bool:
 
 
 async def transfer(
-    host: BaseHost, verb: str, source: "Path | list[Path]", dest_dir: Path, subject: Subject
+    host: BaseHost,
+    resolved: ResolvedCell,
+    verb: str,
+    source: "Path | list[Path]",
+    dest_dir: Path,
+    subject: Subject,
 ) -> Got:
     """One ``put`` or ``get`` of *source*, a file or several, into *dest_dir* as *subject*,
     inside its ``as_user()`` block where it has one (:func:`transfer_for`): its result, or the
     error it raised where that is of the class of its owed refusal, or is its known
     :attr:`Subject.defect` (otto refuses ``user=`` over a transfer that signs in for itself
     before a console's own refusal). Any other error is raised as itself."""
-    try:
-        return await transfer_for(
-            host,
-            verb,
-            source,
-            dest_dir,
-            user=subject.user,
-            block=subject.block,
-            refusal=subject.refusal,
-        )
-    except Exception as error:
-        if subject.defect is not None and subject.defect.refusal(verb).matches(error):
-            return error
-        raise
+    return await transfer_for(
+        host,
+        resolved,
+        verb,
+        source,
+        dest_dir,
+        user=subject.user,
+        block=subject.block,
+        refusal=subject.refusal,
+        known=None if subject.defect is None else subject.defect.refusal(verb),
+    )
 
 
 @dataclasses.dataclass(frozen=True)
@@ -1252,7 +1260,7 @@ class Asker:
     async def put(self, subject: Subject, source: "Path | list[Path]", dest: Path) -> Got:
         """A put as *subject*; for one otto may refuse, watched (:meth:`watched_put`)."""
         if subject.defect is None and subject.refusal is None:
-            return await transfer(self.host, PUT, source, dest, subject)
+            return await transfer(self.host, self.resolved, PUT, source, dest, subject)
         return (await self.watched_put(subject, source, dest)).got
 
     async def watched_put(
@@ -1263,7 +1271,7 @@ class Asker:
         have changed nothing there; else the item fails as itself, outside every expected
         failure."""
         before = await place_state(self.setup, self.resolved, dest)
-        got = await transfer(self.host, PUT, source, dest, subject)
+        got = await transfer(self.host, self.resolved, PUT, source, dest, subject)
         after = await place_state(self.setup, self.resolved, dest)
         if isinstance(got, BaseException):
             assert after == before, (
@@ -1276,7 +1284,7 @@ class Asker:
         """A get as *subject*. One otto refuses must have left *dest*, the local directory,
         as it was; else the item fails as itself."""
         before = local_entries(dest)
-        got = await transfer(self.host, GET, source, dest, subject)
+        got = await transfer(self.host, self.resolved, GET, source, dest, subject)
         if isinstance(got, BaseException):
             after = local_entries(dest)
             assert after == before, (
@@ -1411,12 +1419,13 @@ class Asker:
 
         async def ask_verb(verb: str, source: Path, dest: Path) -> Got:
             async def call() -> Got:
-                return await transfer(self.host, verb, source, dest, subject)
+                return await transfer(self.host, self.resolved, verb, source, dest, subject)
 
             if not isinstance(subject.refusal, ServerRefusal):
                 return await call()
-            then[verb] = await after_refusal(self.host, self.resolved, call)
-            stop_unrecovered(self.host, then[verb], self.label, f"a {verb} as {subject.whose}")
+            what = f"a {verb} as {subject.whose}"
+            then[verb] = await after_refusal(self.host, self.resolved, call, what)
+            stop_unrecovered(self.host, then[verb], self.label, what)
             return then[verb].got
 
         async with (

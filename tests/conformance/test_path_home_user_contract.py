@@ -70,10 +70,13 @@ of those parts fails them under another name.
 The host must have no ``default_dest_dir`` (unset, or ``.``, the home itself): with one, a
 relative destination is owed under it, so the item refuses to start.
 
-Homes are read once per item, a cell's login's as its shell names it and every other, a
-leg's login's too, from the account database; a leg is the same host, so its accounts are the
-cell's. Every
-fixture step runs through the setup road of the cell or the leg
+After every transfer that names another user, by either road, and every one that does not
+succeed, the next call answers the login, outside every part
+(:func:`~tests.conformance._identity.transfer_for`).
+
+Homes are read once per item, a cell's login's as the judged host's own shell names it and
+every other, a leg's login's too, from the account database; a leg is the same host, so its
+accounts are the cell's. Every other fixture step runs through the setup road of the cell or the leg
 (``tests/conformance/_owned_files.py``), outside ``as_user()`` and outside every part; no
 fixture call passes ``user=``.
 
@@ -127,6 +130,7 @@ from tests.conformance._identity import (
     refused_on_console,
     role_of,
     root_target,
+    transfer_for,
 )
 from tests.conformance._options import (
     AS_USER_ROAD,
@@ -146,16 +150,21 @@ from tests.conformance._owned_files import (
     FoundName,
     OwnedFile,
     OwnedFileError,
+    Unrecovered,
+    UnrecoveredError,
     file_bytes,
     file_state,
     found_names,
     holds_exactly,
     left_as_placed,
+    name_what_is_left,
     owned_file,
+    placed_label,
     present,
     remove_empty_dir,
     remove_found,
     setup_host,
+    unrecovered,
 )
 from tests.conformance._parts import (
     KnownFailure,
@@ -182,7 +191,6 @@ from tests.conformance._transferred import (
     not_transferred,
     succeeded,
     token_source,
-    transfer_for,
     transfer_text,
 )
 
@@ -413,8 +421,12 @@ class Homes:
     """The accounts whose home does not exist."""
 
 
-async def read_homes(setup: BaseHost, resolved: ResolvedCell) -> Homes:
+async def read_homes(host: BaseHost, setup: BaseHost, resolved: ResolvedCell) -> Homes:
     """The homes of the login and of every account *resolved* declares, and which do not exist.
+
+    A cell's login's is asked of *host*, the judged one: a relative path is taken from the home
+    its own shell has, and another connection's shell may name another. Every other is the
+    account database's, read through *setup*, and so is which of them exist.
 
     Raises:
         OwnedFileError: an account asked, or one a wrong road would take a path from, is
@@ -424,12 +436,16 @@ async def read_homes(setup: BaseHost, resolved: ResolvedCell) -> Homes:
             or an account declared as a login the server refuses is not on the host
             (:func:`~tests.conformance._identity.prove_accounts`).
     """
-    label, login = cell_label(resolved), resolved.login
+    label, placed, login = cell_label(resolved), placed_label(resolved), resolved.login
     assert login is not None
     await prove_accounts(setup, resolved)
     leg = is_leg(resolved)
     # A leg's setup road is another account's shell, so its login's home is the database's.
-    of = {login: await login_home(setup, resolved, label=label, user=login if leg else None)}
+    of = {
+        login: await login_home(setup, resolved, label=label, user=login)
+        if leg
+        else await login_home(host, resolved, label=label)
+    }
     others = [target.user for target in resolved.targets]
     if leg:
         # Not every leg reaches root, whose home the cell's own items search.
@@ -439,7 +455,7 @@ async def read_homes(setup: BaseHost, resolved: ResolvedCell) -> Homes:
             of[user] = await login_home(setup, resolved, label=label, user=user)
     missing = {user for user, home in of.items() if not await present(setup, resolved, home)}
     if login in missing:
-        raise OwnedFileError(f"{label}: the login's home {of[login]} does not exist")
+        raise OwnedFileError(f"{placed}: the login's home {of[login]} does not exist")
     for named in [*asked(resolved), *_blocks_refused(resolved)]:
         unread = [account for account in (named.user, named.instead) if account not in of]
         if unread:
@@ -449,12 +465,12 @@ async def read_homes(setup: BaseHost, resolved: ResolvedCell) -> Homes:
             )
         if named.instead in missing:
             raise OwnedFileError(
-                f"{label}: {named.instead!r}'s home {of[named.instead]} does not exist, so no "
+                f"{placed}: {named.instead!r}'s home {of[named.instead]} does not exist, so no "
                 f"file there tells a wrong road of {named.prefix}"
             )
         if named.user in missing and named.reached_by != PROXY:
             raise OwnedFileError(
-                f"{label}: {named.user!r}'s home {of[named.user]} does not exist, and no result "
+                f"{placed}: {named.user!r}'s home {of[named.user]} does not exist, and no result "
                 f"is measured for a user reached by {named.reached_by} without one"
             )
     return Homes(login, of, frozenset(missing))
@@ -584,7 +600,7 @@ class Sender:
         taken = await self._find(names)
         if taken:
             raise OwnedFileError(
-                f"{cell_label(self.resolved)}: {[str(one.path) for one in taken]} already there"
+                f"{placed_label(self.resolved)}: {[str(one.path) for one in taken]} already there"
             )
 
     async def _at_tildes(self) -> "list[FoundName]":
@@ -601,7 +617,7 @@ class Sender:
         taken = [str(one.path) for one in await self._at_tildes()]
         if taken:
             raise OwnedFileError(
-                f"{cell_label(self.resolved)}: {taken} already there, where a put by an "
+                f"{placed_label(self.resolved)}: {taken} already there, where a put by an "
                 f"unexpanded ~ would write; remove it by hand"
             )
 
@@ -622,9 +638,20 @@ class Sender:
         """Removes what is at every armed name, but for the files placed for a get, then
         searches once more; why anything is still there, empty where nothing is. A name
         that cannot be searched for is reported and the others are still swept. What the
-        item left named ``~`` goes too (:meth:`_sweep_tildes`). Never raises."""
+        item left named ``~`` goes too (:meth:`_sweep_tildes`). Never raises.
+
+        Nothing is sent where the host it would search through is the judged one and its session
+        could not be left as found (:func:`~tests.conformance._owned_files.unrecovered`): what
+        may be left, and where, is then the answer."""
         if not self.armed:
             return []
+        if unrecovered(self.setup) is not None:
+            unsearched = (
+                f"{[*self.armed]} may be left in any of {[str(one) for one in self.places]} or "
+                f"below {STAGING}: nothing was searched for through a session that was not left "
+                f"as found"
+            )
+            return [unsearched]
         left: "list[str]" = []
         for name, placed in self.armed.items():
             found = await self._found_or_why([name], left)
@@ -660,6 +687,7 @@ class Sender:
 
         return await transfer_for(
             self.host,
+            self.resolved,
             verb,
             source,
             dest,
@@ -917,14 +945,21 @@ async def ask_all(
     breaks: "frozenset[str]",
 ) -> "list[str]":
     """Every part of each user of *asked_here* with the names it is asked by, through one
-    host, which is swept whatever came of them; what the sweep could not remove."""
+    host, which is swept whatever came of them; what the sweep could not remove, which the
+    error that stops the item names too where the session could not be left as found
+    (:func:`~tests.conformance._owned_files.name_what_is_left`)."""
+    stopped: "Unrecovered | None" = None
     try:
         for named, names in asked_here:
             await ask(sender, named, names, parts, breaks)
+    except UnrecoveredError as stop:
+        stopped = stop.state
+        raise
     finally:
         left = await sender.sweep()
         if left:
             _LOG.error("%s: the item left %s", cell_label(sender.resolved), "; ".join(left))
+            name_what_is_left(sender.setup, stopped, left)
     return left
 
 
@@ -963,7 +998,7 @@ async def ask_item(
     breaks = frozenset() if declared is None else declared.raises.parts
     async with opened(resolved) as (host, setup):
         refuse_default_dest_dir(host, label)
-        homes = await read_homes(setup, resolved)
+        homes = await read_homes(host, setup, resolved)
         sender = Sender(host, resolved, setup, homes, scratch, work)
         await sender.refuse_taken([name for pair in names.values() for name in pair])
         if any(named.tilde for named in users):
@@ -1022,7 +1057,7 @@ async def control_item(
     """THE BODY of a control, for an item asking *users*."""
     label, token = cell_label(resolved), run_token()
     async with opened(resolved) as (host, setup):
-        homes = await read_homes(setup, resolved)
+        homes = await read_homes(host, setup, resolved)
         sender = Sender(host, resolved, setup, homes, scratch, work)
         named = control_case(users, homes.missing)
         if named is None:

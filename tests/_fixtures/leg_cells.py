@@ -66,6 +66,7 @@ def modelled_leg(
         ),
         open_setup_host=base.open_host,
         setup_login=base.login,
+        setup_term=base.cell.term,
         # *base*'s route is not this leg's, and there is no entry to read this one's from.
         route_facts=None,
     )

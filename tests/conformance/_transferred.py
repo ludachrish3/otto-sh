@@ -1,13 +1,13 @@
 """What a transfer gave back, read the one way the transfer contracts read it.
 
-Shared by the transfer identity contract and the put placement contract: the one call a
-fixture makes of ``put`` or ``get``, the local file it sends, whether it answered success
-or failure, everything it said, the failed result a control offers, and the local
-directory every item and control writes into.
+Shared by the transfer identity contract and the put placement contract: the one call made of
+``put`` or ``get`` (by ``transfer_for`` in ``_identity.py`` alone), the local file it sends,
+whether it answered success or failure, everything it said, the failed result a control
+offers, and the local directory every item and control writes into.
 """
 
 import shutil
-from collections.abc import Callable, Iterable, Iterator
+from collections.abc import Iterable, Iterator
 from pathlib import Path
 from typing import Any
 
@@ -15,7 +15,7 @@ from otto.host.host import BaseHost
 from otto.result import Result, Status
 from tests.conformance._file_results import Got, entry_of, failed, keyed_by
 from tests.conformance._halves import fresh_dir, local_source
-from tests.conformance._options import Refusal, caught_refusal, described, fresh_token
+from tests.conformance._options import described, fresh_token
 from tests.conformance._owned_files import file_bytes
 
 
@@ -40,39 +40,6 @@ async def transfer_call(
     if not isinstance(got, Result):
         raise TypeError(f"{verb} returned {type(got).__name__}, which is no Result: {got}")
     return got
-
-
-async def transfer_for(
-    host: BaseHost,
-    verb: str,
-    source: "Path | list[Path]",
-    dest_dir: Path,
-    *,
-    user: "str | None" = None,
-    block: "str | None" = None,
-    refusal: "Refusal | None" = None,
-    making: "Callable[[], None]" = lambda: None,
-) -> Got:
-    """:func:`transfer_call` naming *user*, inside ``as_user()`` for *block* where one is
-    given: its result, or the error it raised where that is of the class *refusal* names
-    (:func:`~tests.conformance._options.caught_refusal`): THE ONE SEQUENCE of a transfer that
-    may owe a refusal.
-
-    Any other error is raised as itself, and so is one of entering or leaving the block.
-    *making* is called as the transfer is made: a block that is not entered makes none. Only
-    these are inside the block, since a fixture's own steps may run on this very host."""
-
-    async def made() -> Got:
-        making()
-        try:
-            return await transfer_call(host, verb, source, dest_dir, user)
-        except Exception as error:  # noqa: BLE001 - caught_refusal raises what is not owed
-            return caught_refusal(error, refusal)
-
-    if block is None:
-        return await made()
-    async with host.as_user(user=block):
-        return await made()
 
 
 def token_source(work: Path, name: str, token: str) -> Path:

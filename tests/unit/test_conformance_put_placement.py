@@ -26,6 +26,7 @@ from otto.result import CommandResult, Result, Results
 from otto.utils import Status
 from tests._fixtures import witness_shell
 from tests._fixtures.profiles import Cell
+from tests._fixtures.stranded_device import OWN_ROAD, stranded_by
 from tests.conformance import _file_results, _transferred
 from tests.conformance import test_put_placement_contract as contract
 from tests.conformance._mints import watch_mints
@@ -33,6 +34,7 @@ from tests.conformance._owned_files import (
     DIR_LISTING_TEMPLATE,
     LISTED,
     OwnedFileError,
+    UnrecoveredError,
     listed_names,
 )
 from tests.conformance._parts import PartsFailed
@@ -139,7 +141,12 @@ class Device:
     # --- the fixture's commands --------------------------------------------
 
     async def run(self, command: str, **kwargs) -> Results:
-        output, retcode = self._answer(command, bool(kwargs.get("sudo")))
+        elevated = bool(kwargs.get("sudo"))
+        output, retcode = (
+            (ROOT_LOGIN if elevated else self.login, 0)
+            if command == POSIX.whoami_command
+            else self._answer(command, elevated)
+        )
         result = CommandResult(
             status=Status.Success if retcode == 0 else Status.Failed,
             output=output,
@@ -483,6 +490,57 @@ def test_a_place_read_that_cannot_be_accounted_for_is_refused():
 @pytest.mark.asyncio
 async def test_the_item_passes_on_each_honest_device(name, build, tmp_path):
     await _item(build(), tmp_path)
+
+
+@pytest.mark.asyncio
+async def test_a_put_that_leaves_the_session_another_user_s_fails_the_item(tmp_path):
+    """Nothing but a plain call on the judged session shows it; it is no part's failure."""
+    device = stranded_by(Device, "user", "put")()
+    with pytest.raises(AssertionError, match="naming no user after a put") as failed:
+        await _item(_cell(device), tmp_path)
+    assert not isinstance(failed.value, PartsFailed)
+    assert (device.closes, device.stays) == (1, None)
+
+
+@pytest.mark.parametrize("recovers", [True, False])
+@pytest.mark.asyncio
+async def test_a_refused_put_onto_a_running_program_that_strands_the_session_fails_the_item(
+    recovers, tmp_path
+):
+    """The login's own put, refused as its row says. Where the recovery fails too, nothing more
+    goes through that session, and the error names the program's process, left running."""
+    device = stranded_by(Device, OWN_ROAD, "put")()
+    sent: "list[str]" = []
+    honest, close = device.run, device.close
+
+    async def run(command, **kwargs):
+        if device.closes:
+            sent.append(command)
+        return await honest(command, **kwargs)
+
+    async def closing():
+        await close()
+        if not recovers:
+            raise ConnectionError("closing the host failed")
+
+    device.run, device.close = run, closing
+    opens: "list[int]" = []
+
+    @contextlib.asynccontextmanager
+    async def once():
+        opens.append(1)
+        if len(opens) > 1:
+            raise ConnectionError("no second connection")
+        yield device
+
+    resolved = _cell(device, open_host=once)
+    with pytest.raises(AssertionError, match="after a put naming no user") as failed:
+        await _item(resolved, tmp_path)
+    assert not isinstance(failed.value, PartsFailed)
+    assert isinstance(failed.value, UnrecoveredError) is not recovers
+    assert any(device.running.values()) is not recovers
+    assert ("its process may still run" in str(failed.value)) is not recovers
+    assert (sent == []) is not recovers
 
 
 @pytest.mark.parametrize("busybox", [False, True], ids=["gnu-nc", "busybox-nc"])

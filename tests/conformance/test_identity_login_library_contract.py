@@ -114,15 +114,14 @@ from tests.conformance._sample import cell_label
 # the kill's two waits of controlling_pty.py's _REAP_TIMEOUT, 5 s each, and a 2 s final read,
 # 82 s). That is 323.5 s, for the item's one login.
 #
-# The account check before them: the host and its setup road opened, each behind its
-# connection probe (60 s, tests/conformance/_bed.py), 120 s; the setup road's who-am-I and one
-# read of the account database, each within the 30 s command timeout, 60 s: 180 s. No file is
-# placed and no console line is reset.
+# The account check before them: the setup host opened, behind its connection probe (60 s,
+# tests/conformance/_bed.py); its who-am-I and one read of the account database, each within
+# the 30 s command timeout, 60 s: 120 s. No file is placed and no console line is reset.
 #
-# 503.5 s in all; the mark leaves a tenth over it for what no bound covers (closing the hosts,
+# 443.5 s in all; the mark leaves a tenth over it for what no bound covers (closing the hosts,
 # starting the children). A login that is refused ends at once and a healthy one in seconds,
 # so the mark is the arithmetic, not the run.
-pytestmark = [pytest.mark.asyncio, pytest.mark.conformance, pytest.mark.timeout(560)]
+pytestmark = [pytest.mark.asyncio, pytest.mark.conformance, pytest.mark.timeout(490)]
 
 PATH, OPENS = "path", "opens"
 """The kinds of part only this contract judges a login in, beside the shared ``IS_USER``,
