@@ -1054,7 +1054,9 @@ def up(
                 else None
             )
             if fetched is None:
+                started = time.monotonic()
                 shell.run(build_command(target, mounted if target.firmware else None))
+                deadline += time.monotonic() - started  # the limit is for fetching alone
             made[target.name] = fetched or image_tag(target)
     for module in MODULES:
         shell.run(["modprobe", module], privileged=True)
