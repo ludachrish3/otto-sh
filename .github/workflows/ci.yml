@@ -1074,7 +1074,11 @@ jobs:
           fetch-depth: 0
           fetch-tags: true
       # The one place the range of the change is decided. It uses git alone: no uv, no Python
-      # and no script of the checkout runs before it has written its two outputs.
+      # and no script of the checkout runs before it has written its outputs. The workspace
+      # stays at `github.sha`, the commit this file comes from: on a pull request the merge with
+      # main. The scripts of the next step then know every option this file passes them, which
+      # the head's own copies need not on a branch older than an option (#2520). They read the
+      # range from git, by the revisions they are given.
       - name: The range of the change
         id: range
         env:
@@ -1090,14 +1094,12 @@ jobs:
           else
             HEAD="$EVENT_SHA"
           fi
-          git checkout -q --detach "$HEAD"
           if [ "$EVENT_NAME" = "pull_request" ]; then
             BASE="$(git merge-base "$PR_BASE" "$HEAD")"
             # The main commit this run was merged with: the first parent of the merge commit
-            # GitHub made for it (`github.sha`, the commit the checkout above holds; the object
-            # stays whatever HEAD does, and no step runs between), which is also the main
-            # commit of the tree bed.yml's own run checks out. `base.sha` can be older than
-            # main. Anything but a merge of the head is refused.
+            # GitHub made for it (`github.sha`, the commit the checkout above holds), which is
+            # also the main commit of the tree bed.yml's own run checks out. `base.sha` can be
+            # older than main. Anything but a merge of the head is refused.
             [ "$(git rev-parse --verify -q "$EVENT_SHA^2")" = "$PR_HEAD" ] || { echo "github.sha $EVENT_SHA is not a merge whose second parent is the head $PR_HEAD: the main commit of the run is unknown" >&2; exit 1; }
             TRUSTED="$(git rev-parse --verify "$EVENT_SHA^1")"
           elif [ "$EVENT_BEFORE" != "0000000000000000000000000000000000000000" ]; then
