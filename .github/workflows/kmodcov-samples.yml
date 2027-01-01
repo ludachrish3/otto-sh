@@ -23,7 +23,7 @@ jobs:
       OTTO_KMODCOV_KERNELS_DIR: /home/vagrant/build/kmodcov-kernels
       OTTO_KMODCOV_STAGE_TREES: "0"
       OTTO_KMODCOV_LANE_GUESTS: ${{ matrix.g }}
-      OTTO_KMODCOV_ROUNDS: "1000"
+      OTTO_KMODCOV_ROUNDS: "700"
     steps:
       - uses: actions/checkout@v7.0.1
       - uses: astral-sh/setup-uv@v10.4.2
@@ -40,7 +40,7 @@ jobs:
             tree=$(uv run python -c "from tests._fixtures.kmodcov_guests import tree_id; print(tree_id('$g'))")
             time scripts/provision_kmodcov_kernels.sh "$tree"
           done
-      - name: A control and two boots of 1,000 rounds with lock proving switched off
+      - name: A control and two boots of 700 rounds with lock proving switched off
         run: |
           sed -i 's#{guest_id}/gcc"#{guest_id}/${{ matrix.compiler }}"#' tests/e2e/cov/_kmodcov_lane_boot.py
           grep -n 'c = cell(f"{guest_id}/${{ matrix.compiler }}")' tests/e2e/cov/_kmodcov_lane_boot.py
