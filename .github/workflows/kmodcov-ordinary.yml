@@ -1,0 +1,61 @@
+# THROWAWAY measurement for the kernel-coverage nightly job. Never merged.
+name: kmodcov ordinary probe
+on:
+  push:
+    branches: [kmodcov-leakprobe-1972]
+permissions:
+  contents: read
+concurrency:
+  group: kmodcov-ordinary
+  cancel-in-progress: true
+jobs:
+  lanes:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {k: kg2616-32, guests: "kg2616-32 kg2616-32-plain"}
+          - {k: kg2616-64, guests: "kg2616-64 kg2616-64-plain"}
+          - {k: kg2625-32, guests: "kg2625-32 kg2625-32-plain"}
+          - {k: kg2625-64, guests: "kg2625-64 kg2625-64-plain"}
+          - {k: kg2632-64, guests: "kg2632-64 kg2632-64-plain"}
+          - {k: kg313-64, guests: "kg313-64 kg313-64-plain kg313-64-gcov"}
+          - {k: kg44-64, guests: "kg44-64 kg44-64-plain kg44-64-gcov"}
+          - {k: kg54-64, guests: "kg54-64 kg54-64-plain kg54-64-gcov"}
+          - {k: kg515-32, guests: "kg515-32 kg515-32-plain kg515-32-gcov"}
+          - {k: kg515-64, guests: "kg515-64 kg515-64-plain kg515-64-gcov"}
+          - {k: kg617-64, guests: "kg617-64 kg617-64-plain kg617-64-gcov"}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 300
+    env:
+      OTTO_KMODCOV_BINFMT_CHECK: /dev/null
+      OTTO_KMODCOV_KERNELS_DIR: /home/vagrant/build/kmodcov-kernels
+      OTTO_KMODCOV_STAGE_TREES: "0"
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: astral-sh/setup-uv@v10.4.2
+        with:
+          enable-cache: false
+      - name: The machine
+        run: nproc; free -m; df -h /; lscpu | grep -iE 'model name|hypervisor'
+      - run: scripts/ci_apt_install.sh --no-install-recommends qemu-system-x86 openssh-server libxml2
+      - run: uv sync --quiet
+      - run: scripts/kmodcov_runner_as_test1.sh ${{ matrix.guests }}
+      - name: The build trees and the era images
+        run: |
+          for g in ${{ matrix.guests }}; do
+            tree=$(uv run python -c "from tests._fixtures.kmodcov_guests import tree_id; print(tree_id('$g'))")
+            time scripts/provision_kmodcov_kernels.sh "$tree"
+          done
+      - name: The ordinary tests of this kernel
+        run: |
+          df -h /
+          uv run pytest tests/e2e/cov/test_kmodcov_conformance_e2e.py tests/e2e/cov/test_kmodcov_versions_e2e.py tests/e2e/cov/test_kmodcov_methods_e2e.py tests/e2e/cov/test_kmodcov_debug_round_trip_e2e.py tests/e2e/cov/test_kmodcov_guest_access_e2e.py -m kmodcov -k '${{ matrix.k }}' -n0 --no-cov --durations=0 --junitxml=reports/junit/ordinary.xml
+      - if: always()
+        run: sudo cp -r /var/log/kmodcov-guests reports/serial || true; sudo chown -R "$(id -un)" reports || true
+      - if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: ordinary-${{ matrix.k }}
+          path: reports
+          retention-days: 7
