@@ -1,22 +1,23 @@
 # THROWAWAY measurement for the kernel-coverage nightly job. Never merged.
-name: kmodcov memory probe
+name: kmodcov causes probe
 on:
   push:
     branches: [kmodcov-leakprobe-1972]
 permissions:
   contents: read
 concurrency:
-  group: kmodcov-memprobe
+  group: kmodcov-causes
   cancel-in-progress: true
 jobs:
   lanes:
     strategy:
       fail-fast: false
-      max-parallel: 8
       matrix:
-        guest: [kg617-64-plain, kg2616-64]
-        rounds: ["300", "1200"]
-        compiler: [gcc, clang21]
+        include:
+          - {guest: kg2632-64, lane: chaos, rounds: "300", compiler: gcc}
+          - {guest: kg2632-64, lane: stability, rounds: "300", compiler: gcc}
+          - {guest: kg2616-64, lane: stability, rounds: "600", compiler: gcc}
+          - {guest: kg2616-32, lane: stability, rounds: "600", compiler: gcc}
     runs-on: ubuntu-24.04
     timeout-minutes: 300
     env:
@@ -41,14 +42,14 @@ jobs:
           tree=$(uv run python -c "from tests._fixtures.kmodcov_guests import tree_id; print(tree_id('${{ matrix.guest }}'))")
           time scripts/provision_kmodcov_kernels.sh "$tree"
       - name: The compiler under test
-        run: sed -i 's#{guest_id}/gcc"#{guest_id}/${{ matrix.compiler }}"#' tests/e2e/cov/_kmodcov_lane_boot.py && sed -i 's/^BOOTS = 2/BOOTS = 6/' tests/e2e/cov/_kmodcov_lanes.py && grep -n '^BOOTS = 6' tests/e2e/cov/_kmodcov_lanes.py && grep -n 'c = cell' tests/e2e/cov/_kmodcov_lane_boot.py
-      - name: Stability
-        run: uv run pytest tests/e2e/cov/test_kmodcov_stability_e2e.py -m "kmodcov and kmodcov_stability" -n0 --randomly-dont-reorganize --no-cov --durations=0 --junitxml=reports/junit/stability.xml
+        run: sed -i 's#{guest_id}/gcc"#{guest_id}/${{ matrix.compiler }}"#' tests/e2e/cov/_kmodcov_lane_boot.py && grep -n 'c = cell' tests/e2e/cov/_kmodcov_lane_boot.py
+      - name: The lane
+        run: uv run pytest tests/e2e/cov/test_kmodcov_${{ matrix.lane }}_e2e.py -m "kmodcov and kmodcov_${{ matrix.lane }}" -n0 --randomly-dont-reorganize --no-cov --durations=0 --junitxml=reports/junit/${{ matrix.lane }}.xml
       - if: always()
         run: sudo cp -r /var/log/kmodcov-guests reports/serial || true; sudo chown -R "$(id -un)" reports || true
       - if: always()
         uses: actions/upload-artifact@v7
         with:
-          name: mem-${{ matrix.guest }}-${{ matrix.compiler }}-${{ matrix.rounds }}
+          name: causes-${{ matrix.guest }}-${{ matrix.lane }}
           path: reports
           retention-days: 7

@@ -3,6 +3,7 @@
 import asyncio
 import contextlib
 import dataclasses
+import json
 import re
 import shutil
 from collections.abc import Iterator
@@ -204,6 +205,30 @@ async def lock_prover_starts_on(boot: LaneBoot, guest: Guest) -> None:
     assert rc == 0, f"rmmod {LIB}: {said!r}"
 
 
+async def _compare_waits(boot: LaneBoot, guest: Guest) -> None:
+    """Throwaway: who waits between two scans, and is the object gone later."""
+    knob = "/sys/kernel/debug/kmemleak"
+    await guest.ok("mount -t debugfs none /sys/kernel/debug")
+    with (boot.out_dir / "leak-waits.jsonl").open("a") as fh:
+        for series in range(1, 11):
+            for waits in ("guest", "host"):
+                await guest.ok(f"echo clear > {knob}")
+                await guest.ok(f"echo scan > {knob}", LEAK_SCAN_LIMIT_S)
+                if waits == "guest":
+                    await guest.ok(f"sleep {LEAK_SCAN_PAUSE_S}")
+                else:
+                    await asyncio.sleep(LEAK_SCAN_PAUSE_S)
+                for at in ("second scan", "third scan, 2 s later"):
+                    if at != "second scan":
+                        await asyncio.sleep(2)
+                    await guest.ok(f"echo scan > {knob}", LEAK_SCAN_LIMIT_S)
+                    said = await guest.ok(f"cat {knob}")
+                    row = {"series": series, "waits": waits, "at": at, "report": said.strip()}
+                    fh.write(json.dumps(row) + "\n")
+                    fh.flush()
+    await guest.ok("umount /sys/kernel/debug")
+
+
 async def leak_report(guest: Guest, *, forget: bool = False) -> str:
     """Scan twice for lost memory and return what the leak detector reports; empty for nothing.
 
@@ -280,6 +305,7 @@ async def end_of_boot_faults(
         faults += [line for line in kernel_log.splitlines() if _PROVER_OFF in line]
     if boot.checks.leak_detector:
         leaks = await leak_report(guest)
+        await _compare_waits(boot, guest)
         if leaks:
             faults.append(f"the leak detector reports:\n{leaks}")
     after = await guest.ok("dmesg")
