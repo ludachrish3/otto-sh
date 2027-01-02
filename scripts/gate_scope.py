@@ -508,10 +508,12 @@ BED_SCRIPT_ROWS = (
     (PROVISION_PATHS, PROVISION_LANES),
     (GUEST_PATHS, GUEST_LANES),
     (("scripts/conformance_results.py",), ["make conformance-bed"]),
+    (("tests/_fixtures/lab_data/tech1/",), ["make conformance-bed"]),
 )
 """Each place a set-up change can come from, with the lanes it reaches: the one table
-:func:`_path_bed_lanes` reads. What only a GitHub runner's bed runs on is
-:data:`HOSTED_RUN_FILES`."""
+:func:`_path_bed_lanes` reads. The bed's lab data says how otto connects to every host, which
+is what conformance measures; as a fixture it selects the bed half by its class. What only a
+GitHub runner's bed runs on is :data:`HOSTED_RUN_FILES`."""
 HOSTED_RUN_FILES = (
     ".github/workflows/bed.yml",
     ".github/actions/bed-setup/*",

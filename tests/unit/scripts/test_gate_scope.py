@@ -2842,6 +2842,13 @@ def test_a_deleted_or_renamed_provisioning_file_still_selects_the_lanes():
     assert not _scope([gs.Change("scripts/bed_other.py", "M")]).bed_lanes
 
 
+def test_a_change_of_the_beds_lab_data_runs_conformance_beside_the_bed_half():
+    """It says how otto connects to every host; a green bed half alone did not check that."""
+    scope = _scope([gs.Change("tests/_fixtures/lab_data/tech1/lab.jsonnet", "M")])
+    lines = gs.commands(scope, **TIP)
+    assert {"make coverage-bed", "make conformance-bed"} <= set(lines)
+
+
 GUEST_SET_UP_PATHS = (
     "scripts/bed/guests/busybox.sh",
     "scripts/bed/guests/chaos.sh",
@@ -2914,6 +2921,7 @@ def test_the_guest_row_names_every_lane_that_runs_on_a_guest_and_no_other():
         (gs.PROVISION_PATHS, gs.PROVISION_LANES),
         (gs.GUEST_PATHS, gs.GUEST_LANES),
         (("scripts/conformance_results.py",), ["make conformance-bed"]),
+        (("tests/_fixtures/lab_data/tech1/",), ["make conformance-bed"]),
     )
     assert not "scripts/bed/provision/base.sh".startswith(gs.GUEST_PATHS), "a role is no guest's"
     shared = [path for path in gs.GUEST_PATHS if path.startswith(gs.PROVISION_PATHS)]
