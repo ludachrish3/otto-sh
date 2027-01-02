@@ -42,6 +42,20 @@ from tests.conftest import active_context
 from tests.unit.host._sessions import Unbracketed, app_session, confirms_fail_fast
 
 
+def _dead_unless(dies: bool) -> str:
+    """What a timed-out result adds when its stop never got an answer (#1905).
+
+    An application that dies on the interrupt hands back the shell, which
+    answers; one that survives it never does, under ``confirms_fail_fast``'s
+    0.01 s recovery deadline, and the result says the session is dead.
+    """
+    return (
+        ""
+        if dies
+        else "; the shell did not answer otto's interrupt within 0.01s: its session is dead"
+    )
+
+
 async def _never(_sink, _output, _line_log) -> CommandResult:
     await asyncio.Event().wait()
     raise AssertionError("unreachable")
@@ -266,7 +280,7 @@ async def test_a_launch_that_neither_prompts_nor_ends_is_stopped_at_once(dies, m
     s = await _launch_session(app_dies_on_interrupt=dies)
     s.feed(_b(s) + "Welcome\r\nwrong> ")
     r = await _launch(s, PROMPT)
-    assert r.output == "Command timed out after 5.0s\nWelcome\nwrong> "
+    assert r.output == f"Command timed out after 5.0s{_dead_unless(dies)}\nWelcome\nwrong> "
     assert _interrupted_after_the_frame(s)
     await _assert_health(s, dies=dies)
 
@@ -315,7 +329,7 @@ async def test_a_bare_launch_that_times_out_reports_the_raw_read_and_is_stopped(
         app_dies_on_interrupt=dies,
     )
     r = await _launch(s, PROMPT)
-    assert r.output == "Command timed out after 5.0s\nwrong> "
+    assert r.output == f"Command timed out after 5.0s{_dead_unless(dies)}\nwrong> "
     assert "\x03" in s.shell.writes
     await _assert_health(s, dies=dies)
 

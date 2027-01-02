@@ -515,7 +515,15 @@ the timed-out result on every session: `timed_out` `True`, `status` `Error`,
 {ref}`Command contracts <command-contracts>`. The budget bounds the command,
 not only its output: a command that closes its output and keeps running times
 out too. The `output`'s first line is `Command timed out after <N>s`, and so
-is the `msg`, which the command line prints. When the command had printed
+is the `msg`, which the command line prints. When the stop below finds the
+shell dead because it never answered the interrupt, or its connection closed
+under it, that line goes on to say so: `Command timed out after <N>s; the shell
+did not answer otto's interrupt within <M>s: its session is dead`. That is how
+a console whose far end died reads, for example a guest that crashed behind a
+hop, which sends otto nothing: silence looks like a slow command until the
+command's own bound, and the stop's bound is added to it. A test that bounds
+its own time gives the command a `timeout` that leaves room for both. Every
+later use of that session is refused at once, with the same reason. When the command had printed
 anything, the next line starts what it had written when
 the budget expired, by the same rule as a finished command's output
 ({ref}`command-output-contract`): one final newline removed and nothing else,

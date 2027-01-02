@@ -223,8 +223,13 @@ class TestSingleConsole:
         with pytest.raises(BaseException):  # noqa: PT011, B017 — any failure mode acceptable (incl. empty-message timeout); assertion is on recovery below
             await asyncio.wait_for(host1.open_session("aux"), timeout=5.0)
 
-        # Default session must still work.
-        after = (await host1.run("kernel uptime")).only
+        # Default session must still work. Its command is bounded well inside
+        # the test's own 30 s (5 s above, then 10 s and the stop's ~6 s), so a
+        # console that died under the second open fails here with otto's own
+        # verdict, that the shell never answered the interrupt (#1905), and
+        # not with pytest-timeout's. The default 30 s bound could never fire
+        # first.
+        after = (await host1.run("kernel uptime", timeout=10.0)).only
         assert after.status == Status.Success, (
             f"default session broke after second-open attempt: {after.output!r}"
         )
