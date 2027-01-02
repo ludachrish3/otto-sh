@@ -55,7 +55,6 @@ from ..declared import (
 from ..registry import Ref, Registry, Subscription, registration_boundary
 from ..result import Result
 from ..utils import Status
-from .log_haul import haul_globs
 
 if TYPE_CHECKING:
     from ..result import CommandResult, Results
@@ -919,6 +918,8 @@ class Product(ABC):
         a glob needs the host's ``glob`` and fails loud without it, zero logs
         is success. Override for a product whose debug logs come another way.
         """
+        from .log_haul import haul_globs  # a haul only: off the startup graph
+
         return await haul_globs(host, self.debug_log_globs, dest, who=f"product {self.name!r}")
 
     def instrumented(self) -> bool | None:

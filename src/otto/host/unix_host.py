@@ -106,7 +106,6 @@ from .host import (
     runs_stock_exec,
 )
 from .impair_verbs import ImpairVerbs
-from .interact import run_ssh_login, run_telnet_login
 from .login_proxy import LoginProxyError, cred_for, resolve_chain
 from .options import (
     FtpOptions,
@@ -1110,6 +1109,7 @@ class UnixHost(ImpairVerbs, PosixPrivilege, PosixFileOps, RemoteHost):
         if self.term == "console":
             await self._console_login_bridge(user, force=force)
             return
+        from .interact import run_ssh_login, run_telnet_login  # only a login needs the bridge
 
         conns = self._live_connections()
         # Before anything dials: a bad OTTO_INIT_TIMEOUT is refused here, not
@@ -1192,6 +1192,8 @@ class UnixHost(ImpairVerbs, PosixPrivilege, PosixFileOps, RemoteHost):
         session manager replays them for ``run``. A console with no cred at
         all (and no ``--user``) resolves nothing and bridges as it is.
         """
+        from .interact import run_telnet_login  # only a login needs the bridge
+
         conns = self._live_connections()
         opts = conns.console_options
         credentials = conns.credentials
