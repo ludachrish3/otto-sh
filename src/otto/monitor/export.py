@@ -42,7 +42,7 @@ checker cannot see that this ``int`` fits it; pydantic still validates it.
 
 
 def _split_series_key(key: str) -> tuple[str, str]:
-    """Split a ``get_series()`` key into ``(host, label)``.
+    """Split a series key (``get_series()``, ``series_rows()``) into ``(host, label)``.
 
     Live keys are ``"host/label"`` — built by ``MetricCollector._record_point``
     as ``key = f"{host_name}/{label}"`` (collector.py) and read back the same
@@ -60,13 +60,17 @@ def _split_series_key(key: str) -> tuple[str, str]:
 
 
 def _series_records(collector: MetricCollector) -> list[MetricRecord]:
-    """Reshape ``get_series()`` into flat, per-point :class:`MetricRecord` rows."""
+    """Reshape the collector's series into flat, per-point :class:`MetricRecord` rows.
+
+    Reads the stored rows directly (``series_rows``), not ``get_series()``,
+    which would build a ``MetricPoint`` per sample only to read it back here.
+    """
     records: list[MetricRecord] = []
-    for key, points in collector.get_series().items():
+    for key, rows in collector.series_rows():
         host, label = _split_series_key(key)
         records.extend(
-            MetricRecord(timestamp=p.ts, host=host, label=label, value=p.value, meta=p.meta)
-            for p in points
+            MetricRecord(timestamp=ts, host=host, label=label, value=value, meta=meta)
+            for ts, value, meta in rows
         )
     return records
 

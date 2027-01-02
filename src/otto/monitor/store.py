@@ -3,9 +3,22 @@
 Series are keyed ``"hostname/label"`` (bare ``label`` for historical imports
 without a host column). Extracted from MetricCollector; the event-id counter
 stays ahead of every assigned id (see test_store.py).
+
+A series is held as columns (:class:`SeriesColumns`), not as one
+:class:`~otto.models.monitor.MetricPoint` per sample: a live run stores every
+sample of every series of every host for as long as it runs, and a pydantic
+model per sample cost about 600 bytes before its hover meta. The columns cost
+three pointers a sample plus the value; the timestamp is the tick's own object,
+shared by every series that tick fed, and a meta equal to the series' previous
+one is that same object again. :meth:`MetricStore.snapshot_series` still hands
+out ``MetricPoint`` objects, built when asked.
 """
 
 from collections import deque
+from collections.abc import Iterator
+from copy import deepcopy
+from datetime import datetime
+from typing import Any
 
 from ..models.monitor import MetricPoint
 from .event_ops import EventIdCounter
@@ -21,12 +34,59 @@ _LOG_RING_MAX = 1000
 # multi-day live runs, which previously grew without bound.
 _SERIES_POINTS_MAX = 50_000
 
+MetricRow = tuple[datetime, float, "dict[str, Any] | None"]
+"""One stored sample as ``(ts, value, meta)``, the fields of a ``MetricPoint``."""
+
+
+class SeriesColumns:
+    """One series' newest samples, at most *maxlen* of them, oldest first.
+
+    Three parallel rings, one per ``MetricPoint`` field, so a sample costs a
+    slot in each rather than an object of its own. A meta equal to the newest
+    sample's is stored as that same dict: a series whose hover text does not
+    change from tick to tick (an idle interface's packet counts, a disk's
+    total) holds one dict for the whole run of equal ticks, not one per tick.
+    Readers therefore get dicts that several samples share, exactly as the
+    timestamp is shared across series; nothing in otto writes to a stored
+    sample's meta, and nothing may.
+    """
+
+    __slots__ = ("_metas", "_ts", "_values")
+
+    def __init__(self, maxlen: int) -> None:
+        self._ts: deque[datetime] = deque(maxlen=maxlen)
+        self._values: deque[float] = deque(maxlen=maxlen)
+        self._metas: deque[dict[str, Any] | None] = deque(maxlen=maxlen)
+
+    def __len__(self) -> int:
+        return len(self._values)
+
+    def append(self, ts: datetime, value: float, meta: "dict[str, Any] | None") -> bool:
+        """Store one sample; return whether a full series pushed its oldest out to take it."""
+        if meta is not None and self._metas:
+            newest = self._metas[-1]
+            if newest is not None and newest == meta:
+                meta = newest
+        dropped = len(self._values) == self._values.maxlen
+        self._ts.append(ts)
+        self._values.append(value)
+        self._metas.append(meta)
+        return dropped
+
+    def rows(self) -> Iterator[MetricRow]:
+        """Yield every stored sample as ``(ts, value, meta)``, oldest first.
+
+        A live view of the rings: consume it before the next append (no
+        ``await`` in between), or take ``list(...)`` of it first.
+        """
+        return zip(self._ts, self._values, self._metas, strict=True)
+
 
 class MetricStore:
     """In-memory series, chart map, and events for one collector."""
 
     def __init__(self) -> None:
-        self.series: dict[str, deque[MetricPoint]] = {}
+        self.series: dict[str, SeriesColumns] = {}
         self.chart_map: dict[str, str] = {}
         self._events: list[MonitorEvent] = []
         self._ids = EventIdCounter()
@@ -34,18 +94,26 @@ class MetricStore:
         self.dropped_points = 0
         """Points pushed out of a full series since this store was made."""
 
-    def append_point(self, key: str, point: MetricPoint, *, label: str, chart: str) -> None:
-        """Store one point, creating the series lazily, and record its chart group.
+    def append_point(
+        self,
+        key: str,
+        ts: datetime,
+        value: float,
+        meta: "dict[str, Any] | None" = None,
+        *,
+        label: str,
+        chart: str,
+    ) -> None:
+        """Store one sample, creating the series lazily, and record its chart group.
 
-        A full series drops its oldest point to take the new one, and
+        A full series drops its oldest sample to take the new one, and
         :attr:`dropped_points` counts it.
         """
-        if key not in self.series:
-            self.series[key] = deque(maxlen=_SERIES_POINTS_MAX)
-        ring = self.series[key]
-        if len(ring) == ring.maxlen:
+        ring = self.series.get(key)
+        if ring is None:
+            ring = self.series[key] = SeriesColumns(_SERIES_POINTS_MAX)
+        if ring.append(ts, value, meta):
             self.dropped_points += 1
-        ring.append(point)
         self.chart_map[label] = chart
 
     def append_log_event(self, host: str, tab: str, event: LogEvent) -> None:
@@ -60,8 +128,28 @@ class MetricStore:
         ]
 
     def snapshot_series(self) -> dict[str, list[MetricPoint]]:
-        """Return a copy of every series, safe for a caller to mutate."""
-        return {key: list(pts) for key, pts in self.series.items()}
+        """Return a copy of every series as ``MetricPoint`` lists, safe for a caller to mutate.
+
+        The points are built here, one per stored sample; a reader that only
+        walks the samples once (an export) reads :meth:`series_rows` instead.
+        """
+        construct = MetricPoint.model_construct
+        return {
+            key: [
+                construct(ts=ts, value=value, meta=deepcopy(meta) if meta is not None else None)
+                for ts, value, meta in ring.rows()
+            ]
+            for key, ring in self.series.items()
+        }
+
+    def series_rows(self) -> Iterator[tuple[str, Iterator[MetricRow]]]:
+        """Yield ``(key, rows)`` for every series, its rows ``(ts, value, meta)`` oldest first.
+
+        Live views (see :meth:`SeriesColumns.rows`): walk them without an
+        ``await`` in between, so no sample lands mid-walk.
+        """
+        for key, ring in self.series.items():
+            yield key, ring.rows()
 
     def snapshot_chart_map(self) -> dict[str, str]:
         """Return a copy of the series-label → chart-key map."""

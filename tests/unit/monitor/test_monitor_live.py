@@ -20,7 +20,6 @@ from otto.host.login_proxy import Cred
 from otto.host.unix_host import UnixHost
 from otto.labs.loader import Lab
 from otto.logger.mode import LogMode
-from otto.models import MetricPoint
 from otto.models.monitor import MonitorExport
 from otto.monitor.errors import (
     UNMONITORABLE_REASON,
@@ -560,8 +559,7 @@ def _collect_then_wait(collecting: asyncio.Event, *, points: int = 0):
     async def run(self, *, interval, duration=None):
         del interval, duration
         for value in range(points):
-            point = MetricPoint.model_construct(ts=_TS, value=float(value), meta=None)
-            self._store.append_point("web1/x", point, label="x", chart="X")
+            self._store.append_point("web1/x", _TS, float(value), label="x", chart="X")
         collecting.set()
         await asyncio.Event().wait()
 

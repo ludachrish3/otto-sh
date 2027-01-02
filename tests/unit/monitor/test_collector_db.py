@@ -30,7 +30,6 @@ from pathlib import Path
 
 import pytest
 
-from otto.models import MetricPoint
 from otto.monitor.collector import MetricCollector
 from otto.monitor.db import MetricDB, read_sessions
 from otto.monitor.parsers import MemParser, PerCoreCpuParser
@@ -93,12 +92,7 @@ async def _inject_point(
 ) -> None:
     """Manually inject a data point as if _process_host_results had stored it."""
     ts = ts or datetime.now(tz=timezone.utc)
-    key = f"{host}/{label}"
-    from collections import deque
-
-    if key not in collector._store.series:
-        collector._store.series[key] = deque()
-    collector._store.series[key].append(MetricPoint(ts=ts, value=value, meta=None))
+    collector._store.append_point(f"{host}/{label}", ts, value, label=label, chart=label)
     if collector._db:
         await collector._db.write_point(ts, host, label, value)
 

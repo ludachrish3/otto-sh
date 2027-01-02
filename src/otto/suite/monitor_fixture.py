@@ -198,8 +198,8 @@ class MonitorHandle:
         if self._session is None:
             return {}
         return {
-            key: [(pt.ts, pt.value) for pt in pts]
-            for key, pts in self._session.collector.get_series().items()
+            key: [(ts, value) for ts, value, _meta in rows]
+            for key, rows in self._session.collector.series_rows()
         }
 
     def events(self) -> "list[MonitorEvent]":

@@ -9,7 +9,6 @@ import pytest
 from otto.host import UnixHost
 from otto.host.element import Element
 from otto.host.login_proxy import Cred
-from otto.models import MetricPoint
 from otto.monitor.collector import MetricCollector
 from otto.suite.plugin import OttoPlugin
 from otto.suite.run import ASYNCIO_LOOP_ARGS
@@ -724,7 +723,6 @@ def test_e2e_monitor_collects_metrics_for_an_unmarked_suite(tmp_path):
     import asyncio
     import json
     import textwrap
-    from collections import deque
     from datetime import datetime
 
     suite_path = tmp_path / "test_suite.py"
@@ -755,8 +753,8 @@ def test_e2e_monitor_collects_metrics_for_an_unmarked_suite(tmp_path):
         # Mimic _process_host_results: append to the store's series on each tick.
         while True:
             await asyncio.sleep(0.01)
-            real_collector._store.series.setdefault("host1/cpu", deque()).append(
-                MetricPoint(ts=datetime.now(tz=timezone.utc), value=42.0, meta=None)
+            real_collector._store.append_point(
+                "host1/cpu", datetime.now(tz=timezone.utc), 42.0, label="cpu", chart="cpu"
             )
 
     real_collector.run = fake_run  # type: ignore[method-assign]
