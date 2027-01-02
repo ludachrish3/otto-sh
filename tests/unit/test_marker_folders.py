@@ -47,6 +47,10 @@ _ONE_TEST = "@pytest.mark.interpreter_agnostic\ndef test_a(): pass\n"
 _NONE = "def test_a(): pass\n"
 
 
+def _serial(source: str) -> str:
+    return source.replace("interpreter_agnostic", "serial_timing")
+
+
 @pytest.mark.parametrize(
     ("expression", "source", "expected"),
     [
@@ -57,11 +61,18 @@ _NONE = "def test_a(): pass\n"
         ("not integration and not interpreter_agnostic", _ONE_TEST, True),
         ("not integration and not interpreter_agnostic", _WHOLE, False),
         ("not interpreter_agnostic", _WHOLE.replace("pytestmark", "    pytestmark"), True),
-        ("serial_timing or interpreter_agnostic", _NONE, True),
+        ("slow or interpreter_agnostic", _NONE, True),
         ("interpreter_agnostic", None, True),
+        ("serial_timing and not integration", _NONE, False),
+        ("serial_timing and not integration", _serial(_ONE_TEST), True),
+        ("serial_timing and not integration", _serial(_WHOLE), True),
+        ("not serial_timing", _NONE, True),
+        ("not serial_timing", _serial(_ONE_TEST), True),
+        ("not serial_timing", _serial(_WHOLE), False),
+        ("serial_timing and not interpreter_agnostic", _WHOLE, False),
     ],
 )
-def test_a_module_s_text_tells_whether_it_holds_interpreter_agnostic_tests(
+def test_a_module_s_text_tells_whether_its_tests_carry_a_written_marker(
     expression, source, expected
 ):
     assert may_select(expression, PurePosixPath("tests/unit/test_x.py"), source) is expected
@@ -102,7 +113,7 @@ def test_the_collection_skips_what_the_expression_rules_out(tmp_path):
 
 _PLACED = "tests/conformance/test_answer_backreference_contract.py"
 _UNMARKED = "tests/unit/host/test_transfer_nc_put.py"
-"""Two real modules, since the rule reads their text: neither names ``interpreter_agnostic``."""
+"""Two real modules, since the rule reads their text: neither names a written marker."""
 _MARKED = "tests/unit/test_marker_folders.py"
 """This module, marked ``interpreter_agnostic`` as a whole."""
 
@@ -142,7 +153,12 @@ def test_a_test_outside_its_marker_s_folders_stops_the_run(monkeypatch):
 
 
 @pytest.mark.parametrize(
-    ("path", "markers"), [(_UNMARKED, ["interpreter_agnostic"]), (_MARKED, ["slow"])]
+    ("path", "markers"),
+    [
+        (_UNMARKED, ["interpreter_agnostic"]),
+        (_UNMARKED, ["serial_timing"]),
+        (_MARKED, ["slow"]),
+    ],
 )
 def test_a_test_that_its_module_s_text_speaks_wrongly_of_stops_the_run(monkeypatch, path, markers):
     monkeypatch.delenv("PYTEST_XDIST_WORKER", raising=False)
