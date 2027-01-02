@@ -118,11 +118,11 @@ def last_step_only(monkeypatch: pytest.MonkeyPatch) -> None:
     """A survey that only opens the host's own session: after that its last step alone is real."""
 
     async def own_session(self: Any) -> None:
-        await self.host.run("true")
+        self.own_ok = (await self.host.run("true")).is_ok
 
     monkeypatch.setattr(engine._UnixSurvey, "declared_logins", own_session)
-    for tier in ("snmp_tier", "extra_dials"):
-        monkeypatch.setattr(engine._UnixSurvey, tier, AsyncMock())
+    for tier in ("session_tier", "inventory_tier", "snmp_tier", "extra_dials", "nc_rung_tier"):
+        monkeypatch.setattr(engine._UnixSurvey, tier, AsyncMock(return_value=None))
 
 
 @pytest.mark.parametrize("caller", ["probe", "run_survey"])

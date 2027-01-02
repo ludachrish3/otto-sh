@@ -110,8 +110,10 @@ The whole report still prints, and its last line says how many:
 ```
 
 To fix the lab file, paste {ref}`the pin <probe-pin>`: it carries the
-measured value in place of each contradicted one. With no contradiction it
-exits 0, whatever else the report says. A partial table, an unchecked value
+measured value in place of each contradicted one. If no declaration is contradicted but the host’s own session
+failed to open, the probe exits 2 and names the host and cause. For example,
+a connection timeout can leave a declaration unchecked. If another term
+logged in, the error suggests which term to set. Otherwise the probe exits 0. A partial table, an unchecked value
 and a host with no userland resolver are all answers, not failures. A loop over a lab's hosts can stop on exit 3 and
 leave the rest alone.
 

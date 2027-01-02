@@ -272,6 +272,12 @@ class Survey:
 
     ``None`` where no shell session opened. A section of its own, never a
     verdict: it is not a protocol."""
+    own_session_failure: "str | None" = None
+    """Why the host's own session did not open: its term, port and the login row's detail.
+
+    ``None`` where it opened, and on a family with no session of its own to
+    open. ``otto host <id> probe`` fails on it (#1742): with no session,
+    nothing it printed was measured."""
 
 
 class _Deadline:
@@ -286,6 +292,37 @@ class _Deadline:
     @property
     def spent(self) -> bool:
         return self.remaining() <= 0.0
+
+
+def _login_hint(host: "BaseHost", survey: Survey, rows: list[ProtocolVerdict], term: str) -> str:
+    """Suggest a term or port that actually logged in."""
+    logins: dict[str, list[int]] = {}
+    for row in rows:
+        if row.tier == "login" and row.state == "supported" and row.protocol in _LOGIN_TERMS:
+            logins.setdefault(row.protocol, []).append(row.port)
+    if not logins:
+        return ""
+    other = next((proto for proto in logins if proto != term), term)
+    choice = _port_choice(host, survey, other, logins[other])
+    if other == term:
+        if isinstance(choice, int):
+            return f"set {port_table(term)}.port={choice}"
+        return choice or ""
+    if isinstance(choice, str):
+        return f"set term={other} — {choice}"
+    port = "" if choice is None else f" and {port_table(other)}.port={choice}"
+    return f"{other} logged in — set term={other}{port} to use it"
+
+
+def _own_session_failure(rows: "list[ProtocolVerdict]", term: str, hint: str) -> str:
+    """Word the own *term*'s login row as the reason its session did not open."""
+    row = next((v for v in rows if v.protocol == term and v.tier == "login"), None)
+    if row is None:
+        reason = f"{term}: no session opened"
+    else:
+        where = f"{row.protocol} on port {row.port}" if row.port else row.protocol
+        reason = f"{where}: {row.detail}"
+    return f"{reason}; {hint}" if hint else reason
 
 
 def _verdict(c: Candidate, state: State, tier: Tier, vantage: str, detail: str) -> ProtocolVerdict:
@@ -1077,21 +1114,30 @@ def _resolve(survey: Survey, host: "BaseHost") -> None:
     for proto, ports in by_proto.items():
         if not _own_service_port(kinds[proto], proto):
             continue  # it rides a term's port: the term's row carries the move
-        declared = survey.declared_ports.get(proto)
-        if declared in ports:
-            continue
-        undeclared = sorted(set(ports))
-        if len(undeclared) == 1:
-            survey.working_ports[proto] = undeclared[0]
-        else:
-            key = port_table(proto)
-            joined = " and ".join(map(str, undeclared))
-            note = f"{proto}: supported on {joined}; choose one in {key}.port"
-            if on := on_at_the_declared_port(host, key):
-                note += f" and turn {' and '.join(on)} off there until that server was checked"
-            if kept_on_by_a_preference(host, key):
-                note += f"; {turned_in_the_product(host, key, on=False)}"
-            survey.footnotes.append(note)
+        choice = _port_choice(host, survey, proto, ports)
+        if isinstance(choice, int):
+            survey.working_ports[proto] = choice
+        elif choice:
+            survey.footnotes.append(choice)
+
+
+def _port_choice(
+    host: "BaseHost", survey: Survey, proto: str, ports: list[int]
+) -> int | str | None:
+    """Keep a working declared port, pin a unique move, or explain the choice."""
+    if survey.declared_ports.get(proto) in ports:
+        return None
+    undeclared = sorted(set(ports))
+    if len(undeclared) == 1:
+        return undeclared[0]
+    key = port_table(proto)
+    joined = " and ".join(map(str, undeclared))
+    note = f"{proto}: supported on {joined}; choose one in {key}.port"
+    if on := on_at_the_declared_port(host, key):
+        note += f" and turn {' and '.join(on)} off there until that server was checked"
+    if kept_on_by_a_preference(host, key):
+        note += f"; {turned_in_the_product(host, key, on=False)}"
+    return note
 
 
 class _UnixSurvey:
@@ -1131,10 +1177,6 @@ class _UnixSurvey:
             inventory = await self.inventory_tier()
             if inventory is not None:
                 await self.discovery(inventory)
-        else:
-            # Spec 7 step 2: no own session, no inventory -- it would run over
-            # the session that just failed to open.
-            self.no_session_rows()
         await self.snmp_tier()
         await self.extra_dials()
         if self.own_ok:
@@ -1143,6 +1185,10 @@ class _UnixSurvey:
             # of the budget.
             self.survey.nc_rungs = await self.nc_rung_tier()
             self._nc_row_from_listener()
+        else:
+            hint = _login_hint(self.host, self.survey, self.rows, self.host.term)
+            self.survey.own_session_failure = _own_session_failure(self.rows, self.host.term, hint)
+            self.no_session_rows(hint)
         await _check_noop(self.host, self.survey, self.deadline)
         self.survey.verdicts = merge_verdicts(self.rows)
         _resolve(self.survey, self.host)
@@ -1302,7 +1348,7 @@ class _UnixSurvey:
                 self.deadline, budget, _open_own_session(host, budget, who=who, login=cred.login)
             )
 
-    def _no_session_detail(self) -> str:
+    def _no_session_detail(self, hint: str) -> str:
         """Name the term that DID log in, if one did: the session tier never falls back to it.
 
         The login tier logs in on a COPY and tears it down, so a term that
@@ -1310,22 +1356,8 @@ class _UnixSurvey:
         one answered, and the one-word change that would use it, is the whole
         remedy the operator needs.
         """
-        other = next(
-            (
-                v.protocol
-                for v in self.rows
-                if v.tier == "login"
-                and v.state == "supported"
-                and v.protocol in _LOGIN_TERMS
-                and v.protocol != self.host.term
-            ),
-            None,
-        )
-        if other is not None:
-            return (
-                f"needs the host's own term ({self.host.term}); {other} logged in"
-                f" — set term={other} to use it"
-            )
+        if hint:
+            return f"needs the host's own term ({self.host.term}); {hint}"
         names = [c.protocol for c in self.cands if c.kind == "term"]
         if self.host.term not in names:
             # The own term is non-dialling (dials_host=False, e.g. console):
@@ -1335,8 +1367,8 @@ class _UnixSurvey:
             names.append(self.host.term)
         return f"needs a term session; tried {', '.join(names)}"
 
-    def no_session_rows(self) -> None:
-        detail = self._no_session_detail()
+    def no_session_rows(self, hint: str) -> None:
+        detail = self._no_session_detail(hint)
         for c in self.cands:
             if c.protocol in _SESSION_TRANSFERS:
                 self.rows.append(_verdict(c, "no-session", "session", self.session_vantage, detail))
@@ -1344,7 +1376,8 @@ class _UnixSurvey:
                 self.rows.append(
                     _verdict(c, "not-checkable", "session", self.session_vantage, _TFTP_REASON)
                 )
-        self.survey.footnotes.append("no term logged in: inventory not run")
+        why = "own term did not log in" if hint else "no term logged in"
+        self.survey.footnotes.append(f"{why}: inventory not run")
 
     async def session_tier(self) -> None:
         self.userland = self.host.userland()
@@ -2070,6 +2103,9 @@ async def _survey_embedded(host: "RemoteHost", *, extra_ports: list[int]) -> Sur
     for row in swept or []:
         await _embedded_sweep_row(host, row, rows, survey, deadline)
     _console_opened_elsewhere(cands, rows, console_port, vantage)
+    if outcome is None or outcome.state != "supported":
+        hint = _login_hint(host, survey, rows, telnet_c.protocol)
+        survey.own_session_failure = _own_session_failure(rows, telnet_c.protocol, hint)
     # snmp.
     snmp_c = next(c for c in cands if c.protocol == "snmp")
     target = _snmp_target(host)
@@ -2187,6 +2223,8 @@ async def _survey_local(host: "BaseHost") -> Survey:
     budget = _shell_login_budget(host)
     got = await _bounded(deadline, budget, _open_own_session(host, budget))
     if got is None or got.state != "supported":
+        reason = _BUDGET_SPENT if got is None else got.detail
+        survey.own_session_failure = f"local shell: {reason}"
         survey.footnotes.append("no local session: inventory not run")
         return _local_not_applicable(survey)
     # The machine otto runs on reaches itself over its own shell, and that is
