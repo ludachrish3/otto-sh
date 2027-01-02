@@ -107,6 +107,7 @@ class FakeHost:
     """Raise instead of answering the discovery scan (host unreachable)."""
     kill_fail: bool = False
     """Raise instead of acking a rollback ``kill`` command."""
+    kill_retcode: int = 0
     ps_texts: list = field(default_factory=lambda: [""])
     commands: list = field(default_factory=list)
     calls: list | None = None
@@ -152,7 +153,8 @@ class FakeHost:
         elif cmd.startswith("kill "):
             if self.kill_fail:
                 raise ConnectionError("kill failed")
-            result = CommandResult(status=Status.Success, output="", command=cmd)
+            status = Status.Failed if self.kill_retcode else Status.Success
+            result = CommandResult(status=status, output="", command=cmd, retcode=self.kill_retcode)
         else:
             # Anything else is a launch command.
             idx = self._launch_calls
@@ -367,6 +369,17 @@ class TestExistOk:
         a.ps_texts = [_up(tunnel)[0]]
         a.kill_fail = True
         with pytest.raises(HostUnreachableError, match="could not clear degraded tunnel"):
+            asyncio.run(add_tunnel(lab, hosts=_AB, port=8080, ensure=True))
+        assert _launches(calls) == []
+
+    def test_ensure_names_what_survives_a_refused_kill_on_a_hop_that_answered(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr("otto.host.daemon.KILL_SETTLE_S", 0)
+        lab, calls, tunnel = _pair()
+        lab.hosts["a"].ps_texts = [_up(tunnel)[0]]
+        lab.hosts["a"].kill_retcode = 1
+        with pytest.raises(HostCommandError, match=r"could not clear .*: pid \d+ on a"):
             asyncio.run(add_tunnel(lab, hosts=_AB, port=8080, ensure=True))
         assert _launches(calls) == []
 

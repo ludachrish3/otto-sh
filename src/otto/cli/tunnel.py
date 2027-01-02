@@ -544,9 +544,9 @@ async def remove(
     if report.survivors:
         pretty = ", ".join(f"{h}/{pid}" for h, pid in report.survivors)
         print_error(f"still running after kill: {pretty}")
-        raise typer.Exit(1)
     if report.unreachable:
         _row(Text.assemble(("could not reach:", "yellow"), " ", ", ".join(report.unreachable)))
+    if report.survivors or report.unreachable:
         raise typer.Exit(1)
 
 

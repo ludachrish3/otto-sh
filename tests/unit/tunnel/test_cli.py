@@ -713,6 +713,25 @@ def test_remove_survivors_render_red_and_exit_1():
     assert "test1/123" in result.output
 
 
+def test_remove_names_a_survivor_and_a_host_that_did_not_answer():
+    report = RemovedReport(
+        removed_ids=["tun-abc-161"],
+        killed={"test1": [123]},
+        unreachable=["test9"],
+        survivors=[("test1", 123)],
+    )
+    with (
+        active_context(),
+        patch("otto.cli.tunnel.remove_tunnel", AsyncMock(return_value=report)),
+        patch("otto.cli.tunnel.record_tunnel_ids"),
+        patch("otto.declared.get_projects", return_value=[]),
+    ):
+        result = runner.invoke(tunnel_app, ["remove", "tun-abc-161"])
+    assert result.exit_code == 1, result.output
+    assert "still running after kill: test1/123" in result.output
+    assert "could not reach: test9" in result.output
+
+
 def test_remove_unreachable_renders_yellow_and_exits_1():
     report = RemovedReport(
         removed_ids=["tun-abc-161"], killed={}, unreachable=["test9"], survivors=[]
