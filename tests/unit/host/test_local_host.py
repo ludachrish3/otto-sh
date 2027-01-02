@@ -365,6 +365,12 @@ def stand_in_elevation(fake_sudo_on_path, monkeypatch):
     return Path(fake_sudo_on_path["FAKE_SUDO_DIR"])
 
 
+_UNPROMPTED = [Cred(login=_OTHER, params={"expect_prompt": False})]
+"""The creds of a host whose ``su`` to the second user asks for nothing, as the stand-in's does.
+
+Undeclared, each switch waits five seconds for a prompt that never comes."""
+
+
 def _password_reads(state: Path) -> int:
     reads = state / "reads"
     return len(reads.read_text().splitlines()) if reads.exists() else 0
@@ -415,7 +421,7 @@ async def test_exec_sudo_without_a_credential_fails_as_sudo_fails_within_the_tim
 
 @pytest.mark.asyncio
 async def test_run_and_exec_with_user_run_as_that_user(stand_in_elevation):
-    host = LocalHost()
+    host = LocalHost(creds=_UNPROMPTED)
     try:
         ran = (await host.run("id -un", timeout=10, user=_OTHER)).only
         execd = await host.exec("id -un", timeout=10, user=_OTHER)
@@ -428,7 +434,7 @@ async def test_run_and_exec_with_user_run_as_that_user(stand_in_elevation):
 
 @pytest.mark.asyncio
 async def test_exec_inside_as_user_runs_as_the_switched_user(stand_in_elevation):
-    host = LocalHost()
+    host = LocalHost(creds=_UNPROMPTED)
     try:
         async with host.as_user(user=_OTHER):
             inside = await host.exec("id -un", timeout=10)
@@ -1135,7 +1141,7 @@ async def test_a_login_name_in_the_environment_never_stands_for_the_shells_user(
     """``LOGNAME``/``USER`` name the second user: ``exec(user=)`` and ``as_user()`` still switch."""
     monkeypatch.setenv("LOGNAME", _OTHER)
     monkeypatch.setenv("USER", _OTHER)
-    host = LocalHost()
+    host = LocalHost(creds=_UNPROMPTED)
     try:
         assert host.configured_login_user() == _INVOKING
         named = await host.exec("id -un", timeout=10, user=_OTHER)

@@ -115,6 +115,7 @@ def pytest_collection_modifyitems(config, items) -> None:  # type: ignore[no-unt
 
 
 import os
+import shutil
 import sys
 import tempfile
 from pathlib import Path
@@ -2099,8 +2100,14 @@ def hermetic_monitor_dist(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Pa
     return static_dir
 
 
+@pytest.fixture(scope="session")
+def _absent_webassets_dir(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    """One path per worker that nothing ever creates."""
+    return tmp_path_factory.mktemp("absent-webassets") / "void"
+
+
 @pytest.fixture
-def neutralized_webassets(tmp_path: Path) -> Iterator[Path]:
+def neutralized_webassets(_absent_webassets_dir: Path) -> Iterator[Path]:
     """Point every registered webasset consumer at a nonexistent directory.
 
     ``otto._webassets.ALL`` is the single registry of in-package build
@@ -2108,9 +2115,14 @@ def neutralized_webassets(tmp_path: Path) -> Iterator[Path]:
     module-global that resolves one — ``otto.monitor.server._STATIC_DIR``,
     ``otto.coverage.renderer.spa_renderer.STATIC_DIR`` — is listed in
     ``tests/_fixtures/webassets.py``'s ``CONSUMERS``. This fixture monkeypatches
-    every entry there to a path under ``tmp_path`` that is guaranteed absent, so
-    a test that requests it exercises exactly the "no build artifact" path
-    regardless of whether this checkout happens to have run ``make web``.
+    every entry there to a path that is guaranteed absent, so a test that
+    requests it exercises exactly the "no build artifact" path regardless of
+    whether this checkout happens to have run ``make web``.
+
+    The absent path is one per worker, never a ``tmp_path`` of the test's own:
+    the whole unit tree uses this fixture, and a ``tmp_path`` would make a
+    directory for every test. pytest numbers a new one by listing all that the
+    worker made before, so each test would cost more than the one before it.
 
     Requested directly by a test that wants an explicit void; activated
     unconditionally for the whole unit tree by ``tests/unit/conftest.py``'s
@@ -2142,12 +2154,15 @@ def neutralized_webassets(tmp_path: Path) -> Iterator[Path]:
     from tests._fixtures.webassets import CONSUMERS
 
     mp = pytest.MonkeyPatch()
-    void = tmp_path / "_absent_webassets"
+    void = _absent_webassets_dir
     for module_name, attr in CONSUMERS:
         module = importlib.import_module(module_name)
         mp.setattr(module, attr, void / module_name.rpartition(".")[2])
     yield void
     mp.undo()
+    if void.exists():
+        shutil.rmtree(void)  # this test alone is at fault, not the ones after it
+        pytest.fail(f"this test wrote to {void}, which every later test needs absent")
 
 
 _LOOPBACK_NAMES = frozenset({"localhost", "localhost.localdomain"})
