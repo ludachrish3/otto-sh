@@ -4191,8 +4191,6 @@ _KNOWN_FAILURES = {
     "bed-unix": {
         *_EVERY_SHELL,
         ("identity-command", "1823"),
-        ("identity-command", "2211"),
-        ("identity-command-root-refused", "2211"),
         ("identity-login", "1823"),
         ("identity-login", "1995"),
         ("identity-login-library", "1823"),

@@ -69,8 +69,8 @@ from .login_proxy import (
     _SU_PROMPT,
     _may_challenge,
     cred_for,
-    run_undo,
     switch_and_stamp,
+    undo_hops,
 )
 from .userland import SUDO_FORM_ADVICE, SUDO_FORM_SHELL, UserlandHost
 
@@ -888,6 +888,7 @@ class PosixPrivilege(UserlandHost):
                 # getattr, not self.term: see _su_cred's note above -- this
                 # mixin also backs term-less hosts (LocalHost, DockerContainerHost).
                 term=getattr(self, "term", None),
+                session=mgr._live_default_session,  # noqa: SLF001 — intra-package read of the switched session
             )
 
     @asynccontextmanager
@@ -962,18 +963,15 @@ class PosixPrivilege(UserlandHost):
             if switched is not None:
                 switched.current_user = prev
             return
-        creds = self._switch_creds()
-        for i, hop in enumerate(reversed(applied)):
-            via_login = applied[-i - 2].login if i + 1 < len(applied) else prev
-            # Look up the full via cred (password/params intact) under the
-            # SAME term perform_switch resolved the forward path with — so a
-            # custom undo that needs the via user's password sees it, and a
-            # term-scoped cred cannot give the two directions different
-            # passwords for one login.
+        await undo_hops(
+            _HostProxyIO(self),
+            self._switch_creds(),
+            applied,
+            prev,
+            getattr(self, "name", ""),
+            self._shell_prefix(),
             # getattr, not self.term: see _su_cred's note above — this
             # mixin also backs term-less hosts (LocalHost, DockerContainerHost).
-            via = cred_for(creds, via_login, getattr(self, "term", None)) or Cred(login=via_login)
-            await run_undo(
-                _HostProxyIO(self), hop, via, getattr(self, "name", ""), self._shell_prefix()
-            )
+            protocol=getattr(self, "term", None),
+        )
         mgr._set_current_user(prev)  # noqa: SLF001 — intra-package access to SessionManager._set_current_user to restore prior user

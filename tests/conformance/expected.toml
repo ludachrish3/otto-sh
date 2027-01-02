@@ -68,32 +68,12 @@ issue = 1823
 says  = "over `telnet` or a serial console, an `exec` with `user=` for a user whose login the server refuses types `su` instead of being denied"
 where = { entry = ["exec"], connection = ["telnet", "console"] }
 fails = ["refused/user/refused"]
-[[identity-command.known_failure]]
-issue = 2211
-says  = "after a `run` for a user whose login the server refuses, its session is left at `su`'s password prompt, so the next command times out or is reported as never run"
-where = { entry = ["run"] }
-fails = ["refused/*/then-answers"]
-[[identity-command.known_failure]]
-issue = 2211
-says  = "over a serial console, an `exec` for a user whose login the server refuses leaves the one session at `su`'s password prompt, so the next command times out or is reported as never run"
-where = { entry = ["exec"], connection = ["console"] }
-fails = ["refused/*/then-answers"]
 
 [[identity-command-root-refused.refuses]]
 says  = "the host declares no password for root, so `user=\"root\"` is refused by name"
 where = {}
 parts = ["elevated/user/refused"]
 class = "LoginProxyError"
-[[identity-command-root-refused.known_failure]]
-issue = 2211
-says  = "after otto refuses `user=\"root\"`, the session of a `run` is left at `su`'s password prompt, so the next command times out or is reported as never run"
-where = { entry = ["run"] }
-fails = ["elevated/user/then-answers"]
-[[identity-command-root-refused.known_failure]]
-issue = 2211
-says  = "over a serial console, otto's refusal of an `exec` with `user=\"root\"` leaves the one session at `su`'s password prompt, and the console stays logged in until it is logged out"
-where = { entry = ["exec"], connection = ["console"] }
-fails = ["elevated/user/then-answers"]
 
 [[identity-login.known_failure]]
 issue = 1823

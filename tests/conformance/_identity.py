@@ -245,7 +245,7 @@ async def accounts_proved(resolved: ResolvedCell) -> None:
 FOLLOW_UP_S = 5.0
 """How long the call after a refusal may take to answer. Short on purpose: a healthy
 follow-up is a who-am-I that answers in well under a second, and a session left at a
-prompt would otherwise make every declared cell wait out the whole command timeout. No
+prompt would otherwise make its cell wait out the whole command timeout. No
 shared short-answer deadline exists in this tree."""
 
 

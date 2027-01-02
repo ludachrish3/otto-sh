@@ -81,8 +81,8 @@ from .login_proxy import (
     cred_for,
     prove_identity,
     run_proxy,
-    run_undo,
     switch_and_stamp,
+    undo_hops,
 )
 from .output_codec import (
     _OTTO_GROUP,
@@ -3807,6 +3807,29 @@ class ShellSession(ABC, _ReadHookGuard):
             if self._needs_recovery:
                 self._alive = False
 
+    async def _leave_refused_switch(self, proven: Callable[[], Awaitable[bool]]) -> None:
+        """Get the shell back after a refused user switch, or end the session.
+
+        The refusal can leave ``su`` waiting for a password. The stop is a timed-out
+        command's (:meth:`_stop_under_bound`), and what it waits for is the shell's answer to
+        the recovery probe. The session is kept only where that answer came and *proven* then
+        says, within the stop's bound again, that the shell named the user it was before: a
+        write that never returns ends the session too. An error is logged and never replaces the
+        refusal; a cancellation goes on. A ``su`` that ignores Ctrl+C (shadow-utils') reads the
+        first probe as a password, refuses it and exits.
+        """
+        kept = False
+        try:
+            if self._alive:
+                await self._stop_under_bound(restore=None)
+                kept = self._alive and await result_within(proven(), self._stop_bound())
+        except Exception as exc:  # noqa: BLE001 — whatever it is, the caller raises the refusal
+            logger.debug(f"{self._log_tag}: after a refused switch: {exc!r}")
+        finally:
+            if not kept:
+                logger.debug(f"{self._log_tag}: refused switch; session marked dead")
+                self._alive = False
+
     def _before_end_record(self, data: str, *, prior: str = "") -> str:
         """Return the part of *data* that may be logged: all of it before the END record.
 
@@ -6311,6 +6334,7 @@ class HostSession:
             host_id=self._host_id,
             shell_prefix=self._session._new_shell_prefix(),  # noqa: SLF001 — the session this handle wraps
             term=self._term,
+            session=lambda: self._session,
         )
 
     @asynccontextmanager
@@ -6355,6 +6379,7 @@ class HostSession:
                 host_id=self._host_id,
                 shell_prefix=self._session._new_shell_prefix(),  # noqa: SLF001 — the session this handle wraps
                 term=self._term,
+                session=lambda: self._session,
             )
         # Narrowed local: `self._creds` re-widens to `list[Cred] | None` once
         # captured by the nested `_undo` closure below (attribute narrowing
@@ -6371,21 +6396,8 @@ class HostSession:
             # the undo would only replace the block's error with a refusal.
             if not self.alive:
                 return
-            for i, hop in enumerate(reversed(applied)):
-                via_login = applied[-i - 2].login if i + 1 < len(applied) else prev
-                # Full via cred (password/params intact) under this
-                # session's own term, mirroring the forward path — keeps
-                # forward/undo symmetric for custom undo callables, and a
-                # term-scoped cred cannot answer the two directions with
-                # different passwords for one login.
-                via = cred_for(creds, via_login, self._term) or Cred(login=via_login)
-                await run_undo(
-                    self,
-                    hop,
-                    via,
-                    self._host_id,
-                    self._session._new_shell_prefix(),  # noqa: SLF001 — the session this handle wraps
-                )
+            prefix = self._session._new_shell_prefix()  # noqa: SLF001 — the session this handle wraps
+            await undo_hops(self, creds, applied, prev, self._host_id, prefix, protocol=self._term)
             self._session.current_user = prev
 
         # Same contract as PosixPrivilege.as_user's shielded undo: hold a
@@ -9601,6 +9613,7 @@ class SessionManager:
                 host_id=self._host_id,
                 shell_prefix=shell_session._new_shell_prefix(),  # noqa: SLF001 — the manager's own session
                 term=getattr(self._connections, "term", None),
+                session=None,
             )
             shell_session.note_reached_by_switch()
             check_current()

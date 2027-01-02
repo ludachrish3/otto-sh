@@ -618,6 +618,19 @@ the account rather than letting otto's own probes spend authentication
 attempts against it, which is how a lockout policy gets tripped by automation
 that meant no harm.
 
+A refused switch leaves `su` waiting at that prompt, so otto stops it before
+the error is raised, as it stops a command that timed out: Ctrl+C, then the
+recovery probe, until the shell answers it. The session is kept only if the
+shell then names the user it was before. Otherwise it is ended, and the next
+command opens a new one. Nothing is undone first: after a refusal in the
+middle of a `via` chain the shell belongs to an account in between, and otto
+types no password and no custom undo into it. On a console, ending the session
+logs out one shell only. Unless that was the login's own, whatever ended the
+session, the console stays logged in, and its next command fails as already
+logged in until `otto host <id> logout`. The `su` of shadow-utils (Ubuntu
+18.04 and earlier) ignores Ctrl+C at its prompt: it reads the first recovery
+probe as a password, which costs that account one failed attempt.
+
 Because the resync proves the identity each hop leaves the shell in, the
 watch is armed only on hops that can be challenged (root is not), which
 removes a wait from every uncontested switch. The watch is never merely

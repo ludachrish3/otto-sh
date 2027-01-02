@@ -1,0 +1,308 @@
+"""After a refused user switch the session names the user it was before, or it is ended.
+
+``su`` is refused while it waits for a password: the account has none declared, or the one
+it has was asked for again. Driven over the real session read loop, against a shell whose
+``su`` prompts, obeys or ignores Ctrl+C, and reads whatever is typed at its prompt as a
+password (:class:`~tests._fixtures.elevation_shell.ElevationShell`).
+"""
+
+import asyncio
+from collections.abc import Awaitable, Callable
+
+import pytest
+from pydantic import SecretStr
+
+from otto.host.element import Element
+from otto.host.login_proxy import LOGIN_PROXIES, LoginProxyError, register_login_proxy
+from otto.host.options import ConsoleOptions
+from otto.host.session import _INTERRUPT as INTERRUPT
+from otto.host.unix_host import UnixHost
+from otto.logger.mode import LogMode
+from otto.models.base import Cred
+from tests._fixtures.clock import stepped_loop_clock
+from tests._fixtures.elevation_shell import ElevationSession, ElevationShell, attach, attach_next
+from tests.unit.host._sessions import host_session
+
+WRONG = "not-the-password"
+
+
+def _host(term: str = "ssh", creds: "list[Cred] | None" = None) -> UnixHost:
+    console = (
+        {"valid_terms": [term], "console_options": ConsoleOptions(server="s1", port=4001)}
+        if term == "console"
+        else {}
+    )
+    return UnixHost(
+        ip="10.0.0.1",
+        element=Element(name="box"),
+        creds=creds or [Cred(login="admin", password="a")],
+        term=term,
+        log=LogMode.QUIET,
+        **console,
+    )
+
+
+async def _run(host: UnixHost, password: "str | None") -> None:
+    await host.run("id -un", user="root")
+
+
+async def _exec(host: UnixHost, password: "str | None") -> None:
+    await host.exec("id -un", user="root")
+
+
+async def _switch_user(host: UnixHost, password: "str | None") -> None:
+    await host.switch_user(user="root", password=password)
+
+
+async def _as_user(host: UnixHost, password: "str | None") -> None:
+    async with host.as_user(user="root", password=password):
+        raise AssertionError("the switch was not refused")
+
+
+_ENTRIES = [_run, _switch_user, _as_user]
+
+
+@pytest.mark.parametrize("password", [None, WRONG], ids=["no-password", "asked-again"])
+@pytest.mark.parametrize(
+    ("term", "entry"),
+    [
+        *((term, entry) for term in ("ssh", "telnet", "console") for entry in _ENTRIES),
+        ("console", _exec),
+    ],
+)
+@pytest.mark.asyncio
+async def test_the_next_call_answers_as_the_login(
+    term: str, entry: "Callable[[UnixHost, str | None], Awaitable[None]]", password: "str | None"
+) -> None:
+    root = [Cred(login="root", password=password)] if password else []
+    host = _host(term, [Cred(login="admin", password="a"), *root])
+    shell = ElevationShell(accounts={"root": "right"}, asks_again=True)
+    session = attach(host, ElevationSession(shell))
+    with pytest.raises(LoginProxyError, match="again after one was" if password else "has none"):
+        await entry(host, password)
+    assert shell.becoming is None, "su still has the terminal"
+    # A su that asks again may still read one probe of the switch's own, as it did before.
+    assert shell.tried.count(WRONG) == (1 if password else 0), "the password went out once"
+    assert password or not shell.tried, "nothing was typed at a prompt otto does not answer"
+    assert (await host.run("id -un", timeout=5)).only.output == "admin"
+    assert host.current_user == "admin"
+    assert host._live_session_mgr()._live_default_session() is session, "the same session"
+
+
+@pytest.mark.asyncio
+async def test_a_named_session_answers_as_the_login_too() -> None:
+    shell = ElevationShell(accounts={"root": "right"})
+    session = ElevationSession(shell)
+    named = host_session(
+        "n", session, lambda *_: None, lambda *_: None, lambda _: None, creds=[], host_id="box"
+    )
+    with pytest.raises(LoginProxyError, match="has none"):
+        await named.switch_user(user="root")
+    assert (await named.run("id -un", timeout=5)).only.output == "admin"
+
+
+async def _ended(host: UnixHost, session: ElevationSession, error: str) -> None:
+    """The refused switch to root raises *error* and ends *session*; the next call answers as the
+    login in a new one."""
+    fresh = attach_next(host, ElevationSession(ElevationShell()))
+    with pytest.raises(LoginProxyError, match=error):
+        await host.switch_user(user="root")
+    assert not session.alive
+    assert (await host.run("id -un", timeout=5)).only.output == "admin"
+    assert host.current_user == "admin"
+    assert host._live_session_mgr()._live_default_session() is fresh
+
+
+@pytest.mark.asyncio
+async def test_a_refusal_in_the_middle_of_a_chain_ends_the_session() -> None:
+    """``root`` through ``alice``: her switch took, root's did not, and the shell is hers.
+
+    Nothing is undone, so no ``exit`` and no password is typed after the refusal.
+    """
+    creds = [
+        Cred(login="admin", password="a"),
+        Cred(login="alice", password="alices", proxy="su", via="admin"),
+        Cred(login="root", proxy="su", via="alice"),
+    ]
+    host = _host(creds=creds)
+    shell = ElevationShell(accounts={"alice": "alices", "root": "right"})
+    session = attach(host, ElevationSession(shell))
+    await _ended(host, session, "'root' asked for a password")
+    assert "exit\n" not in shell.writes
+    assert shell.writes_of("alices") == 1
+
+
+@pytest.mark.asyncio
+async def test_a_su_that_ignores_the_interrupt_is_left_all_the_same() -> None:
+    """It reads otto's first probe as a password, refuses it and exits; a later probe answers."""
+    host = _host()
+    shell = ElevationShell(accounts={"root": "right"}, ignores_interrupt=True)
+    attach(host, ElevationSession(shell))
+    with pytest.raises(LoginProxyError, match="has none"):
+        await host.run("id -un", user="root")
+    assert len(shell.tried) == 1
+    assert (await host.run("id -un", timeout=5)).only.output == "admin"
+
+
+@pytest.mark.parametrize("mistyped", ["alice", "root"])
+@pytest.mark.asyncio
+async def test_a_proxy_that_is_not_registered_types_nothing_and_keeps_the_session(
+    mistyped: str,
+) -> None:
+    """Wherever in the ``via`` chain it is, and on a host with no ``id`` too."""
+    proxies = {"alice": "su", "root": "su", mistyped: "sudo-sush"}
+    creds = [
+        Cred(login="admin", password="a"),
+        Cred(login="alice", password="alices", proxy=proxies["alice"], via="admin"),
+        Cred(login="root", password="right", proxy=proxies["root"], via="alice"),
+    ]
+    host = _host(creds=creds)
+    shell = ElevationShell(accounts={"alice": "alices", "root": "right"})
+    shell.names_user = False
+    session = attach(host, ElevationSession(shell))
+    with pytest.raises(LoginProxyError, match=f"failed becoming '{mistyped}' via .*'sudo-sush'"):
+        await host.switch_user(user="root")
+    assert shell.writes == []
+    assert session.alive
+
+
+@pytest.mark.asyncio
+async def test_a_shell_that_does_not_come_back_ends_the_session(monkeypatch) -> None:
+    monkeypatch.setattr("otto.host.session._RECOVERY_TIMEOUT", 0.2)
+    monkeypatch.setattr("otto.host.session._RECOVERY_PROBE_TIMEOUT", 0.1)
+    host = _host()
+    session = attach(
+        host, ElevationSession(ElevationShell(accounts={"root": "right"}, wedged=True))
+    )
+    await _ended(host, session, "has none")
+
+
+@pytest.mark.asyncio
+async def test_a_shell_that_names_no_one_ends_the_session() -> None:
+    """A host with no ``id``: whose shell it is cannot be known."""
+    host = _host()
+    shell = ElevationShell(accounts={"root": "right"})
+    shell.names_user = False
+    session = attach(host, ElevationSession(shell))
+    await _ended(host, session, "has none")
+
+
+@pytest.mark.asyncio
+async def test_a_proxy_that_landed_on_another_account_ends_the_session() -> None:
+    """Nothing but otto's probes is typed into that account's shell."""
+
+    async def lands_on_alice(io, _ctx) -> None:
+        await io.send("su - alice\n")
+        await io.expect("Password:")
+        await io.send("alices\n", log=LogMode.NEVER)
+
+    register_login_proxy("lands-on-alice", lands_on_alice)
+    try:
+        creds = [Cred(login="admin", password="a"), Cred(login="root", proxy="lands-on-alice")]
+        host = _host(creds=creds)
+        shell = ElevationShell(accounts={"alice": "alices"})
+        session = attach(host, ElevationSession(shell))
+        await _ended(host, session, "answered as 'alice', not 'root'")
+    finally:
+        LOGIN_PROXIES.unregister(name="lands-on-alice")
+    assert "exit\n" not in shell.writes
+    assert shell.writes_of("alices") == 1
+
+
+@pytest.mark.asyncio
+async def test_a_session_whose_user_is_not_known_is_ended() -> None:
+    """Nothing can be proved there: an empty answer is not the empty login's name."""
+    host = _host()
+    shell = ElevationShell(accounts={"root": "right"})
+    shell.names_user = False
+    session = attach(host, ElevationSession(shell))
+    session.current_user = ""
+    await _ended(host, session, "has none")
+
+
+class _ProofBlocks(ElevationSession):
+    """A session where the write of an identity proof after Ctrl+C never returns."""
+
+    def __init__(self, shell: ElevationShell) -> None:
+        super().__init__(shell)
+        self.interrupted = False
+        self.blocked = asyncio.Event()
+
+    async def write_transport(self, data: "str | SecretStr") -> None:
+        if self.interrupted and "id -un" in str(data):
+            self.blocked.set()
+            await asyncio.Event().wait()
+        self.interrupted = self.interrupted or data == INTERRUPT
+        await super().write_transport(data)
+
+
+@pytest.mark.asyncio
+async def test_an_identity_proof_that_cannot_be_written_ends_the_session() -> None:
+    """At the stop's bound, and the caller gets the refusal."""
+    host = _host()
+    session = _ProofBlocks(ElevationShell(accounts={"root": "right"}))
+    attach(host, session)
+    fresh = attach_next(host, ElevationSession(ElevationShell()))
+    with stepped_loop_clock() as clock:
+        switch = asyncio.create_task(host.switch_user(user="root"))
+        await asyncio.wait_for(session.blocked.wait(), 5)
+        clock.advance()
+        with pytest.raises(LoginProxyError, match="has none"):
+            await asyncio.wait_for(switch, 5)
+    assert not session.alive
+    assert (await host.run("id -un", timeout=5)).only.output == "admin"
+    assert host._live_session_mgr()._live_default_session() is fresh
+
+
+class _InterruptFails(ElevationSession):
+    """A session whose write of Ctrl+C raises."""
+
+    async def write_transport(self, data: "str | SecretStr") -> None:
+        if data == INTERRUPT:
+            raise OSError("scripted: the write failed")
+        await super().write_transport(data)
+
+
+@pytest.mark.asyncio
+async def test_an_error_of_the_interrupt_does_not_replace_the_refusal() -> None:
+    host = _host()
+    session = attach(host, _InterruptFails(ElevationShell(accounts={"root": "right"})))
+    await _ended(host, session, "has none")
+
+
+class _InterruptCancels(ElevationSession):
+    """A session that cancels *caller* as Ctrl+C is written: a cancel during the stop itself."""
+
+    caller: "asyncio.Task[None] | None" = None
+
+    async def write_transport(self, data: "str | SecretStr") -> None:
+        if data == INTERRUPT:
+            assert self.caller is not None
+            self.caller.cancel()
+        await super().write_transport(data)
+
+
+@pytest.mark.asyncio
+async def test_a_cancel_during_the_stop_ends_the_session_and_goes_on() -> None:
+    host = _host()
+    session = _InterruptCancels(ElevationShell(accounts={"root": "right"}))
+    attach(host, session)
+    fresh = attach_next(host, ElevationSession(ElevationShell()))
+    session.caller = asyncio.create_task(host.switch_user(user="root"))
+    with pytest.raises(asyncio.CancelledError):
+        await session.caller
+    assert not session.alive
+    assert (await host.run("id -un", timeout=5)).only.output == "admin"
+    assert host._live_session_mgr()._live_default_session() is fresh
+
+
+@pytest.mark.asyncio
+async def test_a_cancel_during_the_identity_proof_ends_the_session_and_goes_on() -> None:
+    session = ElevationSession(ElevationShell())
+
+    async def cancelled() -> bool:
+        raise asyncio.CancelledError
+
+    with pytest.raises(asyncio.CancelledError):
+        await session._leave_refused_switch(cancelled)
+    assert not session.alive

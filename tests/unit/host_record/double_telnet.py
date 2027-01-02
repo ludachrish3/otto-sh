@@ -33,7 +33,16 @@ from . import device_fs
 from ._install import Patch
 from ._ledger import Ledger
 from ._record import Recorder, register_steps
-from ._shell import Shell, answer_program_line, carriage, is_program, named_script, onlcr, shadowing
+from ._shell import (
+    INTERRUPT,
+    Shell,
+    answer_program_line,
+    carriage,
+    is_program,
+    named_script,
+    onlcr,
+    shadowing,
+)
 from ._world import DeviceFacts, Line, World
 from .su_model import account_shell_refusal
 
@@ -428,7 +437,7 @@ class _FarEnd:
                 self._after_cr = False
                 if char in "\n\x00":
                     continue
-            if char == "\x03":
+            if char == INTERRUPT and self.state != "shell":
                 raise self.ledger.fault(f"telnet {self.channel}", "an interrupt is not modelled")
             self._after_cr = char == "\r"
             out.append("\n" if self._after_cr else char)
