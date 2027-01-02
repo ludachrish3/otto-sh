@@ -108,24 +108,32 @@ _CONSOLE_NC_WHY = (
 )
 
 
-def console_transfer_menu(host: str, menu: Sequence[str], pin: str | None) -> list[str]:
-    """Return the transfer menu a console-term host resolves from: *menu* without nc.
+def term_can_use(transfer: str | None, *, term: str | None) -> bool:
+    """Whether *transfer* can run on *term*: False for nc on a ``console``, True otherwise.
 
-    A console serves one client; nc's remote ``nc -l`` holds that one session
-    while its control commands must run beside it. An explicit nc *pin*, or a
-    menu with nothing but nc, is therefore a config error (``ValueError``)
-    naming *host*. The one home for this rule: the lab model resolves a
-    console host's transfer from it, and so does a ``--term console``
-    override (``otto.run_context._apply_option_overrides``). A marked *pin*
-    (:func:`user_pin`) is no pin.
+    A console serves one client, and nc's remote ``nc -l`` holds that one
+    session while its control commands must run beside it. The one place that
+    decides it: :func:`transfer_menu` asks for a host that is built, and
+    ``otto.run_context._apply_option_overrides`` for one whose term is switched.
     """
-    pin = user_pin(pin)
-    if pin == "nc":
+    return not (term == "console" and transfer == "nc")
+
+
+def transfer_menu(
+    menu: Sequence[str], *, host: str, term: str | None, pin: str | None = None
+) -> list[str]:
+    """Return the transfers of *menu* that a host can use on *term*, in *menu*'s order.
+
+    Drops what the term cannot use (:func:`term_can_use`). An explicit *pin*
+    it cannot use, or a menu with nothing it can, is a config error
+    (``ValueError``) naming *host*. A marked *pin* (:func:`user_pin`) is no pin.
+    """
+    if not term_can_use(user_pin(pin), term=term):
         raise ValueError(
             f"{host}: transfer 'nc' cannot run on a console term: {_CONSOLE_NC_WHY}; "
             f"pin shell, scp, sftp or ftp"
         )
-    usable = [t for t in menu if t != "nc"]
+    usable = [t for t in menu if term_can_use(t, term=term)]
     if menu and not usable:
         raise ValueError(
             f"{host}: valid_transfers {list(menu)} leaves a console term no transfer: "
@@ -233,7 +241,7 @@ def resolve_selections(
 
     The one selection function: *menus*, *pins*, *preferences* and the result
     are keyed by ``pin_field``. A ``transfer`` list is narrowed by
-    :func:`console_transfer_menu` when the resolved ``term`` is ``console``.
+    :func:`transfer_menu` to what the resolved ``term`` can use.
     The given lists are never changed.
 
     Raises:
@@ -246,8 +254,8 @@ def resolve_selections(
         if not menu:
             raise ValueError(f"{cap.menu_field} must be a non-empty list")
         pin = pins.get(cap.pin_field)
-        if cap.pin_field == "transfer" and result.get("term") == "console":
-            menu = console_transfer_menu(label, menu, pin)
+        if cap.pin_field == "transfer":
+            menu = transfer_menu(menu, host=label, term=result.get("term"), pin=pin)
         result[cap.pin_field] = cap.resolver.resolve_active(
             menu, pin=pin, preference=preferences.get(cap.pin_field)
         )

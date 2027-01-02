@@ -18,7 +18,6 @@ no-connection-name-compare console src/otto/host/survey/engine.py 4
 no-connection-name-compare console src/otto/host/telnet.py 2
 no-connection-name-compare console src/otto/host/unix_host.py 6
 no-connection-name-compare console src/otto/link/protect.py 6
-no-connection-name-compare console src/otto/run_context.py 1
 no-connection-name-compare console tests/conformance/_bed.py 2
 no-connection-name-compare console tests/conformance/_cells.py 1
 no-connection-name-compare console tests/conformance/_entry.py 1
@@ -27,10 +26,9 @@ no-connection-name-compare console tests/conformance/_output_cases.py 1
 no-connection-name-compare ftp src/otto/host/survey/engine.py 5
 no-connection-name-compare ftp src/otto/host/survey/login.py 1
 no-connection-name-compare ftp src/otto/host/unix_host.py 3
-no-connection-name-compare nc src/otto/host/capability.py 2
+no-connection-name-compare nc src/otto/host/capability.py 1
 no-connection-name-compare nc src/otto/host/survey/engine.py 6
 no-connection-name-compare nc src/otto/host/unix_host.py 2
-no-connection-name-compare nc src/otto/run_context.py 1
 no-connection-name-compare nc tests/conformance/_bed.py 2
 no-connection-name-compare nc tests/conformance/_identity.py 1
 no-connection-name-compare nc tests/conformance/test_path_home_user_contract.py 3

@@ -71,19 +71,17 @@ NOT_MODELLED = "the host offers this backend; this scenario does not model it"
 def offered_backends(scenario: Scenario) -> tuple[str, ...]:
     """The transfer backends the product offers on *scenario*'s base host, by its menu.
 
-    The host's ``valid_transfers``, cut by :func:`otto.host.capability.console_transfer_menu`
-    on a console term (the product's one rule); ``()`` for a host with no menu (local, a
+    The host's ``valid_transfers``, cut by :func:`otto.host.capability.transfer_menu` to what
+    its term can use (the product's one rule); ``()`` for a host with no menu (local, a
     container).
     """
-    from otto.host.capability import console_transfer_menu
+    from otto.host.capability import transfer_menu
 
     if not scenario.backends:
         return ()
     host = scenario.build_host(scenario.build_world("base"), "base", scenario.backends[0])
     menu = list(getattr(host, "valid_transfers", None) or [])
-    if getattr(host, "term", None) == "console":
-        menu = console_transfer_menu(host.name, menu, None)
-    return tuple(menu)
+    return tuple(transfer_menu(menu, host=host.name, term=getattr(host, "term", None)))
 
 
 def _built(scenario: Scenario, variant: str) -> tuple[Any, Any]:

@@ -264,12 +264,12 @@ def _apply_option_overrides(host: "RemoteHost", **overrides: Unpack[HostOverride
     file-transfer backend is rebuilt for the chosen protocol via the registry
     ``create()`` seam. Switching to a value not in the menu is rejected; to
     select a custom backend it must be listed in the host's menu. This is the
-    only supported way to change a host's active protocol. A ``term="console"``
-    override with no ``transfer`` override also drops a resolved ``nc``
-    transfer for the next kind in the menu, since a single-client console
-    cannot run nc.
+    only supported way to change a host's active protocol. A ``term``
+    override with no ``transfer`` override also replaces a transfer that the
+    new term cannot use (``nc`` on a ``console``) with the first one on the
+    host's list that it can.
     """
-    from .host.capability import TRANSFER_RESOLVER, console_transfer_menu
+    from .host.capability import TRANSFER_RESOLVER, term_can_use, transfer_menu
     from .host.os_profile import copy_host
 
     unknown = sorted(set(overrides) - HOST_OVERRIDE_KEYS)
@@ -286,16 +286,12 @@ def _apply_option_overrides(host: "RemoteHost", **overrides: Unpack[HostOverride
     applied = {k: v for k, v in candidates.items() if k in host_fields}
     if not applied:
         return host
-    if (
-        applied.get("term") == "console"
-        and "transfer" not in applied
-        and getattr(host, "transfer", None) == "nc"
-    ):
-        # The host resolved nc for its previous term; a single-client console
-        # refuses it (nc's listener needs a second session). Resolve from the
-        # same nc-less menu the lab model uses for a console host. This call
-        # sees no load-time transfer preference, so it takes the menu's order.
-        usable = console_transfer_menu(host.name, getattr(host, "valid_transfers", []), None)
+    term = applied.get("term")
+    if "transfer" not in applied and not term_can_use(getattr(host, "transfer", None), term=term):
+        # The host's transfer, pinned or not, was selected for its previous term. Select
+        # again from what the new one can use. This call sees no load-time transfer
+        # preference, so it takes the list's order.
+        usable = transfer_menu(getattr(host, "valid_transfers", []), host=host.name, term=term)
         applied["transfer"] = TRANSFER_RESOLVER.resolve_active(usable)
     return copy_host(host, **applied)
 
