@@ -294,28 +294,27 @@ class _Deadline:
         return self.remaining() <= 0.0
 
 
-def _alternate_term_hint(host: "UnixHost", survey: Survey, rows: list[ProtocolVerdict]) -> str:
-    """Recommend only a different term that actually logged in."""
+def _login_hint(host: "BaseHost", survey: Survey, rows: list[ProtocolVerdict], term: str) -> str:
+    """Suggest a term or port that actually logged in."""
     logins: dict[str, list[int]] = {}
     for row in rows:
-        if (
-            row.tier == "login"
-            and row.state == "supported"
-            and row.protocol in _LOGIN_TERMS
-            and row.protocol != host.term
-        ):
+        if row.tier == "login" and row.state == "supported" and row.protocol in _LOGIN_TERMS:
             logins.setdefault(row.protocol, []).append(row.port)
     if not logins:
         return ""
-    other, ports = next(iter(logins.items()))
-    choice = _port_choice(host, survey, other, ports)
+    other = next((proto for proto in logins if proto != term), term)
+    choice = _port_choice(host, survey, other, logins[other])
+    if other == term:
+        if isinstance(choice, int):
+            return f"set {port_table(term)}.port={choice}"
+        return choice or ""
     if isinstance(choice, str):
         return f"set term={other} — {choice}"
     port = "" if choice is None else f" and {port_table(other)}.port={choice}"
     return f"{other} logged in — set term={other}{port} to use it"
 
 
-def _own_session_failure(rows: "list[ProtocolVerdict]", term: str, hint: str = "") -> str:
+def _own_session_failure(rows: "list[ProtocolVerdict]", term: str, hint: str) -> str:
     """Word the own *term*'s login row as the reason its session did not open."""
     row = next((v for v in rows if v.protocol == term and v.tier == "login"), None)
     if row is None:
@@ -1187,7 +1186,7 @@ class _UnixSurvey:
             self.survey.nc_rungs = await self.nc_rung_tier()
             self._nc_row_from_listener()
         else:
-            hint = _alternate_term_hint(self.host, self.survey, self.rows)
+            hint = _login_hint(self.host, self.survey, self.rows, self.host.term)
             self.survey.own_session_failure = _own_session_failure(self.rows, self.host.term, hint)
             self.no_session_rows(hint)
         await _check_noop(self.host, self.survey, self.deadline)
@@ -2061,8 +2060,6 @@ async def _survey_embedded(host: "RemoteHost", *, extra_ports: list[int]) -> Sur
         rows.append(_verdict(telnet_c, "timeout", "login", vantage, _BUDGET_SPENT))
     else:
         rows.append(_verdict(telnet_c, outcome.state, "login", vantage, outcome.detail))
-    if outcome is None or outcome.state != "supported":
-        survey.own_session_failure = _own_session_failure(rows, telnet_c.protocol)
     for c in cands:
         if c.protocol == "console":
             state = outcome.state if outcome is not None else "timeout"
@@ -2106,6 +2103,9 @@ async def _survey_embedded(host: "RemoteHost", *, extra_ports: list[int]) -> Sur
     for row in swept or []:
         await _embedded_sweep_row(host, row, rows, survey, deadline)
     _console_opened_elsewhere(cands, rows, console_port, vantage)
+    if outcome is None or outcome.state != "supported":
+        hint = _login_hint(host, survey, rows, telnet_c.protocol)
+        survey.own_session_failure = _own_session_failure(rows, telnet_c.protocol, hint)
     # snmp.
     snmp_c = next(c for c in cands if c.protocol == "snmp")
     target = _snmp_target(host)

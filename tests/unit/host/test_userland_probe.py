@@ -1537,7 +1537,9 @@ async def test_a_no_resolver_host_with_a_dead_declared_console_exits_3(monkeypat
     the host could not load (FR-d), and says why; the warning names what
     killed it.
     """
-    _survey_of(monkeypatch, _dead_survey("console", "transfer", "closed"))
+    survey = _dead_survey("console", "transfer", "closed")
+    survey.own_session_failure = "telnet on port 2323: connection refused"
+    _survey_of(monkeypatch, survey)
     host = _ScriptedHost(None, valid_transfers=["console"])
     with caplog.at_level(logging.WARNING):
         result = await host.probe()

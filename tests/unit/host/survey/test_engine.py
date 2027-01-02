@@ -401,10 +401,16 @@ async def test_a_term_that_logged_in_is_named_when_the_own_term_did_not(
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    ("ports", "remedy"),
+    ("service", "ports", "remedy"),
     [
-        ("9000", "telnet logged in — set term=telnet and telnet_options.port=9000 to use it"),
+        ("ssh", "9000", "set ssh_options.port=9000"),
         (
+            "telnet",
+            "9000",
+            "telnet logged in — set term=telnet and telnet_options.port=9000 to use it",
+        ),
+        (
+            "telnet",
             "9000,9001",
             (
                 "set term=telnet — telnet: supported on 9000 and 9001; "
@@ -413,14 +419,14 @@ async def test_a_term_that_logged_in_is_named_when_the_own_term_did_not(
         ),
     ],
 )
-async def test_failed_ssh_names_the_telnet_port_that_logged_in_during_scan(
-    seams, monkeypatch, ports, remedy
+async def test_failed_ssh_names_the_working_port_that_logged_in_during_scan(
+    seams, monkeypatch, service, ports, remedy
 ):
     async def own(host, timeout, *, who=None):
         return LoginOutcome("closed", "connection refused")
 
     async def dial(ip, port, *, timeout):
-        return DialOutcome(state="open", service="telnet", detail="login:")
+        return DialOutcome(state="open", service=service, detail="login:")
 
     async def term(host, protocol, port, *, login, timeout):
         if port not in (9000, 9001):
@@ -432,7 +438,7 @@ async def test_failed_ssh_names_the_telnet_port_that_logged_in_during_scan(
     monkeypatch.setattr(engine, "attempt_term_login", term)
     host = _unix(valid_terms=["ssh"], valid_transfers=["shell"])
     s = await engine.run_survey(host, scan_ports=ports)
-    assert _row(s, "telnet", 9000).state == "supported"
+    assert _row(s, service, 9000).state == "supported"
     assert s.own_session_failure == f"ssh on port 1: connection refused; {remedy}"
 
 
@@ -2658,7 +2664,7 @@ async def test_a_unix_own_session_that_did_not_open_names_its_term_port_and_why(
 
 
 @pytest.mark.asyncio
-async def test_an_embedded_console_that_did_not_open_names_its_port_and_why(monkeypatch):
+async def test_an_embedded_console_that_did_not_open_names_its_port_and_why(seams, monkeypatch):
     """#1742: the embedded family's own session is its console; a refused one is the failure."""
 
     async def telnet_refused():
@@ -2981,6 +2987,13 @@ async def _embedded_console_moved(monkeypatch, **extra):
     monkeypatch.setattr(engine, "attempt_console_open", console)
     monkeypatch.setattr(engine, "check_snmp", snmp)
     return host, await engine.run_survey(host)
+
+
+@pytest.mark.asyncio
+async def test_failed_console_names_the_port_that_opened_during_the_sweep(monkeypatch):
+    host, survey = await _embedded_console_moved(monkeypatch)
+    assert not survey_contradictions(host, survey)
+    assert survey.own_session_failure.endswith("set telnet_options.port=2323")
 
 
 def _port_contradictions(host, s):
