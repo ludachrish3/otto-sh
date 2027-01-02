@@ -368,7 +368,9 @@ async def test_unix_soft_reboot_issues_reboot_sudo():
         log=LogMode.QUIET,
     )
     with patch.object(UnixHost, "run", new_callable=AsyncMock) as mock_run:
-        mock_run.return_value = Results.collect(items=[])
+        mock_run.return_value = Results.collect(
+            items=[CommandResult(status=Status.Success, retcode=0)]
+        )
         result = await host.reboot()
     mock_run.assert_awaited_once_with("reboot", sudo=True, timeout=10.0)
     assert result.status is Status.Success
@@ -380,7 +382,9 @@ async def test_zephyr_soft_reboot_issues_kernel_reboot():
 
     host = ZephyrHost(ip="192.0.2.1", element=Element(name="zephyr37_fat"), log=LogMode.QUIET)
     with patch.object(ZephyrHost, "run", new_callable=AsyncMock) as mock_run:
-        mock_run.return_value = Results.collect(items=[])
+        mock_run.return_value = Results.collect(
+            items=[CommandResult(status=Status.Success, retcode=0)]
+        )
         result = await host.reboot()
     mock_run.assert_awaited_once_with("kernel reboot cold", timeout=10.0)
     assert result.status is Status.Success
@@ -427,7 +431,9 @@ async def test_unix_shutdown_issues_shutdown_sudo():
 
     host = _busybox_host(await _userland_declaring(shutdown=APPLET_PRESENT))
     with patch.object(UnixHost, "run", new_callable=AsyncMock) as mock_run:
-        mock_run.return_value = Results.collect(items=[])
+        mock_run.return_value = Results.collect(
+            items=[CommandResult(status=Status.Success, retcode=0)]
+        )
         result = await host.shutdown()
     mock_run.assert_awaited_once_with("shutdown -h now", sudo=True, timeout=10.0)
     assert result.status is Status.Success
@@ -748,7 +754,9 @@ class TestShutdownEmitsTheChosenCommand:
             await _userland_declaring(shutdown=APPLET_ABSENT, poweroff=APPLET_PRESENT)
         )
         with patch.object(UnixHost, "run", new_callable=AsyncMock) as mock_run:
-            mock_run.return_value = Results.collect(items=[])
+            mock_run.return_value = Results.collect(
+                items=[CommandResult(status=Status.Success, retcode=0)]
+            )
             result = await host.shutdown()
         mock_run.assert_awaited_once_with("poweroff", sudo=True, timeout=10.0)
         assert result.status is Status.Success
@@ -757,7 +765,9 @@ class TestShutdownEmitsTheChosenCommand:
     async def test_a_gnu_host_is_sent_what_it_always_was(self):
         host = _busybox_host(await _userland_declaring(shutdown=APPLET_PRESENT))
         with patch.object(UnixHost, "run", new_callable=AsyncMock) as mock_run:
-            mock_run.return_value = Results.collect(items=[])
+            mock_run.return_value = Results.collect(
+                items=[CommandResult(status=Status.Success, retcode=0)]
+            )
             result = await host.shutdown()
         mock_run.assert_awaited_once_with("shutdown -h now", sudo=True, timeout=10.0)
         assert result.status is Status.Success

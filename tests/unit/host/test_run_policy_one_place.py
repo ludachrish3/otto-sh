@@ -177,19 +177,22 @@ async def test_run_and_exec_refuse_from_the_resolved_command_s_options(
 @pytest.mark.asyncio
 @pytest.mark.parametrize("dry", [False, True], ids=["live", "dry"])
 @pytest.mark.parametrize(
-    ("kwargs", "refused"),
+    "kwargs",
     [
-        pytest.param({"expects": [("x", "y")]}, "expects", id="call-expects"),
-        pytest.param({"sudo": True}, "sudo", id="call-sudo"),
-        pytest.param({"user": "other"}, "user", id="call-user"),
+        pytest.param({"expects": [("x", "y")]}, id="call-expects"),
+        pytest.param({"sudo": True}, id="call-sudo"),
+        pytest.param({"user": "other"}, id="call-user"),
     ],
 )
-async def test_a_call_option_is_refused_with_no_commands_at_all(dry, kwargs, refused):
-    """``run([])``: the refusal is about the call. Only ``run`` takes a list of commands."""
+async def test_a_call_with_no_commands_is_refused_whatever_its_options(dry, kwargs):
+    """``run([])`` runs nothing, so it is refused as that first (#1876), live or dry.
+
+    Before #1876 the call's unsupported option was refused, and a call with a
+    supported one returned an empty ``Results`` that read as ``Success``. Only
+    ``run`` takes a list of commands.
+    """
     from otto.host.element import Element
-    from otto.host.errors import UnsupportedOptionError
 
     host = _refusing_every_option()(ip="192.0.2.1", element=Element(name="z"), log=LogMode.QUIET)
-    with active_context(dry_run=dry), pytest.raises(UnsupportedOptionError) as raised:
+    with active_context(dry_run=dry), pytest.raises(ValueError, match="no commands"):
         await host.run([], timeout=5.0, **kwargs)
-    assert raised.value.option == refused

@@ -43,7 +43,12 @@ are *derived* from results.
   the order of its arguments:
   `await Results.gather(host.run("a"), other.exec("b"))`. If an await raises,
   the rest are cancelled and finish before the exception propagates
-  ({doc}`../../extend/async-patterns`).
+  ({doc}`../../extend/async-patterns`). A `Results` always holds at least one
+  command's result. An empty one used to read as `Success`, so a call that ran
+  nothing looked like a pass; now building one with no entries raises
+  `ValueError`, and so do `Results.gather()` with no awaits, `run([])` on a
+  host or a session (dry run or not) and `run_on_all_hosts([])`, each before
+  any host is reached.
 - {class}`~otto.result.NotRunResult` — a `CommandResult` for a command a dry
   run declined to issue. The one member of the family that is deliberately
   *not* data: reading `output` or `parsed` raises

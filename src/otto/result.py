@@ -621,7 +621,9 @@ class Results(Result, Sequence[CommandResult]):
     :attr:`parsed` list theirs. Build with :meth:`collect`, which computes
     the aggregate status: ``Success`` when every entry is ok, otherwise the
     first non-ok entry's status. Truthiness follows
-    :attr:`~otto.result.Result.is_ok`, not emptiness.
+    :attr:`~otto.result.Result.is_ok`. A Results always holds at least one
+    entry: building one with none raises :exc:`ValueError`, since an
+    aggregate of nothing would read as ``Success`` though nothing ran.
     """
 
     value: ClassVar[Any]
@@ -637,12 +639,23 @@ class Results(Result, Sequence[CommandResult]):
         value: Any = _UNSET,
         _entries: Sequence[CommandResult] = (),
     ) -> None:
-        """Store each field; a ``value=`` is the entries."""
+        """Store each field; a ``value=`` is the entries.
+
+        Raises:
+            ValueError: there are no entries. An empty aggregate would read as
+                ``Success`` (and truthy) though nothing ran.
+        """
         if value is not _UNSET:
             _warn_built(self)
+        entries = list(_entries if value is _UNSET else value)
+        if not entries:
+            # Truthiness follows is_ok, so an empty aggregate read as "everything passed".
+            raise ValueError(
+                "a Results needs at least one command's result and got none: nothing ran"
+            )
         object.__setattr__(self, "status", status)
         object.__setattr__(self, "msg", msg)
-        object.__setattr__(self, "_entries", list(_entries if value is _UNSET else value))
+        object.__setattr__(self, "_entries", entries)
 
     @classmethod
     def collect(cls, *, items: Sequence[CommandResult], msg: str = "") -> "Results":
@@ -679,11 +692,16 @@ class Results(Result, Sequence[CommandResult]):
         (``otto.cancel_safe.gather_cancelling``).
 
         Raises:
+            ValueError: no awaits were given; an empty aggregate would read as
+                ``Success`` though nothing ran.
             TypeError: an argument is not awaitable (nothing is started), or an
                 await gave something other than a ``CommandResult`` or a
                 ``Results``.
         """
         from otto.cancel_safe import gather_cancelling  # asyncio stays off this module's import
+
+        if not awaitables:
+            raise ValueError("Results.gather was given no awaits: nothing would run")
 
         entries: list[CommandResult] = []
         for given in await gather_cancelling(awaitables):
