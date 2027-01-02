@@ -27,6 +27,7 @@ from otto.host import process_stop
 from otto.host.session import LocalSession
 from otto.utils import Status, wait_for_async
 from scripts.process_group import proc_stat, signal_group
+from tests._fixtures.process_stop import short_term_grace
 from tests._fixtures.witness_shell import (
     NO_WITNESS,
     RUNNING,
@@ -125,7 +126,7 @@ async def test_a_member_that_ignores_term_is_killed_after_the_grace_when_the_lea
 ) -> None:
     # The shell exits on TERM at once; the member that ignores it is what is
     # left of the group once the grace is over, and gets KILL.
-    monkeypatch.setattr(process_stop, "_EXEC_REAP_TIMEOUT", 0.5)
+    short_term_grace(monkeypatch)
     w = tmp_path / "w"
     s = LocalSession()
     with _reaping([w]):

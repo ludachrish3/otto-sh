@@ -22,6 +22,7 @@ from otto.utils import wait_for_async
 from scripts.process_group import group_members, signal_group
 from tests._fixtures import witness_shell as wit
 from tests._fixtures.liveness import pid_running
+from tests._fixtures.process_stop import short_term_grace
 
 pytestmark = [pytest.mark.asyncio]
 
@@ -231,7 +232,7 @@ async def _gone(witness: Path) -> None:
 
 async def _timed_out_with_a_short_grace(monkeypatch, witness: Path, cmd: str) -> None:
     """Run *cmd* to its timeout on the local host, the stop gated on *witness*."""
-    monkeypatch.setattr(process_stop, "_EXEC_REAP_TIMEOUT", 0.5)
+    short_term_grace(monkeypatch)
     _gate_the_stop_on(monkeypatch, witness)
     r = await LocalHost().exec(cmd, timeout=0.5)
     assert r.timed_out

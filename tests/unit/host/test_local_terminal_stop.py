@@ -19,11 +19,12 @@ from typing import Any
 import pytest
 import pytest_asyncio
 
-from otto.host import _pty_relay, process_stop
+from otto.host import _pty_relay
 from otto.host.local_host import LocalHost
 from otto.host.session import LocalSession
 from otto.utils import wait_for_async
 from scripts.process_group import process_state
+from tests._fixtures.process_stop import short_term_grace
 
 pytestmark = pytest.mark.skipif(sys.platform == "win32", reason="no pseudo-terminals on Windows")
 
@@ -113,7 +114,7 @@ async def test_a_stopped_shell_is_continued_and_runs_its_exit_handler(
 async def test_an_exit_handler_that_never_stops_printing_does_not_outlive_the_close(
     host: LocalHost, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(process_stop, "_EXEC_REAP_TIMEOUT", 0.5)
+    short_term_grace(monkeypatch)
     tty = await host.open_session("tty")
     await tty.run("trap 'yes' EXIT")
     pid = _shell_pid(tty)

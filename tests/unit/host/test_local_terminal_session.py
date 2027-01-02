@@ -28,7 +28,7 @@ import pytest_asyncio
 from pydantic import SecretStr
 
 from otto import AppShell
-from otto.host import _pty_relay, process_stop
+from otto.host import _pty_relay
 from otto.host import session as session_module
 from otto.host.errors import (
     SessionNameInUseError,
@@ -45,6 +45,7 @@ from otto.host.session import (
 )
 from otto.utils import Status, wait_for, wait_for_async
 from scripts.process_group import process_state
+from tests._fixtures.process_stop import short_term_grace
 from tests.conftest import active_context
 
 pytestmark = pytest.mark.skipif(sys.platform == "win32", reason="no pseudo-terminals on Windows")
@@ -64,7 +65,7 @@ async def host() -> AsyncIterator[LocalHost]:
 @pytest.fixture
 def short_grace(monkeypatch: pytest.MonkeyPatch) -> None:
     """The local stop's grace, which the relay is handed too, shrunk through its one knob."""
-    monkeypatch.setattr(process_stop, "_EXEC_REAP_TIMEOUT", 0.5)
+    short_term_grace(monkeypatch)
 
 
 def _running(pid: int) -> bool:
