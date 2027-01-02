@@ -497,7 +497,7 @@ def test_current_user_after_an_unswept_loop_is_the_login_user_not_the_dead_sessi
         await host._session_mgr._session.close()
 
     asyncio.run(switch_then_leave())
-    assert host._session_mgr.current_user == "root"
+    assert host._session_mgr._session.current_user == "root"
 
     async def first_read():
         return host.current_user

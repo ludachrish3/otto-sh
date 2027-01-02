@@ -8466,11 +8466,12 @@ class SessionManager:
         """User the default session is currently running as.
 
         Seeded from the login user; changed only via switch_user/as_user.
-        Falls back to the login user before the default session is built.
+        The login user before the default session is built and once it is
+        dead: the next call opens a new one, which is the login's. Who an
+        enclosing ``as_user()`` named is :attr:`ambient_user`'s answer.
         """
-        if self._session is not None:
-            return self._session.current_user
-        return self._login_user()
+        live = self._live_default_session()
+        return self._login_user() if live is None else live.current_user
 
     @property
     def terminal_mapping(self) -> str:
@@ -8491,7 +8492,8 @@ class SessionManager:
         user it was opened as — the login target, after proxy hops. This is
         what lets ``exec`` inside ``async with host.as_user(X)`` run as X: the
         switch lives on the default session, and ``exec`` never touches that
-        session, so it has to be told.
+        session, so it has to be told. A dead session still answers with its
+        user, until the next call opens a new one (:attr:`current_user` does not).
         """
         if self._session is None or self._baseline_user is None:
             return None

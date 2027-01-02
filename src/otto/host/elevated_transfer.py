@@ -307,7 +307,8 @@ async def transfer_elevation(host: "UnixHost") -> str:
         ~otto.host.errors.UnsupportedOnUserlandError: no mechanism works,
             naming why each did not.
     """
-    login = host._acting_user(None)  # noqa: SLF001 — intra-package: the session's own identity
+    # The enclosing as_user()'s user first: its session may be dead, and it is refused all the same.
+    login = host._ambient_user() or host._acting_user(None)  # noqa: SLF001 — intra-package: the session's own identity
     uploads_as = host._connections.login_target  # noqa: SLF001 — intra-package: the host's own creds
     if login != uploads_as:
         raise StagingRefusedError(
