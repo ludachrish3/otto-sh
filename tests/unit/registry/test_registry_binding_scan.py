@@ -17,6 +17,7 @@ import ast
 import pytest
 
 from tests._fixtures.paths import CHECKOUT_ROOT
+from tests._fixtures.source_scan import spells_any
 
 # It reads the source tree, which is the same on every Python.
 pytestmark = pytest.mark.interpreter_agnostic
@@ -70,7 +71,15 @@ def _is_engine_ref(expr: ast.expr, names: set[str], modules: set[str]) -> bool:
 
 
 def scan(source: str, module: str = "otto.host.sample", is_package: bool = False) -> "list[str]":
-    """Every class in *source* that subclasses an engine type, however the type is imported."""
+    """Every class in *source* that subclasses an engine type, however the type is imported.
+
+    Every import of the engine spells its module's last name, except a
+    relative one from inside the engine's own package: any other source is
+    not parsed.
+    """
+    inside = module == ENGINE_MODULE or module.startswith(f"{ENGINE_MODULE}.")
+    if not inside and not spells_any(source, [ENGINE_MODULE.rpartition(".")[2]]):
+        return []
     tree = ast.parse(source)
     names, modules = _engine_aliases(tree, module, is_package)
     return [
@@ -105,6 +114,9 @@ def test_the_scan_sees_aliases_and_qualified_imports():
         == []
     )
     assert scan("class Ok(dict): ...") == []
+    # the one import that need not spell the module: a relative one inside it
+    inner = scan("from . import Registry\nclass Q(Registry): ...", module="otto.registry.parts")
+    assert inner == ["subclass Q"]
 
 
 def test_no_module_subclasses_an_engine_type():
@@ -212,7 +224,13 @@ def _builds_a_table(tree: ast.Module) -> bool:
 
 
 def scan_signatures(source: str) -> "list[str]":
-    """Every forbidden annotation on the registration surface of a table-building *source*."""
+    """Every forbidden annotation on the registration surface of a table-building *source*.
+
+    A table is built by calling an engine type by name, so a source that
+    spells none is not parsed.
+    """
+    if not spells_any(source, ENGINE):
+        return []
     tree = ast.parse(source)
     if not _builds_a_table(tree):
         return []

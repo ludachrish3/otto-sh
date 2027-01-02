@@ -15,6 +15,7 @@ import importlib.util
 from pathlib import Path
 
 from otto.cli.builtin_commands import builtin_command_names
+from tests._fixtures.source_scan import spells_any
 
 
 def _source(module: str) -> Path:
@@ -59,8 +60,9 @@ def test_every_decider_exists():
     missing = [
         f"{module}.{name}"
         for module, names in DECIDERS.items()
+        for functions in (_functions(module),)
         for name in names
-        if name not in _functions(module)
+        if name not in functions
     ]
     assert missing == []
 
@@ -70,27 +72,45 @@ def test_no_function_that_decides_marking_attaching_or_completion_names_a_comman
     found = [
         f"{module}.{function.name} names {node.value!r} (line {node.lineno})"
         for module, wanted in DECIDERS.items()
-        for function in (_functions(module)[name] for name in wanted)
+        for functions in (_functions(module),)
+        for function in (functions[name] for name in wanted)
         for node in ast.walk(function)
         if isinstance(node, ast.Constant) and isinstance(node.value, str) and node.value in names
     ]
     assert found == []
 
 
+_GONE = ("OPTION_GROUPS", "OPTION_VERBS", "option_group", "closed_to_options")
+
+
 def test_option_groups_and_option_verbs_are_gone():
     """The fixed lists of command names that marked or closed a command are gone, and unread."""
-    gone = ("OPTION_GROUPS", "OPTION_VERBS", "option_group", "closed_to_options")
     found = [
         f"{path.relative_to(SRC)}: {name}"
         for path in sorted(SRC.rglob("*.py"))
-        for name in gone
-        if name in _identifiers(path)
+        for name in sorted(_identifiers_among(path.read_text(), _GONE))
     ]
     assert found == []
 
 
-def _identifiers(path: Path) -> "set[str]":
-    tree = ast.parse(path.read_text())
+def test_the_scan_finds_a_gone_name_only_where_it_is_an_identifier():
+    """Positive controls: a use is found, however spelled; a mention in a comment is not."""
+    assert _identifiers_among("x = OPTION_GROUPS\n", _GONE) == {"OPTION_GROUPS"}
+    assert _identifiers_among("from a.b import option_group\n", _GONE) == {"option_group"}
+    assert _identifiers_among("def closed_to_options(): pass\n", _GONE) == {"closed_to_options"}
+    # Python reads identifiers NFKC-normalised: a fullwidth letter is the same name.
+    assert _identifiers_among("x = \uff2fPTION_VERBS\n", _GONE) == {"OPTION_VERBS"}
+    assert _identifiers_among("# OPTION_GROUPS\nx = 'option_group'\n", _GONE) == set()
+
+
+def _identifiers_among(text: str, names: "tuple[str, ...]") -> "set[str]":
+    """Those of *names* that *text* uses as an identifier; parsed only if it spells one."""
+    if not spells_any(text, names):
+        return set()
+    return _identifiers(ast.parse(text)) & set(names)
+
+
+def _identifiers(tree: ast.Module) -> "set[str]":
     names: set[str] = set()
     for node in ast.walk(tree):
         if isinstance(node, ast.Name):
