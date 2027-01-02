@@ -45,7 +45,7 @@ async def _cancel_once(task: "asyncio.Future[Any]", reached: asyncio.Event) -> B
 
 def _failing_nc_reap() -> Any:
     async def cancel_and_reap(_self: Any, listen_task: "asyncio.Task[Any]", _port: int) -> None:
-        # The listener task is cancelled, then the remote reap fails.
+        # The listener task has ended, and the teardown fails all the same.
         listen_task.cancel()
         await asyncio.gather(listen_task, return_exceptions=True)
         raise OSError("reap failed")

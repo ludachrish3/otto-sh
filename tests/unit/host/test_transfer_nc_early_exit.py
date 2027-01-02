@@ -25,6 +25,9 @@ from otto.result import CommandResult, Result
 from otto.utils import Status
 from tests.unit.host.nc_spawn_support import spawn_once_typed
 
+# These fakes' listeners run until they are cancelled: no close ends them.
+pytestmark = pytest.mark.usefixtures("short_end_by_close_bound")
+
 
 def _ok(output: str = "") -> CommandResult:
     return CommandResult(command="", output=output, status=Status.Success, retcode=0)

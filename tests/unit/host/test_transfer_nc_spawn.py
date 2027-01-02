@@ -31,6 +31,9 @@ from tests.unit.host.test_transfer_nc_shared_port import (
     _make_ft,
 )
 
+# These fakes' listeners run until they are cancelled: no close ends them.
+pytestmark = pytest.mark.usefixtures("short_end_by_close_bound")
+
 _READY_TIMEOUT = 0.05
 _OPEN = 0.3  # how long the fake session takes to open: longer than the readiness timeout
 

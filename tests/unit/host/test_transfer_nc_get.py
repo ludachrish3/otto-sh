@@ -35,6 +35,9 @@ from otto.utils import Status
 from tests._fixtures.argv_stub import recorded, run_sh, stub_env
 from tests._fixtures.progress import ProgressEvent, assert_progress_invariants
 
+# These fakes' listeners run until they are cancelled: no close ends them.
+pytestmark = pytest.mark.usefixtures("short_end_by_close_bound")
+
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------

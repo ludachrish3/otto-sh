@@ -145,9 +145,8 @@ Same argument the shell backend's
 nc's numbers: comfortably above the reap's healthy cost, and a
 fraction of the window the interrupt promised.
 
-A HEALTHY REAP IS MILLISECONDS -- joining a cancelled local task, whose
-stop of its remote command is one second channel and one look, then a
-connect-and-close through a forward that already exists -- and its
+A HEALTHY REAP IS MILLISECONDS -- a connect-and-close through a forward that
+already exists, then the end of the listener's command -- and its
 healthy-but-slow worst case is 3 s: `_connect_with_retry`'s 2 s budget for a
 listener that has not bound yet, plus the 1 s ``wait_closed``. 5 s clears
 that with room and still cuts the UNhealthy shape, where this method's own
@@ -161,12 +160,17 @@ hard cap (`_NC_LISTENER_HARD_CAP_S`) does not already cover -- while the leak
 this reap exists to close is measured in the todo as a listener outliving the
 10 s teardown deadline by up to 20 s.
 
-The bound does not grow by the marked stop's ``TERM`` grace
-(:data:`~otto.host.process_stop.MARKED_TERM_GRACE`). The stop the join waits
-for sends ``TERM`` first, and netcat ends on ``TERM``, so the join costs one
-look more than before, not the grace. A listener that ignored ``TERM`` is cut
-off at this bound exactly as before, and is ended by the remote sweep, which
-keeps running, or by its lifetime cap (issue #1352 tracks that case).
+When the close does not end the listener, its command is stopped after this
+bound has passed or the close was given up, and the session's own bound holds
+for that stop (:meth:`~otto.host.session.ShellSession._stop_bound`).
+"""
+
+_END_BY_CLOSE_BOUND = 2.0
+"""Seconds a teardown waits for a listener to end after otto connected and closed.
+
+The event waited for is the end of the listener's command, which comes in
+milliseconds (:meth:`NcFileTransfer._end_by_close`). This bounds the wait for
+a listener that never got the close.
 """
 
 # Hard lifetime cap for a remote `nc -l`, applied via `timeout` (see
@@ -1197,23 +1201,16 @@ class NcFileTransfer(UnixFileTransfer):
         reaches through ``_warmup_for_transfer``. Both halves are pinned in
         ``tests/unit/host/test_transfer_nc_listener_reap.py``.
 
-        **Precondition, unobvious and load-bearing.** GNU ``timeout`` calls
-        ``setpgid(0,0)``, which would move ``nc`` out of the foreground
-        process group and so out of reach of the SIGHUP a session hangup
-        delivers — the cap outliving the session it was meant to be bounded
-        by. It does not, because a job-control shell has *already* put the
-        foreground job in its own process group and handed it the terminal, so
-        the call is a no-op. Measured on a pty running ``bash -i`` by closing
-        the master: unwrapped, wrapped, and wrapped with ``--foreground`` all
-        die on hangup; only ``set +m`` (job control off) leaves the listener
-        alive with ``ppid=1``.
-
-        So this is correct only while the listener is spawned as a plain
-        foreground job. Compose it into ``( … )``, ``$( … )``, or any shell
-        with job control disabled and the leak comes back. That is pinned by
-        ``test_the_listener_spawns_are_plain_foreground_commands`` rather than
-        defended with ``--foreground``, which measurably changes nothing on
-        either otto path.
+        **On a terminal, the cap takes the listener out of its session's reach.**
+        This is GNU ``timeout``, which calls ``setpgid(0,0)``; BusyBox's stays
+        in its caller's group. The exec frame runs the command in a subshell,
+        whose process group is the one the terminal signals, so GNU ``timeout``
+        and its ``nc`` leave it: neither a Ctrl-C nor the hang-up of the
+        session ends them. Measured on a pty running bash. ``--foreground``
+        would keep them in reach, but BusyBox has no such option and
+        ``timeout_style`` does not tell the two apart (#2549).
+        While otto is alive :meth:`_cancel_and_reap` ends the listener; an
+        otto that was killed leaves it until this cap (#2548).
 
         **Degrades to empty in FOUR cases, not three.** The device has no
         ``timeout``; it has one whose style this build was never taught; no
@@ -2394,20 +2391,9 @@ class NcFileTransfer(UnixFileTransfer):
                 # on that exit — the command carries nothing that ends a
                 # listener (see `_listener_command`) — and leaving the block
                 # on the timeout branch below reaps it.
-                try:
-                    await asyncio.wait_for(
-                        listen_task,
-                        timeout=self._nc_options.listener_timeout,
-                    )
-                except (asyncio.TimeoutError, TimeoutError):
-                    return Result(
-                        status=Status.Error,
-                        msg=(
-                            f"nc listener on port {port} did not exit within "
-                            f"{self._nc_options.listener_timeout}s of transfer end "
-                            f"(orphaned listener — likely a remote port collision)"
-                        ),
-                    )
+                still_up = await self._await_listener_exit(listen_task, port)
+                if still_up is not None:
+                    return still_up
                 return Result(status=Status.Success, value=dst)
 
         async def _get_one(src: Path) -> Result:
@@ -2633,20 +2619,44 @@ class NcFileTransfer(UnixFileTransfer):
                 self._release_port(port)
 
     async def _cancel_and_reap(self, listen_task: "asyncio.Task[CommandResult]", port: int) -> None:
-        """Cancel and join a listener task (get or put path), then reap the remote ``nc -l``.
+        """End a listener nobody waits for any more (get or put path), and its task.
 
-        ``suppress(Exception)``, not ``BaseException``: this runs inside
-        ``compensate()``'s shield, so a genuine ``CancelledError`` landing
-        here (compensate cancelling this work when
-        :data:`_INTERRUPTED_REAP_TIMEOUT` expires, or a caller cancellation
-        racing the join) must propagate — swallowing it would let the reap
-        start fresh network I/O AFTER the bound already fired, which the
-        caller's one remaining cancel can't then kill.
-        ``gather(..., return_exceptions=True)`` only raises when THIS await
-        itself is cancelled, so ``Exception`` alone still covers every
-        listener-join failure ``_reap_nc_listener`` doesn't already
-        best-effort internally.
+        The connect-and-close comes first, and what is waited for is the end
+        of the listener's own command: its exit status says that no netcat is
+        left. The command is stopped only when that status does not come. The
+        stop cannot come first: over telnet it is a Ctrl-C, which a netcat
+        under GNU ``timeout`` never gets (see :meth:`_listener_prefix_for`),
+        so it used up :data:`_INTERRUPTED_REAP_TIMEOUT` and the close never ran.
         """
+        # LEFT OPEN ON PURPOSE, to keep this simple. If one turns out to matter,
+        # this is when it happens, what it does and where it is fixed:
+        #
+        # 1. Through a hop, a close made before the listener has bound its port
+        #    is lost: the local forward accepts it all the same. Over telnet
+        #    the stop below does not reach netcat either, so the listener stays
+        #    until its cap and holds its port. Fix: a stop that reaches it
+        #    (#2549); or repeat the close in `_end_by_close` until the listener
+        #    has given its status.
+        # 2. The same early close, and the session dies before the stop: same
+        #    result. Fix: a hang-up that reaches netcat (#2548).
+        # 3. `asyncio.wait_for` on Python 3.10 and 3.11 drops a cancellation
+        #    that lands in the loop turn its await finishes. In
+        #    `_reap_nc_listener` and `_connect_with_retry` the teardown then
+        #    runs on for some seconds, and an interrupted `probe` may go on.
+        #    Fix: `otto.cancel_safe.await_within` there and around the survey's
+        #    own steps (#1322), closing a connection that was made in that turn.
+        # 4. A forward that hangs holds the close for the whole
+        #    `_INTERRUPTED_REAP_TIMEOUT`, and the stop comes after it, so the
+        #    teardown can take about ten seconds. Fix: start the stop while
+        #    the close is still waiting.
+        # 5. A firewall lets telnet through and not netcat's port: no close can
+        #    arrive, and over telnet the stop does not either, so the listener
+        #    stays until its cap. Fix: a stop that reaches it (#2549).
+        # 6. A host class with its own `exec` does not say when a command was
+        #    typed. A put cancelled before that can still type it here, which
+        #    empties the destination file, as a put cancelled a moment later
+        #    does anyway. Fix: stop the command first when nothing says that
+        #    it was typed.
         if _listener_gave_status(listen_task):
             # Nothing to reap: our nc already accepted and exited. Matters on
             # the GET empty-transfer branch, the DESIGNED recovery for the
@@ -2655,10 +2665,58 @@ class NcFileTransfer(UnixFileTransfer):
             # task that was cancelled, raised or gave no exit status says
             # nothing about the remote netcat, so it is still reaped.
             return
-        listen_task.cancel()
-        await _join_cancelled(listen_task)
-        with suppress(Exception):
-            await self._reap_nc_listener(port)
+        try:
+            with suppress(Exception):
+                await self._end_by_close(listen_task, port, timeout=_END_BY_CLOSE_BOUND)
+        finally:
+            if not _listener_gave_status(listen_task):
+                listen_task.cancel()
+                await _join_cancelled(listen_task)
+
+    async def _end_by_close(
+        self, listener: "asyncio.Task[CommandResult]", port: int, *, timeout: float
+    ) -> bool:
+        """Connect to *port* and close, then wait up to *timeout* for the *listener* to end.
+
+        Nothing is cancelled; the caller reads the listener's end off its
+        task. A connect that failed on a direct route waits for nothing: no
+        connection reached the listener, so nothing would end it. Through a
+        hop the connect reaches a local forward before anything remote
+        answers, so it proves nothing either way and the wait follows.
+
+        Returns:
+            Whether the connect succeeded.
+        """
+        connected = await self._reap_nc_listener(port)
+        if connected or self._connections.has_tunnel:
+            await asyncio.wait({listener}, timeout=timeout)
+        return connected
+
+    async def _await_listener_exit(
+        self, listener: "asyncio.Task[CommandResult]", port: int
+    ) -> Result | None:
+        """Wait for the *listener* to exit once its transfer's connection is closed.
+
+        Bounded by ``nc_options.listener_timeout``: returns the attempt's
+        failure when it has not exited by then or its command timed out,
+        ``None`` when it has, and raises what else its command raised. The
+        task is never cancelled here, neither on that timeout nor by a
+        cancellation of the caller: how a listener still running is ended is
+        :meth:`_cancel_and_reap`'s alone.
+        """
+        bound = self._nc_options.listener_timeout
+        with suppress(asyncio.TimeoutError, TimeoutError):
+            done, _ = await asyncio.wait({listener}, timeout=bound)
+            if done:
+                listener.result()
+                return None
+        return Result(
+            status=Status.Error,
+            msg=(
+                f"nc listener on port {port} did not exit within {bound}s of transfer end "
+                f"(orphaned listener — likely a remote port collision)"
+            ),
+        )
 
     async def _measure_listener_checks(
         self,
@@ -2732,9 +2790,9 @@ class NcFileTransfer(UnixFileTransfer):
             if listener.done():
                 into.ended_early = True
             else:
-                connected = await self._reap_nc_listener(into.port)
-                if connected or self._connections.has_tunnel:
-                    await asyncio.wait({listener}, timeout=_INTERRUPTED_REAP_TIMEOUT)
+                connected = await self._end_by_close(
+                    listener, into.port, timeout=_INTERRUPTED_REAP_TIMEOUT
+                )
                 if connected and not self._connections.has_tunnel:
                     # Through a hop the connect reaches a local forward
                     # before anything remote answers, so it proves nothing.
@@ -2891,20 +2949,9 @@ class NcFileTransfer(UnixFileTransfer):
                 # transfer. `-w` does NOT cap an OpenBSD listener; this is the
                 # asyncio-level backstop. On timeout, surface an error and let
                 # `_put_one`'s retry take another port.
-                try:
-                    await asyncio.wait_for(
-                        listen_task,
-                        timeout=self._nc_options.listener_timeout,
-                    )
-                except (asyncio.TimeoutError, TimeoutError):
-                    return Result(
-                        status=Status.Error,
-                        msg=(
-                            f"nc listener on port {port} did not exit within "
-                            f"{self._nc_options.listener_timeout}s of transfer end "
-                            f"(orphaned listener — likely a remote port collision)"
-                        ),
-                    )
+                still_up = await self._await_listener_exit(listen_task, port)
+                if still_up is not None:
+                    return still_up
 
                 # `_wait_for_remote_listener` only checks socket LISTEN state,
                 # not whether nc has entered its accept loop. Under load the
