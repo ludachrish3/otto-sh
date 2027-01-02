@@ -262,13 +262,9 @@ class PosixFileOps(UserlandHost):
                 failed, or the tree holds a name a line-oriented listing
                 cannot carry.
         """
-        from .recursive_transfer import ListingError, parse_listing, walk_script
+        from .recursive_transfer import walk_with
 
-        result = await exec_own(self, walk_script(self._q(path)))
-        refuse_declined_fact(result, asked=f"walk({str(path)!r})")
-        if not result.status.is_ok:
-            raise ListingError(f"{path}: tree listing failed: {result.output}")
-        return parse_listing(result.output, Path(path))
+        return await walk_with(lambda script: exec_own(self, script), Path(path))
 
     async def _mkdir_all(self, paths: "list[Path]", *, user: str | None = None) -> Result:
         """Create every directory in *paths* (``mkdir -p``) in ONE command; ``Success`` for none.
@@ -286,8 +282,9 @@ class PosixFileOps(UserlandHost):
         """
         if not paths:
             return Result(status=Status.Success)
-        cmd = "mkdir -p " + " ".join(self._q(p) for p in paths)
-        result = await exec_own(self, cmd, user=user)
+        from .transfer.base import mkdir_p_command
+
+        result = await exec_own(self, mkdir_p_command(paths), user=user)
         return Result(status=result.status, msg=result.output)
 
     @cli_exposed(help_="Remove path (`rm`); `--recursive` adds `-r`, `--force` adds `-f`.")
