@@ -635,12 +635,32 @@ async def test_two_supported_undeclared_ports_produce_no_pin_and_a_footnote(seam
     assert "ssh: supported on 2222 and 2223; choose one in ssh_options.port" in s.footnotes
 
 
+_OFF_THERE = " and turn accepts_iac_nop off there until that server was checked"
+_OFF_IN_THE_PRODUCT_TOO = (
+    "; a product's [host_preferences] has accepts_iac_nop on for this host and wins over the lab "
+    "entry, so turn it off in that product's .otto/settings.toml too"
+)
+
+
 @pytest.mark.asyncio
-@pytest.mark.parametrize("accepts", [True, False])
+@pytest.mark.parametrize(
+    ("written", "preferred", "clause"),
+    [
+        (True, None, _OFF_THERE),
+        (None, None, ""),
+        (None, True, _OFF_THERE + _OFF_IN_THE_PRODUCT_TOO),
+        (True, True, _OFF_THERE + _OFF_IN_THE_PRODUCT_TOO),
+        (True, False, _OFF_THERE),
+    ],
+    ids=["written", "off", "preferred", "written-and-preferred", "written-and-preferred-off"],
+)
 async def test_the_choice_between_two_telnet_ports_says_to_turn_accepts_iac_nop_off(
-    seams, monkeypatch, accepts
+    seams, monkeypatch, written, preferred, clause
 ):
-    """No pin moves the port here, so the line that names the two says what the pin would do."""
+    """No pin moves the port here, so the line that names the two says what the pin would do.
+
+    A product's preference wins over the lab entry, so one that has it on is named too.
+    """
 
     async def inventory(run, *, elevate):
         listeners = [Listener("tcp", "0.0.0.0", port, "telnetd") for port in (2323, 2324)]
@@ -656,17 +676,20 @@ async def test_the_choice_between_two_telnet_ports_says_to_turn_accepts_iac_nop_
     monkeypatch.setattr(engine, "dial_direct", dial)
     monkeypatch.setattr(engine, "run_inventory", inventory)
     monkeypatch.setattr(engine, "attempt_term_login", term)
-    s = await engine.run_survey(
-        _unix(
-            ssh_options=SshOptions(port=22),
-            telnet_options=TelnetOptions(port=23, accepts_iac_nop=accepts),
-            valid_terms=["telnet", "ssh"],
-            term="ssh",
-            valid_transfers=["shell"],
-        )
+    key, name = "telnet_options", "accepts_iac_nop"
+    host = build_host(
+        {
+            "ip": "10.0.0.1",
+            "creds": [{"login": "admin"}],
+            "valid_terms": ["telnet", "ssh"],
+            "term": "ssh",
+            "valid_transfers": ["shell"],
+            key: {"port": 23} if written is None else {"port": 23, name: written},
+        },
+        preferences={} if preferred is None else {".*": {key: {name: preferred}}},
     )
+    s = await engine.run_survey(host)
     assert "telnet" not in s.working_ports
-    clause = " and turn accepts_iac_nop off there until that server was checked" if accepts else ""
     line = f"telnet: supported on 2323 and 2324; choose one in telnet_options.port{clause}"
     assert [note for note in s.footnotes if note.startswith("telnet:")] == [line]
 

@@ -677,6 +677,24 @@ async def test_a_far_end_that_answers_every_noop_is_answered_64_times():
         assert await _before_the_next_write(client, far) == _NOP
 
 
+async def test_typed_data_that_looks_like_the_two_bytes_stays_whole():
+    """``FF F1`` typed by a user is data: the device gets it once, beside otto's own two bytes.
+
+    The device's input is the same however the network cuts the stream,
+    between the two bytes included.
+    """
+    async with _line("telnet") as (client, far):
+        await _hears(client, far)
+        client.writer.write(b"before" + _NOP + b"after")
+        await _hears(client, far)
+        client.writer.write(b"END")
+        wire = await far.gets(b"END")
+        assert wire == _NOP + b"before\xff" + _NOP + b"after" + _NOP + b"END"
+        for cut in range(len(wire) + 1):
+            device = _Parser()
+            assert device.feed(wire[:cut]) + device.feed(wire[cut:]) == b"before\xff\xf1afterEND"
+
+
 def _session_of(client: Any, **pacing: Any) -> TelnetSession:
     which = "console_client" if isinstance(client, ConsoleClient) else "client"
     return TelnetSession(client.reader, client.writer, **{which: client}, **pacing)

@@ -18,7 +18,7 @@ from rich.text import Text
 from ..transfer.nc_scripts import LADDER_OPTION, LISTENER_OPTION, PORT_OPTION
 from ..userland import Contradiction, pin_member, pin_table, pinned_value
 from .engine import dialling_terms, port_table
-from .login import OF_THE_DECLARED_PORT, on_at_the_declared_port
+from .login import OF_THE_DECLARED_PORT, kept_on_by_a_preference, on_at_the_declared_port
 
 if TYPE_CHECKING:
     from ..host import BaseHost
@@ -539,18 +539,13 @@ def survey_pin_notes(host: "BaseHost", survey: "Survey") -> list[str]:
     ``[host_preferences]`` win over the lab entry, so the pasted ``false`` alone
     would not keep the value off for the server at the new port.
     """
-    lab_entry = getattr(host, "lab_entry", None)
-    if lab_entry is None:
-        return []
     return [
         f"{key}: a product's [host_preferences] has {name} on for this host and wins over the "
         f"false above; turn it off in that product's .otto/settings.toml too before you use "
         f"port {port}"
         for proto, port in sorted(survey.working_ports.items())
         for key in [port_table(proto)]
-        for name in OF_THE_DECLARED_PORT
-        if name in lab_entry.option_preferences.get(key, {})
-        and getattr(getattr(host, key, None), name, False)
+        for name in kept_on_by_a_preference(host, key)
     ]
 
 

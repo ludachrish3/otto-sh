@@ -57,6 +57,7 @@ from .login import (
     attempt_ftp_login,
     attempt_term_login,
     classify_login_error,
+    kept_on_by_a_preference,
     on_at_the_declared_port,
     session_login,
 )
@@ -1025,6 +1026,12 @@ def _resolve(survey: Survey, host: "BaseHost") -> None:
             note = f"{proto}: supported on {joined}; choose one in {key}.port"
             if on := on_at_the_declared_port(host, key):
                 note += f" and turn {' and '.join(on)} off there until that server was checked"
+            if kept := kept_on_by_a_preference(host, key):
+                note += (
+                    f"; a product's [host_preferences] has {' and '.join(kept)} on for this host "
+                    "and wins over the lab entry, so turn it off in that product's "
+                    ".otto/settings.toml too"
+                )
             survey.footnotes.append(note)
 
 
