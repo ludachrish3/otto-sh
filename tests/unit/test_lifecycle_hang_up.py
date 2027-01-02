@@ -30,7 +30,7 @@ from tests._fixtures.controlling_pty import ControllingPty, spawn_on_controlling
 from tests._fixtures.marked_processes import kill_marked
 from tests._fixtures.paths import CHECKOUT_ROOT
 
-_CHILD = r"""
+CHILD_PRELUDE = r"""
 import asyncio, logging, os, signal, sys
 from pathlib import Path
 from unittest.mock import AsyncMock
@@ -39,8 +39,10 @@ from otto import lifecycle
 from otto.host.element import Element
 from otto.host.login_proxy import Cred
 from otto.host.unix_host import UnixHost
+from otto.host.local_host import LocalHost
+from otto.invocation import acquire_boundary_waiting
 from otto.logger.mode import LogMode
-from otto.utils import wait_for
+from otto.utils import wait_for, wait_for_async
 from tests.unit.host.test_session_terminal_mode import _PipeConnection, _PipeProcess
 
 home, mode = Path(sys.argv[1]), sys.argv[2]
@@ -63,15 +65,21 @@ class _Log(logging.Handler):
 
 
 logging.getLogger("otto.lifecycle").addHandler(_Log())
-close = UnixHost.close
 
 
-async def observed_close(self):
-    await close(self)
-    say("CLOSED")
+def observed_close(cls):
+    close = cls.close
+
+    async def observed(self):
+        say("CLOSING")
+        await close(self)
+        say("CLOSED")
+
+    cls.close = observed
 
 
-UnixHost.close = observed_close
+observed_close(UnixHost)
+observed_close(LocalHost)
 
 
 def custom(signum, frame):
@@ -123,6 +131,19 @@ def on_a_host(body):
 
     return run
 
+
+async def started():
+    path = home / "pid"
+    await wait_for_async(
+        lambda: path.exists() and path.read_text().endswith("\n"),
+        30, interval=0.01, on_timeout="the command never ran",
+    )
+"""
+"""What a child of these tests begins with, on its own for other files' children."""
+
+_CHILD = (
+    CHILD_PRELUDE
+    + r"""
 
 @on_a_host
 async def command(host):
@@ -216,6 +237,7 @@ if signal.getsignal(signal.SIGHUP) is before:
 say(f"STATUS {status}")
 sys.exit(status)
 """
+)
 
 
 _MARK = "OTTO_HANGUP_CHILD"
@@ -279,9 +301,9 @@ def _running(pid: int) -> bool:
     return process_state(pid) not in (None, "Z")
 
 
-def _script(tmp_path: Path) -> Path:
+def _script(tmp_path: Path, source: str = _CHILD) -> Path:
     script = tmp_path / "child.py"
-    script.write_text(_CHILD)
+    script.write_text(source)
     return script
 
 
@@ -299,13 +321,13 @@ def _stop(child: _Child, env: dict[str, str]) -> None:
 
 
 @contextlib.contextmanager
-def _child(tmp_path: Path, mode: str, *prefix: str) -> Generator[_Child]:
+def _child(tmp_path: Path, mode: str, *prefix: str, source: str = _CHILD) -> Generator[_Child]:
     """Run the child in *mode*, its streams a file; *prefix* is what starts it (``nohup``)."""
     env = _env()
     out = tmp_path / "output"
     with out.open("wb") as sink:
         proc = subprocess.Popen(
-            [*prefix, sys.executable, str(_script(tmp_path)), str(tmp_path), mode],
+            [*prefix, sys.executable, str(_script(tmp_path, source)), str(tmp_path), mode],
             stdin=subprocess.DEVNULL,
             stdout=sink,
             stderr=sink,

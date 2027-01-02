@@ -12,11 +12,13 @@ import pytest
 from pydantic import SecretStr
 
 import otto.host.session as session_mod
+from otto import invocation
 from otto.host.command_frame import ZephyrFrame
 from otto.host.errors import PasswordRefusedError
 from otto.host.host import CredentialExpect
 from otto.host.session import ShellSession
 from otto.utils import wait_for_async
+from tests._fixtures.clock import LONG_DEADLINE, stepped_loop_clock
 from tests._fixtures.session_stop import old_mark_only
 from tests.unit.host._session_feed import scripted_shell, scripted_shell_unopened
 from tests.unit.host.test_session import idle_exec_sessions
@@ -305,3 +307,115 @@ async def test_a_stop_that_raises_never_replaces_the_error_that_unwound_the_exec
     assert made[-1].ops.count("write:'\\x03'") == 1  # the stop ran, and failed
     assert not made[-1].alive
     assert idle_exec_sessions(mgr) == []
+
+
+async def test_a_cancellation_of_the_step_s_own_reaches_the_caller(monkeypatch):
+    """Only a read that the end of the loop cancelled ends as a lost connection."""
+    s = await scripted_shell()
+
+    async def cancelled(*_args: object, **_kwargs: object) -> None:
+        raise asyncio.CancelledError("a callback's own")
+
+    monkeypatch.setattr(s, "_run_cmd_inner", cancelled)
+    task = asyncio.ensure_future(s.run_cmd(cmd="c", timeout=LONG_DEADLINE))
+    done, _ = await asyncio.wait({task}, timeout=10)
+    task.cancel()
+    assert done == {task}, "the call never ended"
+    assert task.cancelled()
+
+
+async def test_a_command_made_ready_while_the_loop_ends_is_not_even_begun(monkeypatch):
+    """An eager task (Python 3.12) writes as it is made, so the look comes before it."""
+    s = await scripted_shell()
+    registry = invocation._REGISTRIES.setdefault(asyncio.get_running_loop(), invocation._Registry())
+    ending = registry.ended = asyncio.Event()
+    begun: list[object] = []
+
+    async def ready() -> None:
+        waits.set()
+
+    waits = asyncio.Event()
+    monkeypatch.setattr(s, "_ensure_ready", ready)
+    monkeypatch.setattr(s, "_run_cmd_inner", lambda *args, **_kwargs: begun.append(args))
+    task = asyncio.ensure_future(s.run_cmd(cmd="c", timeout=LONG_DEADLINE))
+    try:
+        await asyncio.wait_for(waits.wait(), 10)
+        await s.close()  # as the end closes its host
+    finally:
+        registry.ended = None
+        ending.set()
+    result = await asyncio.wait_for(task, 10)
+    assert "Session died" in result.output, "the end of a command whose connection was closed"
+    assert begun == []
+
+
+class _Interrupt(BaseException):
+    """A KeyboardInterrupt's path through the code, without ending the test's own loop."""
+
+
+@pytest.mark.parametrize("moment", ["_sweep", "_cut_short", "_abandon_outstanding"])
+async def test_a_command_in_a_finally_goes_on_however_the_end_of_the_loop_is_interrupted(
+    monkeypatch, moment
+):
+    """The one cancel of its task is used up: nothing but the end itself can let it go on.
+
+    The runner cancels every task right after the sweep returned, or while the
+    closes are cut short; or the abandonment itself is interrupted.
+    """
+    s = await scripted_shell()
+    loop = asyncio.get_running_loop()
+    boundary = invocation.acquire_boundary(loop, deadline=LONG_DEADLINE)
+    registry = invocation._REGISTRIES[loop]
+    begun: list[bool] = []
+
+    async def begins(*_args: object, **_kwargs: object) -> None:
+        begun.append(bool(registry.ended))
+
+    monkeypatch.setattr(s, "_run_cmd_inner", begins)
+
+    async def works() -> None:
+        try:
+            await asyncio.Event().wait()
+        finally:
+            await s.run_cmd(cmd="c", timeout=LONG_DEADLINE)
+
+    worker = asyncio.ensure_future(works())
+    other = invocation.command_starts(lambda: None)
+    end = asyncio.ensure_future(boundary.release(label="t", loop_ends=True))
+
+    def cancel_all() -> None:
+        worker.cancel()
+        end.cancel()
+
+    original = getattr(invocation, moment)
+
+    async def swept(*args: object, **kwargs: object) -> None:
+        await original(*args, **kwargs)
+        loop.call_soon(cancel_all)
+
+    async def cut_short(*args: object, **kwargs: object) -> None:
+        loop.call_soon(cancel_all)
+        await original(*args, **kwargs)
+
+    def abandoned(*_args: object, **_kwargs: object) -> None:
+        raise _Interrupt
+
+    doubles = {"_sweep": swept, "_cut_short": cut_short, "_abandon_outstanding": abandoned}
+    monkeypatch.setattr(invocation, moment, doubles[moment])
+    with stepped_loop_clock() as clock:
+        await wait_for_async(
+            lambda: bool(registry.ended), 10, interval=0.01, on_timeout="the end never began"
+        )
+        if moment == "_sweep":
+            other.cancel()
+        else:
+            clock.advance()  # all of the deadline
+        with pytest.raises((asyncio.CancelledError, _Interrupt)):
+            await end
+        if moment == "_abandon_outstanding":
+            worker.cancel()  # the runner's, which comes only now
+        done, _ = await asyncio.wait({worker}, timeout=5)
+        worker.cancel()
+        other.cancel()
+    assert done == {worker}, "the command waits for a cancel that never comes"
+    assert begun == [False]

@@ -1091,7 +1091,9 @@ async def compensate(
     them with ``deadline=0`` / ``timeout=0`` (fires on the next loop turn),
     never wall-clock waits.
     """
-    task = asyncio.ensure_future(coro)
+    from .invocation import start_unstopped
+
+    task = start_unstopped(coro)
     deadline_timer: "asyncio.TimerHandle | None" = None
     if held is not None:
         deadline_timer = _arm_teardown_deadline(task, deadline)
@@ -1368,7 +1370,7 @@ class _CommandRun:
                 body_error = exc
             if not self.forced:
                 with contextlib.suppress(_ForcedAbandon):
-                    await self._race_force(boundary.release(label=label))
+                    await self._race_force(boundary.release(label=label, loop_ends=True))
             # Forced before or during the release: abandon the loop's hosts now,
             # with no await, so a close the abandoned body or a cut-short sweep
             # awaits on the way out finds nothing to drain, and nothing dials
@@ -1450,8 +1452,10 @@ def run_command(
     Holds a cleanup boundary on the command's loop for the body's duration;
     releasing it closes every host that connected on that loop, context or
     not, before the loop exits. On interruption the body is cancelled first,
-    which stops its commands (``ShellSession._stop_cancelled``); only then are
-    the sessions closed (:meth:`~otto.host.session.SessionManager.close_all`).
+    which stops its commands (``ShellSession._stop_cancelled``). However the
+    body ends, a command that another task still runs is stopped too
+    (``otto.invocation._stop_commands``); only then are the sessions closed
+    (:meth:`~otto.host.session.SessionManager.close_all`).
 
     Then it raises ``SystemExit(128 + signum)`` — 130 for SIGINT, 143 for
     SIGTERM, 129 for SIGHUP — after the graceful sweep, or after abandoning

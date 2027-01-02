@@ -40,7 +40,7 @@ from typing import TYPE_CHECKING, Any, Concatenate, ParamSpec, TypeVar, cast, ov
 from pydantic import SecretBytes, SecretStr
 from typing_extensions import Never, Self, override
 
-from ..cancel_safe import result_within
+from ..cancel_safe import await_within, result_within
 from ..errors import OttoError
 from ..models.base import Cred
 from . import login_proxy
@@ -1755,6 +1755,9 @@ class ShellSession(ABC, _ReadHookGuard):
         """
         return self._exec_baseline_lost
 
+    _close_ends_command: bool = False
+    """Whether :meth:`close` itself stops a running command, and the rest of its line with it."""
+
     reads_a_terminal: bool = True
     """Whether this session's shell reads a terminal; ``False`` for a pipe.
 
@@ -3377,6 +3380,10 @@ class ShellSession(ABC, _ReadHookGuard):
         output context is the raw read: a timeout reports it with the
         terminal mapping undone, and its log begins at the write.
 
+        When the loop itself ends, :mod:`otto.invocation` cancels the read
+        alone: the command is stopped, and once the hosts are closed it ends
+        as one whose connection was lost, through *lost*.
+
         Without *stops* (a line typed to an application, whose leave decides
         what is typed next) nothing is written to stop *step*
         (:meth:`_run_unstopped`). *record* is whether the END record ends
@@ -3405,10 +3412,27 @@ class ShellSession(ABC, _ReadHookGuard):
                 lost=lost,
                 record=record,
             )
+        from ..invocation import command_starts, until_loop_ended
+
+        if await until_loop_ended() and not self._alive:
+            return lost(BrokenPipeError())  # closed with its host
+        reader = asyncio.ensure_future(step(sink, output, line_log))
+        told_to_end = False
+
+        def end_read() -> None:
+            nonlocal told_to_end
+            if reader.cancel():  # false once the read is over: a stop is under way
+                told_to_end = True
+
+        running = command_starts(end_read)
         try:
             # Always bounded: `inf` never fires, so an intentionally unbounded
             # command needs no separate branch.
-            return await result_within(step(sink, output, line_log), timeout=timeout)
+            read = await await_within(reader, timeout)
+            if read is None:
+                raise asyncio.TimeoutError  # noqa: TRY301 — handled below with the step's own
+            if not (told_to_end and read.cancelled()):  # a cancel of the step's own is raised
+                return read.result()
         except asyncio.TimeoutError:
             try:
                 unread = await self._feed_unread(output, record=record)
@@ -3454,6 +3478,15 @@ class ShellSession(ABC, _ReadHookGuard):
             # write). Give the caller the same truthful, already-rendered
             # CommandResult shape rather than letting a raw traceback escape.
             return lost(exc)
+        else:  # the loop ends
+            if self._close_ends_command:
+                await self.close()
+            else:
+                await self._stop_under_bound(restore=restore, disposable=disposable)
+        finally:
+            running.cancel()  # nothing of the command runs any more
+        await until_loop_ended()
+        return lost(BrokenPipeError())
 
     async def _stop_cancelled(
         self,
@@ -3467,7 +3500,7 @@ class ShellSession(ABC, _ReadHookGuard):
         The stop a timeout gets (:meth:`_stop_under_bound`), with this
         cancellation held: it is the one the stop re-raises, whatever else
         lands while the stop runs, and the stop is cut by its bound and the
-        teardown deadline. When otto itself ends,
+        teardown deadline. When otto is interrupted,
         :func:`otto.lifecycle.run_command` gets here by cancelling the body.
         """
         from ..lifecycle import held_cancellation
@@ -5604,6 +5637,7 @@ class LocalSession(_PatternReaderTransport, ShellSession):
     handling, and timeout recovery that remote sessions enjoy.
     """
 
+    _close_ends_command = True  # an interrupt would let bash run the rest of the line
     reads_a_terminal = False  # a pipe: nothing echoes, whatever `stty -echo` answers
 
     def __init__(self, *, terminal: bool = False) -> None:
@@ -9734,8 +9768,10 @@ class SessionManager:
         afterwards, and one that kept a client of its own would hold the one
         line of a host that serves one client.
 
-        Closing does not stop a command: when otto itself ends,
-        :func:`otto.lifecycle.run_command` cancels the body first.
+        Closing does not stop a command. When otto itself ends, what still
+        runs is stopped before this is called: :func:`otto.lifecycle.run_command`
+        cancels an interrupted body, and ``otto.invocation._stop_commands``
+        stops the commands of every other task.
         """
         try:
             if self._session:

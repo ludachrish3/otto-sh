@@ -258,6 +258,28 @@ process exits with status 1. A signal during that cleanup is still the exit
 cause, 129, 130 or 143, within the deadline already counting. Outside
 `run_command` the call does nothing.
 
+A command that another task still runs when the body ends is stopped as well,
+however the body ended: with an error, by a signal, or normally. Closing a host
+does not stop its commands, so this comes first, at the end of a command's loop
+and of a test runner's loop alike, and the closes get what is left of the one
+deadline. No task is cancelled for it: each command gets the stop a timeout
+gives it (on the local host its whole shell is ended instead), waits for the
+closes, and then fails like one whose connection was lost; the loop cancels its
+task right after. A command about to start waits for
+the closes too, and fails the same way.
+
+While another task is still inside its own `open_context`, the end of a
+command's loop closes no host, so it stops nothing either. The loop then cancels
+that task while its host is still open: its command is stopped as by any
+cancellation, and leaving the context closes the host. No signal handler is
+installed by then, so a `SIGTERM` or `SIGHUP` in that moment ends otto at once.
+
+Not covered by the stop: a raw
+`send()`, a line typed to an application on the host, and the commands of a
+rollback in another task (anything under {func}`otto.lifecycle.compensate`,
+below, and any task it started and left behind), which are neither stopped nor
+waited for.
+
 Abandoning drops every host on the command's loop at once, with no I/O
 (`otto.invocation.Boundary.force`): each host's transports are aborted rather
 than drained or logged out of, and a local host's shells have their process

@@ -174,6 +174,9 @@ closed:
 closed 2 hosts at end of TestRouter's loop: dut1, dut2
 ```
 
+A command that a test left running on a host, in a background task for example,
+is stopped first, when the test's loop ends: by default at the end of the run.
+
 So `await host.close()` in a fixture's teardown is optional. Write it when
 you want the connection closed earlier than its loop ends: to reconnect
 fresh for the next class, or to free a single-client console for someone

@@ -21,7 +21,7 @@ go stale across runs.
 """
 
 import logging
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Coroutine
 from contextvars import ContextVar, Token
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Literal, Protocol, TypeVar
@@ -420,6 +420,10 @@ class _Registry:
         self.held = 0
         self.changed: "asyncio.Event | None" = None
         self.waiters: "list[asyncio.Future[None]]" = []
+        self.running: "dict[asyncio.Future[None], Callable[[], object]]" = {}
+        """The commands that the loop's end stops and waits for (:func:`command_starts`)."""
+        self.ended: "asyncio.Event | None" = None
+        """Set when the loop's end is over, if one is under way (:func:`until_loop_ended`)."""
 
     def poke(self) -> None:
         """Wake a running drain so it recomputes what it can close."""
@@ -429,6 +433,8 @@ class _Registry:
 
 _REGISTRIES: "dict[asyncio.AbstractEventLoop, _Registry]" = {}
 _SWEEPING: ContextVar[bool] = ContextVar("otto_in_host_sweep", default=False)
+_UNSTOPPED: ContextVar[bool] = ContextVar("otto_unstopped_at_loop_end", default=False)
+"""Whether the end of the loop leaves this context's commands alone (:func:`start_unstopped`)."""
 
 
 def _forget_if_idle(loop: "asyncio.AbstractEventLoop", registry: _Registry) -> None:
@@ -446,6 +452,7 @@ def _forget_if_idle(loop: "asyncio.AbstractEventLoop", registry: _Registry) -> N
         or registry.held
         or registry.records
         or registry.waiters
+        or registry.running
     ):
         return
     if _REGISTRIES.get(loop) is registry:
@@ -509,6 +516,53 @@ def unregister(loop: "asyncio.AbstractEventLoop", key: int, generation: int) -> 
     registry.poke()
 
 
+def start_unstopped(coro: "Coroutine[Any, Any, Any]") -> "asyncio.Task[Any]":
+    """Start *coro* in a task whose commands the loop's end leaves alone: a rollback, a close."""
+    import asyncio
+    import contextvars
+
+    context = contextvars.copy_context()
+    context.run(_UNSTOPPED.set, True)
+    return context.run(asyncio.get_running_loop().create_task, coro)
+
+
+async def until_loop_ended() -> bool:
+    """Wait out the end of the running loop, and return whether one was under way.
+
+    A command that was stopped waits here before its caller goes on, and a new
+    one before it is typed. Neither waits for the cancel of its task, which a
+    command in a ``finally`` may already have had.
+    """
+    import asyncio
+
+    registry = _REGISTRIES.get(asyncio.get_running_loop())
+    if registry is None or registry.ended is None or _UNSTOPPED.get():
+        return False
+    return await registry.ended.wait()
+
+
+def command_starts(end_read: "Callable[[], object]") -> "asyncio.Future[None]":
+    """List a command that starts now: the end of its loop calls *end_read* and waits for it.
+
+    The caller cancels the result to say that nothing of the command runs any more.
+    """
+    import asyncio
+
+    loop = asyncio.get_running_loop()
+    over: "asyncio.Future[None]" = loop.create_future()  # ty: ignore[unsound-assignment] — typeshed types create_future() as Future[Any]
+    if not _UNSTOPPED.get():
+        # Looked up first, or each command would make a registry that is thrown away.
+        registry = _REGISTRIES.get(loop) or _REGISTRIES.setdefault(loop, _Registry())
+        registry.running[over] = end_read
+
+        def leave(_over: object) -> None:
+            del registry.running[over]
+            _forget_if_idle(loop, registry)
+
+        over.add_done_callback(leave)
+    return over
+
+
 class Boundary:
     """A held claim on a loop's cleanup: the loop's hosts close when the last one is released.
 
@@ -522,13 +576,16 @@ class Boundary:
         """Seconds the sweep at the last release may take (``None`` waits for every close)."""
         self._released = False
 
-    async def release(self, *, label: str) -> list[str]:
+    async def release(self, *, label: str, loop_ends: bool = False) -> list[str]:
         """Give the boundary back; the last release closes the loop's hosts and returns their ids.
 
         The count drops when this coroutine starts, before its first await, so
         a release cancelled during its sweep still counts. Once the loop's
         runner has shut it down, a release sweeps nothing. The last release
-        forgets the loop's registry once it is empty.
+        forgets the loop's registry once it is empty. With *loop_ends* the
+        last release first stops what still runs there, as :func:`shut_down`
+        does; while another boundary is held it stops nothing, and the
+        runner's cancel reaches the command with its host still open.
 
         Raises:
             RuntimeError: this boundary was already released.
@@ -545,7 +602,12 @@ class Boundary:
             return []
         try:
             return await _drain(
-                self.loop, registry, label=label, deadline=self.deadline, shut=False
+                self.loop,
+                registry,
+                label=label,
+                deadline=self.deadline,
+                shut=False,
+                loop_ends=loop_ends,
             )
         finally:
             _forget_if_idle(self.loop, registry)
@@ -698,6 +760,7 @@ async def shut_down(
 ) -> list[str]:
     """Close every host registered on *loop* whatever the count, then refuse new boundaries.
 
+    What still runs there is stopped first, as by ``release(loop_ends=True)``.
     A pytest runner's finalizer runs it on the runner's loop before the runner
     closes that loop. The registry stays, shut, until the loop closes; the
     next registration, boundary acquisition or shutdown on any loop then
@@ -709,7 +772,7 @@ async def shut_down(
         return []
     if registry.state == "draining":
         raise RuntimeError(f"cannot shut {label} down while it is closing its hosts")
-    return await _drain(loop, registry, label=label, deadline=deadline, shut=True)
+    return await _drain(loop, registry, label=label, deadline=deadline, shut=True, loop_ends=True)
 
 
 async def _drain(
@@ -719,8 +782,29 @@ async def _drain(
     label: str,
     deadline: "float | None",
     shut: bool,
+    loop_ends: bool = False,
 ) -> list[str]:
-    """Close the registry's hosts in dependency order, bounded by *deadline*; one per loop.
+    """Run :func:`_close_all`, one per loop; however it ends, let in what waited for that.
+
+    When the *loop_ends*, its commands are stopped before the first close
+    (:func:`_stop_commands`).
+    """
+    import asyncio
+
+    if asyncio.get_running_loop() is not loop:
+        raise RuntimeError(f"{label} can only be swept on its own loop, while that loop runs")
+    registry.state = "draining"  # before the first await: one sweep per loop
+    registry.ended = asyncio.Event() if loop_ends else None
+    try:
+        return await _close_all(loop, registry, label=label, deadline=deadline)
+    finally:
+        _end_drain(registry, shut=shut)
+
+
+async def _close_all(
+    loop: "asyncio.AbstractEventLoop", registry: _Registry, *, label: str, deadline: "float | None"
+) -> list[str]:
+    """Close the registry's hosts in dependency order, bounded by *deadline*.
 
     The drain ends when the registry is empty: a host registered after the
     sweep's last close, before the drain ends, is closed by the same drain.
@@ -734,17 +818,11 @@ async def _drain(
     propagates over a cancellation.
     """
     import asyncio
-    import contextvars
 
-    if asyncio.get_running_loop() is not loop:
-        raise RuntimeError(f"{label} can only be swept on its own loop, while that loop runs")
-    registry.state = "draining"  # before the first await: one sweep per loop
     changed = registry.changed = asyncio.Event()
     closed: list[str] = []
     in_flight: "dict[int, tuple[asyncio.Task[bool], HostRegistration]]" = {}
     started = loop.time()
-    sweep_context = contextvars.copy_context()
-    sweep_context.run(_SWEEPING.set, True)  # the closes it spawns inherit it
 
     def remaining() -> "float | None":
         return None if deadline is None else max(0.0, deadline - (loop.time() - started))
@@ -752,9 +830,7 @@ async def _drain(
     warned: "set[tuple[int, int]]" = set()  # records whose ownership check already warned
 
     def start_body() -> "asyncio.Task[Any]":
-        return sweep_context.run(
-            loop.create_task, _sweep(loop, registry, changed, closed, in_flight, warned)
-        )
+        return start_unstopped(_sweep(loop, registry, changed, closed, in_flight, warned))
 
     body = start_body()
 
@@ -819,7 +895,6 @@ async def _drain(
             why=why,
             elapsed=loop.time() - started,
         )
-    _end_drain(registry, shut=shut)
     if interrupted is not None:
         raise interrupted
     if failed:
@@ -841,6 +916,21 @@ def _outranking(held: "BaseException | None", new: BaseException) -> BaseExcepti
     return held
 
 
+async def _stop_commands(registry: _Registry) -> None:
+    """Stop each command on the ending loop: the sweep's first step, as a close stops none.
+
+    This ends the command's read and its session stops it
+    (``ShellSession._run_bounded``), which returns to its caller only after the
+    closes (``SessionManager.close_all``).
+    """
+    import asyncio
+
+    for end_read in registry.running.values():
+        end_read()
+    if registry.running:
+        await asyncio.wait(registry.running.keys())
+
+
 async def _sweep(
     loop: "asyncio.AbstractEventLoop",
     registry: _Registry,
@@ -852,6 +942,9 @@ async def _sweep(
     """Start every outstanding close nothing outstanding depends on; recompute on each change."""
     import asyncio
 
+    _SWEEPING.set(True)  # in this task's own context, which the closes it spawns inherit
+    if registry.ended is not None:
+        await _stop_commands(registry)
     records = registry.records
     while True:
         unowned = [
@@ -1016,6 +1109,9 @@ def _end_drain(registry: _Registry, *, shut: bool) -> None:
     """End a drain: back to open (or shut); admit every waiter at once, in arrival order."""
     registry.state = "shut" if shut else "open"
     registry.changed = None
+    if registry.ended is not None:
+        registry.ended.set()
+        registry.ended = None
     waiters, registry.waiters = registry.waiters, []
     for waiter in waiters:
         if waiter.done():
