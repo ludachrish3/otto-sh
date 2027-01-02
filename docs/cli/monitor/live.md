@@ -223,8 +223,8 @@ several intervals at least, and more on a slow login.
   - Meaning
 * - 0
   - The duration ran out, collection never died, and cleanup succeeded
-* - 130, 143
-  - Ctrl-C (SIGINT) or SIGTERM, even after the duration ran out. The export
+* - 129, 130, 143
+  - The terminal was closed, Ctrl-C (SIGINT) or SIGTERM, even after the duration ran out. The export
     and the archive's end are still written
 * - 2
   - A flag value was refused. The message names the flag
@@ -242,11 +242,11 @@ while the page stays up. Either way the run then exits 1 and prints:
 collection stopped before the run ended (see the error above)
 ```
 
-A signal that stops the run first still decides the code: 130 or 143. A
+A signal that stops the run first still decides the code: 129, 130 or 143. A
 dashboard run with no `--duration` ends only that way.
 
 To stop a headless run that has no `--duration`, send it one SIGINT (Ctrl-C) or
-SIGTERM. Send it once: a second signal, or a cleanup that outlives the teardown
+SIGTERM. Send it once: a further SIGINT or SIGTERM, or a cleanup that outlives the teardown
 deadline, abandons the stop, which may leave the session's `end` empty. The
 points collected up to then are still in the archive.
 

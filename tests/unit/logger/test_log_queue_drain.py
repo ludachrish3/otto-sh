@@ -65,9 +65,9 @@ def _docker_observe() -> None:
 
 
 def _interactive_notice() -> None:
-    from otto.host.interact import _print_stderr
+    from otto.utils import print_stderr
 
-    _print_stderr("lab: direct output")
+    print_stderr("lab: direct output")
 
 
 _ROUTES = [

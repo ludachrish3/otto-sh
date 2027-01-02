@@ -10,6 +10,7 @@ descriptors, and nothing depends on what descriptor 0 is:
   so the terminal leg (raw mode, window-size forwarding) does not run, as it
   does not for a real login whose stdin is a pipe. A note says so.
 * ``os.write(1, ...)`` is the screen, recorded; its size is :data:`TERMINAL_SIZE`.
+* ``interact.print_stderr`` is otto's status lines, recorded.
 * the reader is stood in: ``interact._spawn_stdin_reader`` is replaced by a
   function that hands the bridge's own queue the person's lines, one chunk per
   line, then ``None`` (end of input), as otto's thread does, with no thread,
@@ -181,7 +182,7 @@ class Terminal:
         return len(data)
 
     def said(self, text: str) -> None:
-        """What otto wrote to ``sys.stderr``: its own status lines to the person."""
+        """``print_stderr``: otto's own status lines to the person."""
         self.recorder.step("terminal-said", channel=CHANNEL, text=text)
 
     def check_done(self) -> None:
@@ -295,27 +296,6 @@ class _Stdin:
         raise self._terminal.ledger.fault("terminal", f"sys.stdin.{name} is not modelled")
 
 
-class _Stderr:
-    """``sys.stderr``: otto's status lines, recorded."""
-
-    def __init__(self, terminal: Terminal) -> None:
-        self._terminal = terminal
-        self._pending = ""
-
-    def write(self, text: str) -> int:
-        self._pending += text
-        while "\n" in self._pending:
-            line, self._pending = self._pending.split("\n", 1)
-            self._terminal.said(line)
-        return len(text)
-
-    def flush(self) -> None:
-        return None
-
-    def __getattr__(self, name: str) -> Any:
-        raise self._terminal.ledger.fault("terminal", f"sys.stderr.{name} is not modelled")
-
-
 class OsFacade:
     """The ``os`` the bridge sees: descriptor 1 is the screen; nothing else is open."""
 
@@ -335,14 +315,13 @@ class OsFacade:
 
 
 class SysFacade:
-    """The ``sys`` the bridge sees: a stdin that is a pipe, a recorded stderr."""
+    """The ``sys`` the bridge sees: a stdin that is a pipe."""
 
     platform = _sys.platform
 
     def __init__(self, terminal: Terminal) -> None:
         self._terminal = terminal
         self.stdin = _Stdin(terminal)
-        self.stderr = _Stderr(terminal)
 
     def __getattr__(self, name: str) -> Any:
         raise self._terminal.ledger.fault("terminal", f"sys.{name} is not modelled")
@@ -377,7 +356,7 @@ def keyboard(*keys: Key, end_after: "str | _AtPrompt | None" = "") -> Iterator[N
 
 
 def patches(world: World, recorder: Recorder, ledger: Ledger) -> list[Patch]:
-    """Replace ``otto.host.interact``'s ``os``, ``sys`` and stdin reader with the terminal's."""
+    """Replace what the bridge in ``otto.host.interact`` reads and writes with the terminal's."""
     from otto.host import interact
 
     register_steps(*STEPS)
@@ -385,6 +364,7 @@ def patches(world: World, recorder: Recorder, ledger: Ledger) -> list[Patch]:
     return [
         Patch(interact, "os", OsFacade(terminal)),
         Patch(interact, "sys", SysFacade(terminal)),
+        Patch(interact, "print_stderr", terminal.said),
         Patch(interact, "_spawn_stdin_reader", terminal.spawn_reader),
         Patch(interact, "interactive_terminal_size", terminal.size),
         Patch(_sys.modules[__name__], "TERMINAL", terminal, on_exit=terminal.check_done),

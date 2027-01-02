@@ -28,6 +28,7 @@ from otto.host.process_stop import (
     reap_marked_script,
 )
 from otto.utils import wait_for
+from tests._fixtures.marked_processes import marked_pids
 
 VARIABLE = "OTTO_TEST_MARK"
 ROUNDS = 5
@@ -35,17 +36,7 @@ GRACE = MARKED_TERM_GRACE
 
 
 def _marked(token: str) -> list[int]:
-    """Pids whose start environment carries *token*."""
-    needle = f"{VARIABLE}={token}".encode()
-    found = []
-    for entry in Path("/proc").iterdir():
-        if entry.name.isdigit():
-            try:
-                if needle in (entry / "environ").read_bytes():
-                    found.append(int(entry.name))
-            except OSError:
-                continue
-    return found
+    return marked_pids(VARIABLE, token)
 
 
 def _shell(name: str) -> list[str]:

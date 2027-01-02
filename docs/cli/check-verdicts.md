@@ -92,11 +92,12 @@ without contacting anything.
 ## Leftovers and concurrent checks
 
 Everything a check creates is tagged `otto-check` and removed when the
-check ends, whether it passed, failed or you pressed Ctrl-C once. That
-Ctrl-C's teardown has a deadline (`OTTO_TEARDOWN_DEADLINE`, 10 seconds by
+check ends, whether it passed, failed or was stopped: by one Ctrl-C, or by
+closing the terminal ({ref}`when-otto-is-stopped`). That
+teardown has a deadline (`OTTO_TEARDOWN_DEADLINE`, 10 seconds by
 default; see {doc}`../architecture/lifecycle`), so on a slow host it can be
 cut off, leaving what it hadn't removed yet as young leftovers. A check
-killed outright (a second Ctrl-C, `kill -9`, a dropped connection) can leave
+killed outright (a second Ctrl-C, `kill -9`, a lost network to the host) can leave
 some of it behind too: an echo or listener process, a throwaway tunnel, or
 a sandbox namespace. So each run starts by sweeping the hosts it's about to
 use for leftovers.

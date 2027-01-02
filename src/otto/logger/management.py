@@ -31,6 +31,7 @@ creation/rotation. It is not a catch-all.
 import atexit
 import contextlib
 import copy
+import errno
 import logging
 import sys
 import threading
@@ -807,7 +808,26 @@ def _write_console_text(item: _ConsoleText) -> None:
         item.target.write(item.text)
         item.target.flush()
     except Exception as exc:  # noqa: BLE001 — the listener must survive any stream
-        _mark_route_dead(item.route, item.target, exc)
+        if not _left_gone_terminal(item.target, exc):
+            _mark_route_dead(item.route, item.target, exc)
+
+
+def _left_gone_terminal(target: Any, exc: Exception) -> bool:
+    """Whether *exc* says that *target*'s terminal is gone; it writes to ``/dev/null`` from then on.
+
+    Unlike a closed pipe, this does not end the command at its next print: the
+    hang-up's signal does (:func:`otto.lifecycle.run_command`), and it may
+    arrive only after this write, or be ignored.
+    """
+    if not isinstance(exc, OSError) or exc.errno != errno.EIO:
+        return False
+    # Function scope, as in _silence_broken_process_streams: a rare failure's path.
+    from ..utils import leave_terminal
+
+    try:
+        return leave_terminal(target.fileno())
+    except (AttributeError, OSError, ValueError):  # no descriptor, or a closed stream
+        return False
 
 
 def _mark_route_dead(route: str, target: Any, exc: Exception) -> None:
@@ -1224,6 +1244,13 @@ class _ConsoleHandler(RichHandler):
             self.console.print(self._rows(record, message, tail))
         except Exception:  # noqa: BLE001 — the stock emit's own contract: report, never raise
             self.handleError(record)
+
+    @override
+    def handleError(self, record: LogRecord) -> None:
+        """Report a failed write, unless the terminal is gone: then nobody is there to read it."""
+        exc = sys.exc_info()[1]
+        if not (isinstance(exc, Exception) and _left_gone_terminal(self.console.file, exc)):
+            super().handleError(record)
 
 
 class _SinkListener(QueueListener):

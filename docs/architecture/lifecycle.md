@@ -219,22 +219,35 @@ directory listing is precisely what a dry run cannot honestly produce.
 ## Interrupts: two stages, one exit code
 
 Ctrl-C is decided in one place. Every command body reaches the event loop
-through {func}`otto.lifecycle.run_command`, and the first SIGINT or SIGTERM
-it sees is **graceful**: the body task is cancelled, a status line goes to
+through {func}`otto.lifecycle.run_command`, and the first SIGINT, SIGTERM or
+SIGHUP it sees is **graceful**: the body task is cancelled, a status line goes to
 stderr, and releasing the command's cleanup boundary closes remote sessions
 properly. The
 teardown deadline (`OTTO_TEARDOWN_DEADLINE`, 10 seconds by default) starts
 counting at that *first signal*, so it is one budget shared by the body's
 cancellation unwind and the sweep that follows it — not an allowance granted
 to the sweep alone. A body that is slow to unwind spends the sweep's time.
-A second signal, or that deadline expiring,
+A further SIGINT or SIGTERM, or that deadline expiring,
 **abandons** it: whatever teardown was still awaiting is dropped, the
 registered force-exit hooks run once the loop has closed, and the process
-raises `SystemExit(128 + signum)` — 130 for SIGINT, 143 for SIGTERM (one
+raises `SystemExit(128 + signum)` — 130 for SIGINT, 143 for SIGTERM, 129 for SIGHUP (one
 forced exit, at the end of this section, leaves with that status without
 raising). Both
 stages land on the same exit code; only how much cleanup happened differs, so
 a supervisor reads the interrupt identically either way.
+
+SIGHUP, the terminal closed, differs in three points. It is taken only while it
+has its default effect, so `nohup otto` runs on and an embedding program's own
+handler stays. It begins a stop but never forces one: closing one terminal can
+send it twice, from the shell and from the kernel. And from then on stdout and
+stderr write to `/dev/null` where they were the terminal, so that no print
+fails in the cleanup. What can be left running on a host, and when, is listed
+in {ref}`when-otto-is-stopped`.
+
+The exit status is decided once, after the loop has closed. An error of the
+body keeps its precedence over a signal, with two exceptions that are logged
+and give way to it: an error that only says how the run ended (a monitor run
+whose collection died), and the `EIO` of a print on a terminal that is gone.
 
 A body that ends on its own terms and then cleans up (a timed
 `otto monitor --duration` run that ran out) bounds that cleanup the same way
@@ -242,7 +255,7 @@ by calling {func}`otto.lifecycle.arm_stop_deadline`: the teardown deadline
 starts then, with no signal recorded and the body left running. If it expires,
 the run is abandoned exactly as above, the force-exit hooks run, and the
 process exits with status 1. A signal during that cleanup is still the exit
-cause, 130 or 143, within the deadline already counting. Outside
+cause, 129, 130 or 143, within the deadline already counting. Outside
 `run_command` the call does nothing.
 
 Abandoning drops every host on the command's loop at once, with no I/O
@@ -266,7 +279,7 @@ with that interrupt held: a further cancellation of the task does not tear it
 (a second Ctrl-C still forces the exit, as above), a failure of the cleanup is
 logged and never replaces the interrupt, and the cleanup is abandoned once the
 teardown deadline (the 10 seconds, `OTTO_TEARDOWN_DEADLINE`, above) has passed
-since it started, whether or not a second signal comes. An abandoned cleanup
+since it started, whether or not a further SIGINT or SIGTERM comes. An abandoned cleanup
 is simply not finished: a `docker compose down` that is abandoned leaves the
 stack up, and an `as_user` undo that is abandoned leaves the session as the
 switched user. A cleanup made of several steps starts no step once the

@@ -83,6 +83,7 @@ line links to the one place that answers it.
 - see what otto impairs on one host — {doc}`cli/host/capabilities/impairments`
 - slow a network down only while a test runs — [Run a test under a bad network](setup/test-recipes.md#run-a-test-under-a-bad-network)
 - forward a port to or through a host — {doc}`cli/tunnel/index`
+- know what is still running on a host after otto was interrupted or my connection dropped — {ref}`when-otto-is-stopped`
 
 ## Write and run tests
 

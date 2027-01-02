@@ -375,7 +375,7 @@ async def _interact_write(monkeypatch: pytest.MonkeyPatch, received: _Received) 
     proc.returncode = None
     conn = MagicMock()
     conn.create_process = AsyncMock(return_value=proc)
-    with patch.object(interact, "_print_stderr"):
+    with patch.object(interact, "print_stderr"):
         await interact.run_ssh_login(
             conn=conn,
             host_name="h1",

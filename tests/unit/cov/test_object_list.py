@@ -1,5 +1,4 @@
 import bz2
-import contextlib
 import gzip
 import io
 import json
@@ -8,7 +7,6 @@ import lzma
 import os
 import shlex
 import shutil
-import signal
 import subprocess
 import tarfile
 import time
@@ -25,6 +23,7 @@ from otto.coverage.objects import (
     coverage_stems,
 )
 from otto.host.docker_cli import _INSPECT_TEMPLATE
+from tests._fixtures.marked_processes import kill_marked, marked_pids
 
 ELF = b"\x7fELF"
 
@@ -908,16 +907,7 @@ def _gnu_bin(tmp_path: Path, *, grep_sleeps=False) -> str:
 
 def _scan_pids(token: str) -> list[int]:
     """Return the processes whose environment carries the scan's token."""
-    pids = []
-    needle = f"OTTO_SCAN_ID={token}".encode()
-    for entry in Path("/proc").iterdir():
-        if entry.name.isdigit():
-            try:
-                if needle in (entry / "environ").read_bytes():
-                    pids.append(int(entry.name))
-            except OSError:
-                continue
-    return pids
+    return marked_pids("OTTO_SCAN_ID", token)
 
 
 @pytest.fixture
@@ -927,9 +917,7 @@ def scan_token():
 
     token = secrets.token_hex(8)
     yield token
-    for pid in _scan_pids(token):
-        with contextlib.suppress(ProcessLookupError):
-            os.kill(pid, signal.SIGKILL)
+    kill_marked("OTTO_SCAN_ID", token)
 
 
 def _run(shell: str, script: str, path: str, token: str, *args: str, timeout: float = 30):

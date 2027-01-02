@@ -152,6 +152,12 @@ answers = ["cli/exit-codes"]
 source = "a task for #1483's split of the CLI page: what a reader comes to that page for"
 
 [[task]]
+id = "laptop-closed-mid-run"
+ask = "My connection dropped while otto was in the middle of something on our devices. Is it still going on there?"
+answers = ["cli/exit-codes", "architecture/utilities/results"]
+source = "a task for #2552: what happens on the hosts when the terminal goes away"
+
+[[task]]
 id = "how-was-this-run-started"
 ask = "A colleague left me the output folder of a test run. How can I tell exactly which command and settings started it?"
 answers = ["cli/output-directories"]
