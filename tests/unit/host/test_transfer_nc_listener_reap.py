@@ -20,17 +20,19 @@ The cap's CALLING CONVENTION is no longer decided here. ``nc`` used to carry a
 shell-embedded probe of its own for which spelling the remote ``timeout``
 accepts, which was correct but private — a sixth answer to a question five
 sibling capabilities already resolve through
-:class:`~otto.host.userland.Userland`. It now reads
-:attr:`~otto.host.userland.Userland.timeout_style` instead, so what these tests
-pin is the MAPPING and, just as importantly, the precondition that mapping
+:class:`~otto.host.userland.Userland`. It now hands
+:attr:`~otto.host.userland.Userland.timeout_style` to
+:func:`~otto.host.userland.bounded_command`, which spells every cap of otto's,
+so what these tests pin is that and, just as importantly, the precondition it
 inherits: every capability property raises if it is read before ``resolve()``
-has been awaited, and ``_nc_listener_prefix`` is synchronous, so where
+has been awaited, and ``_listener_command`` is synchronous, so where
 resolution happens is a stated part of the design rather than a side effect of
 whichever probe ran first.
 """
 
 import ast
 import inspect
+import re
 import subprocess
 from dataclasses import fields
 from pathlib import Path
@@ -44,7 +46,7 @@ from otto.host.option_specs import UserlandOptionsSpec
 from otto.host.options import NcOptions, UserlandOptions
 from otto.host.transfer import nc as nc_module
 from otto.host.transfer.nc import _NC_LISTENER_HARD_CAP_S, NcFileTransfer
-from otto.host.userland import PROBED_APPLETS, Userland, applet_capability
+from otto.host.userland import PROBED_APPLETS, Userland, applet_capability, bounded_command
 from otto.result import CommandResult
 
 _SOURCE = Path(inspect.getfile(nc_module)).read_text()
@@ -113,7 +115,7 @@ async def _never_probes(cmd: str, **_kwargs: object) -> CommandResult:
     error — so the raise is swallowed and resolution answers ``"absent"``
     instead. Measured by mutating the declared-value short-circuit out of
     ``Userland._resolve_once``: the guards below went red on
-    ``assert '' == 'timeout 3600 '``, never on the text below.
+    the missing cap, never on the text below.
 
     So what makes the runner unanswerable is still load-bearing, just for a
     different reason than "it raises loudly": it means a ``Userland`` that
@@ -197,7 +199,7 @@ def _make_ft(*, userland: Userland | None) -> NcFileTransfer:
     Both strategy options are CONCRETE rather than ``auto`` on purpose. That
     is the shape in which ``prepare()`` has nothing of its own left to do and
     returns early — so a userland that resolved only as a side effect of the
-    strategy probe would still be unresolved here, and the prefix would raise
+    strategy probe would still be unresolved here, and the cap would raise
     on a host configured perfectly legitimately.
     """
     connections = MagicMock(spec=ConnectionManager)
@@ -213,6 +215,15 @@ def _make_ft(*, userland: Userland | None) -> NcFileTransfer:
         exec_cmd=AsyncMock(side_effect=AssertionError("no remote command should run here")),
         userland=userland,
     )
+
+
+_BARE = "nc -l -p 9000 "
+"""What :func:`_listener` returns where the listener has no cap."""
+
+
+def _listener(ft: NcFileTransfer) -> str:
+    """The listener *ft* spells on port 9000, with no redirection."""
+    return ft._listener_command(9000, "")
 
 
 def _declared_timeout_styles() -> set[str]:
@@ -410,12 +421,11 @@ def test_both_listener_spawns_carry_the_hard_cap():
     # The one spelling is the bare one; the builder adds the cap to it, and
     # every listener spawned comes from the builder (below).
     assert function_of(spelled[0]) == "_bare_listener_command"
-    capped = [line for line in lines if "_listener_prefix_for(cap_s)}{self._bare_listener" in line]
+    capped = _calls(_method(_BUILDER), "_capped_listener_command")
     assert len(capped) == 1, (
-        f"listener spelled without the hard-cap prefix: {capped}. Without it, "
-        "an otto that dies with a listener up strands it permanently."
+        f"{_BUILDER} spells a listener without the hard cap. Without it, "
+        "an otto that dies with a listener up can strand it permanently."
     )
-    assert function_of(capped[0]) == _BUILDER
     spawn_sites = {_enclosing_function(c, _TREE) for c in _calls(_TREE, "_spawn_listener")}
     assert spawn_sites == {_LIFETIME}, f"listeners are spawned from {sorted(spawn_sites)}"
     entries = _calls(_TREE, _LIFETIME)
@@ -470,66 +480,34 @@ def test_the_hard_cap_is_a_backstop_not_a_transfer_deadline():
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize(
-    ("timeout_style", "expected"),
-    [
-        ("coreutils", f"timeout {_NC_LISTENER_HARD_CAP_S} "),
-        ("dash-t", f"timeout -t {_NC_LISTENER_HARD_CAP_S} "),
-        ("absent", ""),
-    ],
-)
-async def test_the_listener_cap_uses_the_hosts_resolved_timeout_style(timeout_style, expected):
-    """One probe mechanism, not two.
+@pytest.mark.parametrize("timeout_style", sorted(_declared_timeout_styles()))
+async def test_the_listener_cap_is_the_shared_one_for_the_hosts_timeout(timeout_style):
+    """One spelling of a cap, not two, and every declared ``timeout`` but ``absent`` has one.
 
-    The shell-embedded probe was correct but private: leaving it here while
-    five sibling capabilities resolve through ``Userland`` is the divergence
-    the userland layer exists to prevent.
-
-    Asserted as the WHOLE prefix rather than as ``"-t" in prefix``, which the
-    plan proposed and which a prefix of the single word ``-t`` would satisfy.
-    Parametrizing all three answers is what makes this read the userland at
-    all: any prefix that ignores it agrees with at most one row.
+    A style the shared function does not know gets no cap, in silence. The
+    styles are read from the lab-data spec, so a new one is enrolled here.
     """
-    ft = _make_ft(userland=await _userland_with(timeout_style))
-    assert ft._nc_listener_prefix == expected
-
-
-def test_every_declared_timeout_style_is_mapped_explicitly():
-    """A new spelling must not be able to arrive un-noticed.
-
-    Both sides are derived — the vocabulary from the lab-data spec that
-    validates it, the handled set from nc's own table — so this cannot pass by
-    agreeing with a list someone typed twice. ``absent`` is the one member with
-    no prefix by design, and naming it here is what stops "handled" quietly
-    meaning "degraded".
-    """
-    vocabulary = _declared_timeout_styles()
-    assert "absent" in vocabulary, (
-        "timeout_style no longer reads as a Literal union containing 'absent' — "
-        "this guard is looking at the wrong annotation and would pass on anything"
-    )
-    assert vocabulary - {"absent"} == set(nc_module._TIMEOUT_STYLE_PREFIXES), (
-        f"nc caps {sorted(nc_module._TIMEOUT_STYLE_PREFIXES)} but lab data accepts "
-        f"{sorted(vocabulary)}. A style with no entry degrades to no cap at all, "
-        "which is silent — the state the hard cap exists to end."
-    )
+    line = _listener(_make_ft(userland=await _userland_with(timeout_style)))
+    cap = bounded_command("", _NC_LISTENER_HARD_CAP_S, timeout_style=timeout_style)
+    assert line == cap + _BARE
+    assert (cap == "") == (timeout_style == "absent")
 
 
 @pytest.mark.asyncio
-async def test_the_prefix_refuses_to_guess_when_the_userland_is_unresolved():
+async def test_the_cap_refuses_to_guess_when_the_userland_is_unresolved():
     """The integration hazard, stated rather than papered over.
 
     Every ``Userland`` capability raises when read before ``resolve()`` has
-    been awaited, and ``_nc_listener_prefix`` is synchronous, so it cannot
+    been awaited, and ``_listener_command`` is synchronous, so it cannot
     resolve on demand. Catching that and returning "no cap" would be the
     tempting fix and the wrong one: it would reinstate exactly the silent
     divergence this refactor removes, on the path where the cap matters. So it
     propagates, loudly, at the first listener spawn — and every path that
-    reaches the prefix awaits resolution first (see the two guards below).
+    reaches the builder awaits resolution first (see the two guards below).
     """
     ft = _make_ft(userland=_unresolved_userland("coreutils"))
     with pytest.raises(RuntimeError, match="timeout_style read before resolve"):
-        _ = ft._nc_listener_prefix
+        _listener(ft)
 
 
 @pytest.mark.asyncio
@@ -549,12 +527,12 @@ async def test_a_userland_less_backend_costs_the_cap_and_not_the_transfer():
     break: it awaits ``resolve()`` as its first statement, so a version that
     reached through the ``None`` — or that made the resolver mandatory rather
     than the ARGUMENT mandatory — would raise there, before a single byte
-    moved, on a backend the prefix assertion says is fine. This
+    moved, on a backend the first assertion says is fine. This
     ``_make_ft`` declares both nc strategies, so ``prepare()`` has nothing
     else to do and cannot pass for some unrelated reason.
     """
     ft = _make_ft(userland=None)
-    assert ft._nc_listener_prefix == ""
+    assert _listener(ft) == _BARE
 
     await ft.prepare()  # the transfer half: no resolver is not an error path
 
@@ -563,8 +541,8 @@ def test_the_backend_refuses_to_default_its_way_into_an_uncapped_listener():
     """``userland`` has no default, so omitting it is a TypeError, not silence.
 
     What replaces the tripwire this file used to carry. An uncapped listener
-    is invisible downstream — the spawn sites still interpolate a prefix, it
-    is just empty — and ``test_both_listener_spawns_carry_the_hard_cap`` is
+    is invisible downstream — the spawn sites still call the builder, which
+    types the bare listener — and ``test_both_listener_spawns_carry_the_hard_cap`` is
     structural and cannot see it either. A construction site that forgets the
     argument therefore has to fail at construction, because nothing later
     will.
@@ -599,8 +577,8 @@ exit 127
 """
 
 
-def _run_prefix(prefix: str, command: str, path: str) -> subprocess.CompletedProcess[str]:
-    """Execute *prefix* + *command* under ``/bin/sh`` with *path* as PATH.
+def _run_capped(ft: NcFileTransfer, path: str) -> subprocess.CompletedProcess[str]:
+    """Execute *ft*'s listener command under ``/bin/sh``, ``echo RAN`` in netcat's place.
 
     Not BusyBox's own shell: the ``busybox`` apt installs on this machine has
     ``CONFIG_FEATURE_SH_STANDALONE`` on (measured; busybox.net's own prebuilt
@@ -612,7 +590,7 @@ def _run_prefix(prefix: str, command: str, path: str) -> subprocess.CompletedPro
     silently tested the modern built-in applet.
     """
     return subprocess.run(
-        ["/bin/sh", "-c", f"{prefix}{command}"],
+        ["/bin/sh", "-c", _listener(ft).replace(_BARE, "/bin/echo RAN")],
         capture_output=True,
         text=True,
         env={"PATH": path},
@@ -643,7 +621,7 @@ async def test_the_dash_t_prefix_actually_runs_against_a_dash_t_timeout(tmp_path
     path = f"{shim_dir}:{os.environ.get('PATH', '/usr/bin:/bin')}"
 
     ft = _make_ft(userland=await _userland_with("dash-t"))
-    ran = _run_prefix(ft._nc_listener_prefix, "/bin/echo RAN", path)
+    ran = _run_capped(ft, path)
     assert ran.returncode == 0, (
         f"the prefix broke the command on an old-BusyBox timeout: {ran.stderr!r}. "
         "This is the outage the convention mapping exists to prevent."
@@ -662,9 +640,7 @@ async def test_the_coreutils_prefix_actually_runs_against_a_coreutils_timeout():
     import os
 
     ft = _make_ft(userland=await _userland_with("coreutils"))
-    ran = _run_prefix(
-        ft._nc_listener_prefix, "/bin/echo RAN", os.environ.get("PATH", "/usr/bin:/bin")
-    )
+    ran = _run_capped(ft, os.environ.get("PATH", "/usr/bin:/bin"))
     assert ran.returncode == 0, f"prefix broke the command: {ran.stderr!r}"
     assert ran.stdout.strip() == "RAN", f"command did not run: {ran.stdout!r}"
 
@@ -673,7 +649,7 @@ async def test_the_coreutils_prefix_actually_runs_against_a_coreutils_timeout():
 async def test_warming_a_transfer_resolves_the_userland_it_will_read():
     """Where resolution happens, made explicit — the answer is ``prepare()``.
 
-    ``_nc_listener_prefix`` is synchronous and cannot resolve on demand, so
+    ``_listener_command`` is synchronous and cannot resolve on demand, so
     something before it must. ``prepare()`` is that something, and the
     resolution is its FIRST statement, ahead of the early return it takes when
     both strategies are declared. Placed after that return it would resolve
@@ -687,11 +663,11 @@ async def test_warming_a_transfer_resolves_the_userland_it_will_read():
     """
     ft = _make_ft(userland=_unresolved_userland("dash-t"))
     with pytest.raises(RuntimeError, match="read before resolve"):
-        _ = ft._nc_listener_prefix
+        _listener(ft)
 
     await ft._warmup_for_transfer(1)
 
-    assert ft._nc_listener_prefix == f"timeout -t {_NC_LISTENER_HARD_CAP_S} "
+    assert _listener(ft) == f"timeout -t {_NC_LISTENER_HARD_CAP_S} {_BARE}"
 
 
 def test_every_method_that_spawns_a_listener_warms_the_transfer_first():
@@ -750,49 +726,16 @@ def test_every_method_that_spawns_a_listener_warms_the_transfer_first():
     )
 
 
-def test_the_listener_spawns_are_plain_foreground_commands():
-    """The builder spells the listener as a plain command, in no subshell and not in the background.
+@pytest.mark.asyncio
+async def test_the_listener_is_a_plain_foreground_command():
+    """In no subshell of its own and not in the background, so its terminal reaches it.
 
-    A listener started in the background, or in a subshell of its own, is out
-    of reach of the terminal's hang-up. This checks the spelling only. The
-    exec frame adds a subshell of its own around every command, and GNU
-    ``timeout`` leaves that subshell's process group, so over telnet a capped
-    listener still outlives a session that hangs up (#2548).
+    What the terminal then ends is run for real in ``test_own_commands_pty.py``.
     """
-    # Over the whole f-string expression, not per line: the command is split
-    # across continuation lines, so a line-wise check cannot see a trailing
-    # `&` and would happily match the prose in this module's own comments.
-    spawns = [
-        node
-        for node in ast.walk(_TREE)
-        if isinstance(node, ast.JoinedStr)
-        and any(
-            isinstance(v, ast.FormattedValue)
-            and isinstance(v.value, ast.Call)
-            and isinstance(v.value.func, ast.Attribute)
-            and v.value.func.attr == "_listener_prefix_for"
-            for v in node.values
-        )
-    ]
-    assert len(spawns) == 1, (
-        f"expected 1 listener expression carrying the prefix (the builder), found {len(spawns)}"
-    )
-    for node in spawns:
-        assert _enclosing_function(node, _TREE) == _BUILDER
-        text = ast.get_source_segment(_SOURCE, node) or ""
-        flat = " ".join(text.split())
-        before_prefix = flat.split("{self._listener_prefix_for(cap_s)}", 1)[0]
-        assert not before_prefix.rstrip("f\"' ").rstrip().endswith(("(", "$(")), (
-            f"nc.py:{node.lineno} composes the listener into a subshell: {flat[:90]!r}. "
-            "A subshell of its own is not a job, so it never gets the terminal, "
-            "and no hangup reaches the listener."
-        )
-        backgrounded = flat.replace("2>&1", "").replace("&&", "")
-        assert "&" not in backgrounded, (
-            f"nc.py:{node.lineno} backgrounds the listener: {flat[:90]!r}. A "
-            "background job is not in the foreground process group either, so "
-            "it survives the hangup that should end it."
-        )
+    for style in ("coreutils", "absent"):
+        line = _listener(_make_ft(userland=await _userland_with(style)))
+        foreground = re.sub(r"\$\([^)]*\)", "", line)  # without the question about `timeout`
+        assert not set(foreground) & set("(&;"), line
 
 
 @pytest.mark.asyncio
@@ -818,9 +761,5 @@ async def test_an_unrecognised_timeout_style_degrades_instead_of_breaking():
     whole guard; the two spellings that DO produce a command are executed in
     their own tests above, where the exec is the only assertion.
     """
-    ft = _make_ft(userland=await _userland_with("vendor-duration"))
-    prefix = ft._nc_listener_prefix
-    assert prefix == "", (
-        f"expected no cap against an unrecognised style, got {prefix!r} — a "
-        "wrapper otto cannot drive was selected anyway"
-    )
+    line = _listener(_make_ft(userland=await _userland_with("vendor-duration")))
+    assert line == _BARE, "a wrapper otto cannot drive was selected anyway"

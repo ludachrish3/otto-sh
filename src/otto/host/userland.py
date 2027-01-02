@@ -28,9 +28,11 @@ what today:
 ``elevation``
     ``otto.host.privilege.PosixPrivilege._elevate``
 ``timeout_style``
-    ``otto.host.transfer.nc.NcFileTransfer._listener_prefix_for``, and
-    :func:`bounded_command`, which spells every other bound otto puts on a
-    command it sends (``otto.host.survey.dial.hop_dial_script``)
+    :func:`bounded_command`, which spells the bound otto puts on a command it
+    sends (``otto.host.survey.dial.hop_dial_script``,
+    ``otto.host.transfer.nc.NcFileTransfer._capped_listener_command``). Two
+    bounds are not its: the dial's watcher for a hop without ``timeout``, and
+    those of the scan ``otto.coverage.objects`` runs inside a container
 ``stat_size``
     ``otto.host.transfer.shell.ShellFileTransfer.run_get`` (via
     ``_remote_size``) — ``transfer/nc.py`` still writes its own remote stat
@@ -618,8 +620,8 @@ def _parse_applet_answers(output: str) -> "dict[str, bool]":
 #     that one case, taken because the alternative is worse: guessing a
 #     spelling builds ``timeout 3600 nc -l`` on a ``-t`` host, the applet
 #     fails to exec ``3600``, and nothing listens at all. See
-#     ``NcFileTransfer._listener_prefix_for``, which enumerates the four ways
-#     the cap is lost.
+#     ``NcFileTransfer._capped_listener_command``, which names the ways the
+#     cap is lost.
 # ``base64_flag``
 #     ``absent``, because the alternative is to claim a decode flag works and
 #     build a command that fails. Two consumers read it and they treat this

@@ -18,6 +18,7 @@ import otto.host.transfer.nc as transfer_mod
 from otto.host.errors import CommandValueError
 from otto.host.transfer.nc import NcListenerMeasurement, NcRungToolError
 from otto.host.transfer.nc_scripts import TOOL_FAILED, ListenerRung
+from otto.host.userland import bounded_command
 from otto.logger.mode import LogMode
 from otto.result import CommandResult
 from otto.utils import Status
@@ -28,6 +29,7 @@ from tests.unit.host.test_transfer_nc_early_exit import _make_ft, _no_status, _s
 pytestmark = pytest.mark.usefixtures("short_end_by_close_bound")
 
 _PORT = 4000
+_CAPPED_90 = bounded_command(f"nc -l -p {_PORT}", 90, timeout_style="coreutils")
 _SMALL_BOUND = 0.05
 _HANG = object()
 """A runner answer: the check never returns."""
@@ -376,7 +378,7 @@ async def test_the_listener_is_spawned_unlogged_with_the_given_cap() -> None:
     assert into.spawned
     assert into.capped
     (cmd,), kwargs = backend.exec.call_args
-    assert cmd == "timeout 90 nc -l -p 4000 < /dev/null > /dev/null 2> /dev/null"
+    assert cmd == f"{_CAPPED_90} < /dev/null > /dev/null 2> /dev/null"
     assert kwargs["log"] is LogMode.NEVER
     # No timeout prefix where the userland has no timeout: not capped.
     bare = _Backend()
@@ -399,7 +401,7 @@ async def test_the_userland_is_resolved_before_the_command_is_built() -> None:
     into = await _measure(backend, _Runner(ss=["1"], netstat=["1"]))
     resolver.resolve.assert_awaited_once()
     assert into.capped
-    assert backend.exec.call_args.args[0].startswith("timeout 90 nc -l -p 4000 ")
+    assert backend.exec.call_args.args[0].startswith(_CAPPED_90)
 
 
 @pytest.mark.asyncio

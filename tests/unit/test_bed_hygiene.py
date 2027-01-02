@@ -625,11 +625,12 @@ _CURRENT_SPELLINGS = [
     "nc -l -p 9000",  # PUT's receiver, `< /dev/null > dst`
     "nc -l -p 9001",  # the tunnelled GET's sender, `< src` — same argv
     "bash -c nc -l -p 9002 < /etc/hostname",  # the wrapper shell
-    # The hard-cap wrapper (`_nc_listener_prefix`), which since 2026-08-10 is
+    # The hard-cap wrapper (`_capped_listener_command`), which since 2026-08-10 is
     # the NORMAL argv on every host that has a `timeout`. On GNU the wrapper
     # stays resident as the listener's parent and wears this argv; the `nc`
     # child wears the bare form above.
-    "timeout 3600 nc -l -p 9000",  # GNU coreutils, and BusyBox from 1.31.0
+    "timeout --foreground 3600 nc -l -p 9000",  # GNU coreutils from 8.13
+    "timeout 3600 nc -l -p 9000",  # an older one, and BusyBox from 1.31.0
     "timeout -t 3600 nc -l -p 9001",  # BusyBox up to 1.28.1
     # BusyBox >= 1.30 execs the program IN PLACE (measured: the pid ends up
     # with argv `nc …`, no wrapper) and forks a detached watchdog that setsids
