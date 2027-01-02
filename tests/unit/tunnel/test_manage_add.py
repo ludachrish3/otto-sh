@@ -955,7 +955,7 @@ class TestRollback:
         a.ps_texts = ["", ""]
         b.ps_texts = ["", _ps_line(tunnel, Direction.FWD, Role.EGRESS, 1, _LO, 999)]
 
-        launch_started = asyncio.Event()
+        launch_started, launch_ends = asyncio.Event(), asyncio.Event()
         rollback_scanning = asyncio.Event()
 
         def _gate(host) -> None:
@@ -972,9 +972,9 @@ class TestRollback:
                     or cmd in (FREE_PORT_PROBE_COMMAND, DISCOVERY_PS_COMMAND)
                     or cmd.startswith("kill ")
                 ):
-                    # A launch command: park until the test cancels the add.
+                    # A launch command: park until the test has cancelled the add.
                     launch_started.set()
-                    await asyncio.Event().wait()
+                    await launch_ends.wait()
                 return await orig(cmd, timeout=timeout, **kw)
 
             host.exec = gated  # type: ignore[method-assign]
@@ -984,7 +984,8 @@ class TestRollback:
 
         task = asyncio.ensure_future(add_tunnel(lab, hosts=[("a", None), ("b", None)], port=8080))
         await launch_started.wait()
-        task.cancel()  # 1st cancel: tears the parked launch, triggers rollback
+        task.cancel()  # 1st cancel: held until the launch has ended, then triggers rollback
+        launch_ends.set()
         await rollback_scanning.wait()
         task.cancel()  # 2nd cancel: lands inside the shielded reap — must be held
         with pytest.raises(asyncio.CancelledError):
@@ -1095,6 +1096,22 @@ class TestInternals:
         asyncio.run(_kill_tunnel_on([host], tunnel.id))  # no raise
 
         assert any(cmd.startswith("kill ") for cmd in host.commands)
+
+    @pytest.mark.parametrize("lost", ["scan_fail", "kill_fail"])
+    def test_a_rollback_that_a_host_does_not_answer_says_how_to_finish_it(
+        self, lost: str, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        tunnel = Tunnel(protocol="tcp", service_port=8080, path=(TunnelHop("a"), TunnelHop("b")))
+        hosts = [
+            FakeHost(name, ps_texts=[_full_ps(tunnel, name, _LO, _LO + 1), ""]) for name in "ab"
+        ]
+        setattr(hosts[1], lost, True)
+
+        asyncio.run(_kill_tunnel_on(hosts, tunnel.id))
+
+        [said] = [r.getMessage() for r in caplog.records if "tunnel remove" in r.getMessage()]
+        assert "b did not answer while otto undid the add" in said
+        assert f"'otto tunnel remove {tunnel.id}'" in said
 
     def test_verify_chain_reports_present_and_unreachable(self) -> None:
         tunnel = Tunnel(protocol="tcp", service_port=8080, path=(TunnelHop("a"), TunnelHop("b")))

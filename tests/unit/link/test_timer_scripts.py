@@ -11,7 +11,7 @@ from unittest.mock import patch
 import pytest
 
 from otto.host.command_frame import AshFrame
-from otto.host.daemon import short_launch_command
+from otto.host.daemon import launch_command
 from otto.host.element import Element
 from otto.host.login_proxy import Cred
 from otto.host.session import _synthetic_lines
@@ -341,7 +341,7 @@ class TestTheLaunchLine:
         clear = WHOLE_CLEAR if selector is None else (11, selector)
         script = clear_script(imp, site, device, clear)
         tag = timer_sentinel("a-link-with-a-longish-name", self.LONG, selector, way)
-        return short_launch_command(tag, timer_argv(script, 86400))
+        return launch_command(tag, timer_argv(script, 86400))
 
     @pytest.mark.parametrize("su", [False, True], ids=["sudo", "su"])
     @pytest.mark.parametrize("way", list(Way), ids=lambda way: way.value)

@@ -5,7 +5,6 @@ argv-tag sentinel framing codec."""
 import shlex
 import shutil
 import subprocess
-from collections.abc import Callable
 from pathlib import Path
 
 import pytest
@@ -25,7 +24,6 @@ from otto.host.daemon import (
     ps_failed,
     ps_listing,
     ps_scan_command,
-    short_launch_command,
     signal_groups_command,
     split_token,
 )
@@ -34,7 +32,7 @@ from otto.host.userland import bounded_command
 from otto.utils import wait_for
 
 _IN_FIVE_SECONDS = bounded_command(
-    "systemd-run --user --collect -- bash -c", 5, timeout_style="coreutils"
+    'systemd-run --user --collect -- "$@"', 5, timeout_style="coreutils"
 )
 """Well inside the timeout of a launch's caller, so a ``systemd-run`` that hangs falls through."""
 
@@ -52,7 +50,7 @@ class TestLaunchCommand:
         # and bounded so a hang-shaped failure also folds through.
         assert cmd.startswith("bash -c ")
         assert _IN_FIVE_SECONDS in cmd
-        assert "setsid bash -c" in cmd
+        assert 'setsid "$@"' in cmd
         assert "otto-impair:v1:lnk:eth1" in cmd
 
     def test_systemd_branch_enables_linger_before_launching(self) -> None:
@@ -79,30 +77,27 @@ class TestLaunchCommand:
         # drops the mark inside its own subshell before setsid; the systemd
         # branch's unit gets the user manager's environment and is unchanged.
         cmd = launch_command("otto-impair:v1:lnk:eth1", ["sleep", "5"])
-        assert f"( unset {SESSION_MARK}; setsid bash -c" in cmd
+        assert f'( unset {SESSION_MARK}; setsid "$@"' in cmd
         systemd_branch = cmd[: cmd.index("|| (")]
         assert "unset" not in systemd_branch
         assert _IN_FIVE_SECONDS in systemd_branch
 
 
-_LAUNCHERS = pytest.mark.parametrize("build", [launch_command, short_launch_command])
-
-
-class TestWhatALauncherStarts:
-    """Each line, run by a real shell, starts the program it was given under the sentinel's name."""
+class TestWhatTheLauncherStarts:
+    """The line, run by a real shell, starts the program it was given under the sentinel's name."""
 
     SCRIPT = (
         """tr '\\0' '\\n' </proc/$$/cmdline >"$OUT.part" && """
         """mv "$OUT.part" "$OUT" && : 'it''s' "$q" """
     )
 
-    @_LAUNCHERS
     @pytest.mark.parametrize("way", ["systemd-run", "setsid"])
     def test_the_process_shows_the_sentinel_and_the_script_as_written(
-        self, way: str, build: Callable[[str, list[str]], str], tmp_path: Path, monkeypatch
+        self, way: str, tmp_path: Path, monkeypatch
     ) -> None:
         tools = tmp_path / "bin"
         tools.mkdir()
+        lingers = tmp_path / "lingers"
         for tool in ("bash", "setsid", "timeout", "tr", "mv"):
             found = shutil.which(tool)
             assert found, f"the launch needs {tool} on this machine's PATH"
@@ -115,22 +110,24 @@ class TestWhatALauncherStarts:
                 'while [ "$1" != -- ]; do shift; done\nshift\nexec "$@"\n'
             )
             stub.chmod(0o755)
+        loginctl = tools / "loginctl"
+        loginctl.write_text(f"#!{tools}/bash\n: >{shlex.quote(str(lingers))}\n")
+        loginctl.chmod(0o755)
         monkeypatch.setenv("PATH", str(tools))
         monkeypatch.setenv("OUT", str(out))
-        line = build("otto-test:v1:it", ["bash", "-c", self.SCRIPT])
+        line = launch_command("otto-test:v1:it", ["bash", "-c", self.SCRIPT])
         assert subprocess.run(["/bin/sh", "-c", line], check=False).returncode == 0
         wait_for(out.exists, 10.0, interval=0.01, on_timeout="nothing was started")
         assert out.read_text() == f"otto-test:v1:it\n-c\n{self.SCRIPT}\n"
         assert used.exists() == (way == "systemd-run")
+        # A login may only linger where its manager is the one to keep the process.
+        assert lingers.exists() == (way == "systemd-run")
 
-    def test_the_short_line_has_its_argv_once(self) -> None:
+    def test_the_line_has_its_argv_once(self) -> None:
         script = "sleep 5 && 'a b'"
-        long, short = (
-            build("otto-test:v1:it", ["bash", "-c", script])
-            for build in (launch_command, short_launch_command)
-        )
-        assert [line.count("sleep 5") for line in (long, short)] == [2, 1]
-        assert shlex.split(short)[-5:] == ["_", "otto-test:v1:it", "bash", "-c", script]
+        line = launch_command("otto-test:v1:it", ["bash", "-c", script])
+        assert line.count("sleep 5") == 1
+        assert shlex.split(line)[-5:] == ["_", "otto-test:v1:it", "bash", "-c", script]
 
 
 class TestPsScanCommand:

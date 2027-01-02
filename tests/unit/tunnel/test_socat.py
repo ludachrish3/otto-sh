@@ -100,10 +100,10 @@ class TestLaunchAndDiscovery:
         # wrapped in an outer `bash -c` so the string is one opaque word,
         # safe for a caller to sudo-prefix by naive textual composition.
         assert cmd.startswith("bash -c ")
-        assert user_unit_command("bash -c") in cmd
-        assert "setsid bash -c" in cmd
-        assert '\'exec -a "$1" "${@:2}"\'' in cmd
-        assert cmd.count("socat") == 2  # once per branch, never a doubled argv
+        assert user_unit_command('"$@"') in cmd
+        assert 'setsid "$@"' in cmd
+        assert 'exec -a "$1" "${@:2}"' in cmd
+        assert cmd.count("socat") == 1  # both branches take the line's one argv
 
     def test_discovery_ps_targets_new_prefix(self) -> None:
         assert "' otto-tunnel:'" in DISCOVERY_PS_COMMAND

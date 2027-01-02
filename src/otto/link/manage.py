@@ -33,7 +33,7 @@ from typing import TYPE_CHECKING, Any
 from typing_extensions import final
 
 from ..host.builtin_hosts import BUILTIN_LOCAL_HOST_ID
-from ..host.daemon import refuse_if_launch_wrapper_needs_bash, short_launch_command
+from ..host.daemon import launch_command, refuse_if_launch_wrapper_needs_bash
 from ..host.exit_status import ran_to_its_end
 from ..host.host import is_dry_run
 from ..result import CommandResult
@@ -869,10 +869,10 @@ async def _launch_daemon(
     """Launch one sentinel-tagged daemon on *host*, refusing what it cannot run.
 
     THE ONLY PLACE ``otto.link`` reaches
-    :func:`~otto.host.daemon.short_launch_command`. Both expire-timer flavours (v1
+    :func:`~otto.host.daemon.launch_command`. Both expire-timer flavours (v1
     whole-link, v2 per-selector) funnel through here so the ``daemon-launch``
     refusal cannot be bypassed by adding a third launch:
-    :func:`~otto.host.daemon.short_launch_command` takes no host and so cannot check
+    :func:`~otto.host.daemon.launch_command` takes no host and so cannot check
     for itself.
 
     THE REFUSAL FIRES HERE, not at the top of :func:`impair_link`, and the cost
@@ -901,7 +901,7 @@ async def _launch_daemon(
     refuse_if_launch_wrapper_needs_bash(
         host, attempted=_expire_refusal_context(sentinel, instead=instead)
     )
-    command = short_launch_command(sentinel, argv)
+    command = launch_command(sentinel, argv)
     return TimerLaunch(command, await _root_run(host, command))
 
 

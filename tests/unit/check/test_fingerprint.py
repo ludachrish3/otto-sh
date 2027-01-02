@@ -117,7 +117,7 @@ def test_the_tunnel_command_asks_for_every_tunnel_fact() -> None:
 
 def test_the_fingerprint_asks_what_the_launcher_runs() -> None:
     assert user_unit_command("true") in TUNNEL_VERSIONS["launcher"]
-    assert user_unit_command("bash -c") in launch_command("otto-test:v1:it", ["true"])
+    assert user_unit_command('"$@"') in launch_command("otto-test:v1:it", ["true"])
 
 
 class TestParse:
