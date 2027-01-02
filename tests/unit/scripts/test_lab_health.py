@@ -178,10 +178,10 @@ def test_a_cred_carrying_guest_behind_a_hop_is_probed_via_the_hop(monkeypatch):
     ``_is_ssh_host`` treating them as ordinary Unix hosts would aim ssh at an
     address the machine running this script cannot reach at all.
 
-    The entry declares NO ``telnet_options``, exactly as the committed bed
-    entries do since the guests moved onto real NICs — so this also covers the
-    default-23 branch of the port lookup, which is the branch the whole BusyBox
-    bed now depends on. (Port HONORING is pinned separately, by the ARM serial
+    The entry declares NO telnet port, exactly as the committed bed entries do
+    since the guests moved onto real NICs — so this also covers the default-23
+    branch of the port lookup, which is the branch the whole BusyBox bed now
+    depends on. (Port HONORING is pinned separately, by the ARM serial
     console's 2323 in
     ``test_check_embedded_appends_creds_only_for_a_guest_that_has_its_own``.)
     """

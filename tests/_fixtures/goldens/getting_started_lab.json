@@ -342,6 +342,7 @@
                     "sw_version": "1.16.1",
                     "valid_terms": ["telnet"],
                     "valid_transfers": ["shell", "nc"],
+                    "telnet_options": {"accepts_iac_nop": true},
                     "is_virtual": true,
                     "hop": "test1",
                     "creds": [
@@ -378,6 +379,7 @@
                     "sw_version": "1.21.1",
                     "valid_terms": ["telnet"],
                     "valid_transfers": ["shell", "nc"],
+                    "telnet_options": {"accepts_iac_nop": true},
                     "is_virtual": true,
                     "hop": "test1",
                     "creds": [
@@ -414,6 +416,7 @@
                     "sw_version": "1.28.1",
                     "valid_terms": ["telnet"],
                     "valid_transfers": ["shell", "nc"],
+                    "telnet_options": {"accepts_iac_nop": true},
                     "is_virtual": true,
                     "hop": "test1",
                     "creds": [
@@ -450,6 +453,7 @@
                     "sw_version": "1.31.0",
                     "valid_terms": ["telnet"],
                     "valid_transfers": ["shell", "nc"],
+                    "telnet_options": {"accepts_iac_nop": true},
                     "is_virtual": true,
                     "hop": "test1",
                     "creds": [
@@ -486,6 +490,7 @@
                     "sw_version": "1.35.0",
                     "valid_terms": ["telnet", "ssh", "console"],
                     "valid_transfers": ["shell", "nc"],
+                    "telnet_options": {"accepts_iac_nop": true},
                     "ssh_options": {"server_host_key_algs": ["ssh-rsa"]},
                     "console_options": {"server": "test1", "port": 2450, "escapes_iac": false},
                     "is_virtual": true,
