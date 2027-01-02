@@ -8,12 +8,25 @@ standard library's own model for it: this is test infrastructure a sync
 Playwright page drives, outside any event loop.
 """
 
+import socketserver
 import threading
 from functools import partial
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 from typing_extensions import Self
+
+
+def serving_thread(
+    server: socketserver.BaseServer, *, name: "str | None" = None
+) -> threading.Thread:
+    """The daemon thread that runs *server*, not yet started.
+
+    ``shutdown()`` returns only when ``serve_forever`` looks next, and by default it
+    looks every half second: each test that stops its server would wait that long.
+    """
+    serve = partial(server.serve_forever, poll_interval=0.01)
+    return threading.Thread(target=serve, name=name, daemon=True)
 
 
 class ThreadedStaticServer:
@@ -28,7 +41,7 @@ class ThreadedStaticServer:
     ) -> None:
         bound = partial(handler, directory=str(directory))
         self._httpd = ThreadingHTTPServer(("127.0.0.1", 0), bound)
-        self._thread = threading.Thread(target=self._httpd.serve_forever, name=name, daemon=True)
+        self._thread = serving_thread(self._httpd, name=name)
 
     @property
     def origin(self) -> str:

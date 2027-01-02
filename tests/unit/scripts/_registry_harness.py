@@ -10,9 +10,10 @@ import hashlib
 import http.server
 import json
 import socket
-import threading
 from dataclasses import dataclass, field
 from urllib.parse import parse_qs, urlsplit
+
+from tests._fixtures._static_server import serving_thread
 
 NAME = "owner/bed"
 BEARER = "bearer-from-the-token-service"
@@ -180,7 +181,7 @@ class FakeRegistry:
             do_GET = do_POST = do_PUT = do_HEAD = _handle  # noqa: N815 -- http.server's names
 
         self.server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
-        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+        serving_thread(self.server).start()
 
     def stop(self) -> None:
         assert self.server is not None

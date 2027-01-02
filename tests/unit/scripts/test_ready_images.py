@@ -28,6 +28,7 @@ from scripts.bed import ready_images, registry, runner_bed
 from scripts.bed.ready_images import InputsError, Trust
 from scripts.bed.registry import Package
 from scripts.bed.runner_bed import BedError
+from tests._fixtures._static_server import serving_thread
 from tests._fixtures.gitrepo import git_env
 from tests._fixtures.paths import CHECKOUT_ROOT
 from tests.unit.scripts._registry_harness import NAME, FakeRegistry, closed_address, digest_of
@@ -2012,7 +2013,7 @@ def test_a_stream_that_never_ends_is_killed(lane, python3, tmp_path, monkeypatch
             self.wfile.write(text)
 
     server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
-    threading.Thread(target=server.serve_forever, daemon=True).start()
+    serving_thread(server).start()
     monkeypatch.setenv(ready_images.ADDRESS_ENV, f"http://127.0.0.1:{server.server_address[1]}")
     monkeypatch.setattr(ready_images, "MARGIN_S", 1)
     monkeypatch.setattr(ready_images, "WORKSPACES_LIMIT_S", 12)  # time to reach the blob
