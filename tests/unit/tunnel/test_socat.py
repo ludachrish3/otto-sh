@@ -2,7 +2,7 @@
 
 import pytest
 
-from otto.host.daemon import launch_command
+from otto.host.daemon import launch_command, user_unit_command
 from otto.tunnel.discovery import DISCOVERY_PS_COMMAND
 from otto.tunnel.socat import (
     FREE_PORT_PROBE_COMMAND,
@@ -94,15 +94,14 @@ class TestLaunchAndDiscovery:
     def test_launch_command_survival_shape(self) -> None:
         cmd = launch_command("otto-tunnel:v1:x", ["socat", "A", "B"])
         # Live-bed-validated template (spec §6.4, hardened 2026-07-10):
-        # systemd-run --user branch (bounded by `timeout 5` so a hang-shaped
+        # systemd-run --user branch (bounded so a hang-shaped
         # dbus breakage still folds through) + setsid fallback, exec -a
         # tagging, no hardcoded program name — the whole if/then/else/fi is
         # wrapped in an outer `bash -c` so the string is one opaque word,
         # safe for a caller to sudo-prefix by naive textual composition.
         assert cmd.startswith("bash -c ")
-        assert "timeout 5 systemd-run --user --collect --quiet" in cmd
+        assert user_unit_command("bash -c") in cmd
         assert "setsid bash -c" in cmd
-        assert "command -v systemd-run" in cmd
         assert '\'exec -a "$1" "${@:2}"\'' in cmd
         assert cmd.count("socat") == 2  # once per branch, never a doubled argv
 

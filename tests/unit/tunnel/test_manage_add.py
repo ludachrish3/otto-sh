@@ -29,7 +29,7 @@ from otto.utils import Status
 from tests._fixtures.fleet import DoubleLab
 from tests.conftest import active_context
 
-_LAUNCH_PREFIX = "bash -c 'if command -v systemd-run"
+_LAUNCH_PREFIX = "bash -c 'trap exit INT; "
 _SENTINEL_RE = re.compile(r"otto-tunnel:v2:\S+")
 
 _LO = 49152

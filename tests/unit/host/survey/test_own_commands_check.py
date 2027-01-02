@@ -407,7 +407,8 @@ def _command_words(cmd: str) -> set[str]:
     defined = set(re.findall(r"\b([A-Za-z_]\w*)\(\)", cmd))
     words = set()
     for match in _COMMAND_POSITION.finditer(cmd):
-        toks = cmd[match.end() :].split()
+        # An argument that a command gives: its own words have a position of their own.
+        toks = re.sub(r"\$\([^()]*\)", " ", cmd[match.end() :]).split()
         while toks:
             if re.fullmatch(r"[A-Za-z_]\w*=\S*", toks[0]):
                 toks = toks[1:]
@@ -460,6 +461,12 @@ def test_the_command_word_reader_reads_words():
     """The census test's reader is not vacuous: it finds the words a known line holds."""
     words = _command_words("{ LC_ALL=C sort -ru || while IFS= read -r _; do :; done; } | cd /x")
     assert words == {"sort", "read", "cd"}
+    assert _command_words("timeout $(test -t 0 && echo -f) 5 sort") == {
+        "timeout",
+        "test",
+        "echo",
+        "sort",
+    }
     assert {"sort", "read", "find"} <= _command_words(_builder_commands()["gcda delete"])
     assert _command_words(TYPE_QUERY) == {"type"}
 

@@ -14,10 +14,12 @@ import shlex
 import shutil
 import socket
 from collections.abc import Awaitable, Callable
+from functools import partial
 from pathlib import Path
 
 import pytest
 
+from otto.host import daemon
 from otto.host.command_frame import BashFrame, ExecInput, ExecRestore
 from otto.host.session import render_payload
 from otto.host.survey.dial import _bounded as _dial_bounded
@@ -382,3 +384,48 @@ async def test_the_check_of_a_silent_port_ends_with_its_terminal(name, shape, ti
             finally:
                 for conn in held:
                     conn.close()
+
+
+_CATCHES = """\
+case "$*" in *--version*) exit 0;; esac
+shift 2
+trap : INT
+"$@"
+exit $?"""
+"""A ``timeout --foreground`` that outlives the Ctrl-C and exits with a status, its
+command's, as the Rust one of Ubuntu 26.04 does. GNU's dies of the signal itself."""
+_LAUNCHES = [
+    *((name, "installed", "ctrl-c") for name in PTY_SHELLS),
+    *((name, "installed", "hang-up") for name in _TWO_SHELLS),
+    *((name, "catches", how) for name in _TWO_SHELLS for how in _ENDS),
+]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("shape", _SHAPES)
+@pytest.mark.parametrize(("name", "timeout", "how"), _LAUNCHES)
+async def test_a_launch_stopped_while_systemd_run_hangs_starts_nothing(
+    name, timeout, how, shape, tmp_path: Path, monkeypatch
+):
+    """The end of the terminal's command ends the whole launch: its `else` must not run.
+
+    The launch's own limit is far off, so only the terminal can end it in time.
+    """
+    monkeypatch.setattr(daemon, "_SYSTEMD_RUN_PROBE_TIMEOUT", 40)
+    asked, fell = tmp_path / "asked", tmp_path / "fell"
+    stubs = {
+        "loginctl": "exit 0",
+        "systemd-run": f": >{asked}; exec sleep 300",
+        "setsid": f": >{fell}",
+    }
+    if timeout == "catches":
+        stubs["timeout"] = _CATCHES
+    for tool, script in stubs.items():
+        stub = tmp_path / tool
+        stub.write_text(f"#!/bin/sh\n{script}\n")
+        stub.chmod(0o755)
+    hangs = partial(wait_for_async, asked.exists, 5, on_timeout="systemd-run was never asked")
+    async with pty_session(name, env={"PATH": f"{tmp_path}:{os.environ['PATH']}"}) as s:
+        launch = daemon.launch_command("otto-test:v1:it", ["sleep", "300"])
+        await _end_it(s, launch, shape, how, hangs)
+    assert not fell.exists()

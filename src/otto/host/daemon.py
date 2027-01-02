@@ -20,20 +20,20 @@ from typing import Any, Literal, TypeVar
 from urllib.parse import quote, unquote
 
 from .shell_quote import bash_script
-from .userland import refuse_if_gapped
+from .userland import bounded_command, refuse_if_gapped
 
 # Ceiling (seconds) on the *real* ``systemd-run --user`` invocation folded into
-# the ``if`` condition below. ``systemd-run`` being present and even connecting
+# the launch line below. ``systemd-run`` being present and even connecting
 # to a user bus doesn't guarantee the unit actually starts promptly: a broken
 # or half-configured user session (e.g. sudo'd root inheriting a stale/foreign
 # ``XDG_RUNTIME_DIR``/dbus address from the login user's environment) can make
 # ``systemd-run --user`` connect-and-hang instead of failing fast. The fold-
 # through to the ``setsid`` fallback below only works when the broken branch
 # fails FAST (see the centos:7 lesson two paragraphs down) — a HANG-shaped
-# failure defeats it, since the caller's own timeout fires first. ``timeout``
-# is coreutils, present on every unix host otto targets (centos:7 included),
-# so bounding the probe here degrades any hang-shaped breakage into a fast,
-# fold-through-compatible failure (live-bed finding 2026-07-10).
+# failure defeats it, since the caller's own timeout fires first. Bounding the
+# probe degrades any hang-shaped breakage into a fast, fold-through-compatible
+# failure (live-bed finding 2026-07-10). On a host without ``timeout`` the
+# bounded line fails at once, and folds through too.
 _SYSTEMD_RUN_PROBE_TIMEOUT = 5
 
 
@@ -62,14 +62,14 @@ def launch_command(sentinel: str, argv: list[str]) -> str:
     (found via live-bed e2e against a centos:7 container): the binary ships in
     the base image even though nothing runs an actual systemd/dbus user
     session inside the container, so invoking it fails fast with "Failed to
-    create bus connection: Connection refused" rather than being absent. The
-    ``&&`` folds that real invocation into the ``if`` condition itself (not
-    just a ``command -v`` existence probe), so any failure — missing binary or
-    a present-but-unusable one — falls through to the ``setsid`` branch. The
+    create bus connection: Connection refused" rather than being absent. So
+    the line asks nothing first: it runs the real invocation, and ``||`` takes
+    any failure of it — missing binary or a present-but-unusable one — to the
+    ``setsid`` branch. The
     real invocation is additionally bounded by ``_SYSTEMD_RUN_PROBE_TIMEOUT``
     so a hang-shaped breakage (not just a fast-failing one) still folds through.
 
-    The whole ``if``/``then``/``else``/``fi`` conditional is wrapped in an outer
+    The whole script is wrapped in an outer
     ``bash -c '<body>'`` so the returned string is one opaque, quoted word —
     safe for a caller to compose into a larger command by naive textual
     prefixing (found via live-bed e2e: ``otto.host.privilege.PosixPrivilege
@@ -116,18 +116,32 @@ def _launch_body(tagged: str) -> str:
     # deliberately best-effort: where it is denied the launch still proceeds,
     # degraded to session-bound lifetime. It persists on the host by design —
     # that is the fix — and is a no-op when already enabled.
-    linger = "(loginctl enable-linger >/dev/null 2>&1 || true)"
-    systemd = (
-        f"timeout {_SYSTEMD_RUN_PROBE_TIMEOUT} systemd-run --user --collect --quiet -- {tagged}"
-    )
+    systemd = user_unit_command(tagged)
     # The fallback daemon would otherwise inherit the session mark of a shell
     # without a terminal, and a later timed-out command on that session would
     # stop it with everything else the session started. ``systemd-run`` needs
     # no such step: the user manager starts the unit with its own environment.
     setsid = detached_command(tagged)
+    # After a Ctrl-C the script must end, not go on to its fallback: bash goes on when
+    # the `timeout` it waited for caught the signal and exited with a status. A hang-up
+    # needs no trap: it ends bash itself.
     return (
-        f"if command -v systemd-run >/dev/null 2>&1 && {linger} && {systemd} 2>/dev/null; "
-        f"then :; else ( {setsid} ); fi"
+        f"trap exit INT; {{ loginctl enable-linger; {systemd}; }} >/dev/null 2>&1 || ( {setsid} )"
+    )
+
+
+def user_unit_command(command: str) -> str:
+    """Return the bounded line that runs *command* as a unit of the user's own manager.
+
+    The launcher runs it, and the tunnel check's fingerprint asks it which way
+    the launcher would take. Neither has asked the host about its ``timeout``
+    (:func:`~otto.host.userland.bounded_command` has the rule for that); one
+    beside a ``systemd-run`` is GNU's as a rule.
+    """
+    return bounded_command(
+        f"systemd-run --user --collect -- {command}",
+        _SYSTEMD_RUN_PROBE_TIMEOUT,
+        timeout_style="coreutils",
     )
 
 
