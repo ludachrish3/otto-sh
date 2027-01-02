@@ -8,6 +8,7 @@ from typing import Any
 import pytest
 
 from otto.host import daemon
+from otto.host.daemon import PS_FAILED
 from otto.result import CommandResult
 from otto.tunnel.discovery import DISCOVERY_PS_COMMAND
 from otto.tunnel.manage import RemovedReport, remove_all_tunnels, remove_tunnel
@@ -44,7 +45,8 @@ class FakeHost:
     post-kill verify scan — both discovery and verify go over
     ``DISCOVERY_PS_COMMAND``.
 
-    ``ps_texts`` is a small queue (an exception entry is raised instead of answered):
+    ``ps_texts`` is a small queue (an exception entry is raised instead of answered,
+    a ``CommandResult`` is the answer as it stands):
     while more than one entry remains, each
     ``DISCOVERY_PS_COMMAND`` call pops the next one; once a single entry is
     left, it repeats forever. First pop = the discovery scan; the (repeating)
@@ -76,6 +78,8 @@ class FakeHost:
             text = self.ps_texts.pop(0) if len(self.ps_texts) > 1 else self.ps_texts[0]
             if isinstance(text, Exception):
                 raise text
+            if isinstance(text, CommandResult):
+                return text
             return CommandResult(status=Status.Success, output=text, command=cmd)
         if cmd.startswith("kill "):
             if self.kill_raises:
@@ -266,25 +270,86 @@ class TestRemoveTunnel:
         assert report.survivors == []
         assert report.unreachable == ["b"]
 
-    def test_kill_failure_marks_unreachable(self) -> None:
+    @pytest.mark.parametrize("remove_all", [False, True])
+    def test_a_process_that_ended_before_its_kill_counts_as_removed(
+        self, remove_all: bool, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        """``kill`` exits 1 for a process that is gone; the re-scan finds nothing left (#2328)."""
+        tunnel = Tunnel(protocol="tcp", service_port=8080, path=(TunnelHop("a"), TunnelHop("b")))
+        text_a, pids_a = _full_ps(tunnel, "a", _LO, _LO + 1, 100)
+        text_b, pids_b = _full_ps(tunnel, "b", _LO, _LO + 1, 200)
+        a = FakeHost("a", ps_texts=[text_a, ""], kill_ok=False, kill_output="No such process")
+        lab = _lab(a=a, b=FakeHost("b", ps_texts=[text_b, ""]))
+
+        report = asyncio.run(
+            remove_all_tunnels(lab=lab) if remove_all else remove_tunnel(lab, tunnel_id=tunnel.id)
+        )
+
+        assert report.killed == {"a": sorted(pids_a), "b": sorted(pids_b)}
+        assert (report.unreachable, report.survivors) == ([], [])
+        assert [r.getMessage() for r in caplog.records] == []
+
+    def test_a_refused_kill_leaves_survivors_on_a_host_that_answered(self, settle_clock) -> None:
         tunnel = Tunnel(protocol="tcp", service_port=8080, path=(TunnelHop("a"), TunnelHop("b")))
         carrier_fwd, carrier_rev = _LO, _LO + 1
-        text_a, _pids_a = _full_ps(tunnel, "a", carrier_fwd, carrier_rev, 100)
-        text_b, pids_b = _full_ps(tunnel, "b", carrier_fwd, carrier_rev, 200)
-        a = FakeHost("a", ps_texts=[text_a, text_a], kill_ok=False)
+        text_a, pids_a = _full_ps(tunnel, "a", carrier_fwd, carrier_rev, 100)
+        text_b, _pids_b = _full_ps(tunnel, "b", carrier_fwd, carrier_rev, 200)
+        a = FakeHost("a", ps_texts=[text_a], kill_ok=False)
         b = FakeHost("b", ps_texts=[text_b, ""])
         lab = _lab(a=a, b=b)
 
         report = asyncio.run(remove_tunnel(lab, tunnel_id=tunnel.id))
 
         assert report.removed_ids == [tunnel.id]
-        assert "a" not in report.killed
-        assert report.killed == {"b": sorted(pids_b)}
-        assert report.unreachable == ["a"]
-        assert report.survivors == []
-        assert any(cmd.startswith("kill ") for cmd in a.commands)
+        assert report.unreachable == []
+        assert report.survivors == sorted(("a", pid) for pid in pids_a)
 
-    def test_a_failed_kills_output_is_relayed_verbatim(self) -> None:
+    @pytest.mark.parametrize(
+        "last",
+        [
+            ConnectionError("gone"),
+            PS_FAILED,
+            CommandResult(status=Status.Failed, output="", command=DISCOVERY_PS_COMMAND, retcode=1),
+        ],
+        ids=["lost", "no ps", "failed"],
+    )
+    def test_a_refused_kill_whose_re_scan_fails_is_said_and_never_passes_as_clean(
+        self, last: object, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        """Nobody saw whether the processes are gone; both hosts' kills are said, in order."""
+        tunnel = Tunnel(protocol="tcp", service_port=8080, path=(TunnelHop("a"), TunnelHop("b")))
+        lab = _lab(
+            **{
+                name: FakeHost(
+                    name,
+                    ps_texts=[_full_ps(tunnel, name, _LO, _LO + 1, 100)[0], last],
+                    kill_ok=False,
+                )
+                for name in "ba"
+            }
+        )
+
+        report = asyncio.run(remove_tunnel(lab, tunnel_id=tunnel.id))
+
+        assert (report.unreachable, report.survivors) == (["a", "b"], [])
+        said = [r.getMessage() for r in caplog.records if "kill failed" in r.getMessage()]
+        assert said == [f"otto tunnel: kill failed on host {name!r}: 'boom'" for name in "ab"]
+
+    def test_a_lab_host_without_a_usable_ps_does_not_fail_a_remove(self) -> None:
+        """A container without ``ps``, say: otto killed nothing there."""
+        tunnel = Tunnel(protocol="tcp", service_port=8080, path=(TunnelHop("a"), TunnelHop("b")))
+        lab = _lab(
+            a=FakeHost("a", ps_texts=[_full_ps(tunnel, "a", _LO, _LO + 1, 100)[0], ""]),
+            b=FakeHost("b", ps_texts=[_full_ps(tunnel, "b", _LO, _LO + 1, 200)[0], ""]),
+            slim=FakeHost("slim", ps_texts=[PS_FAILED]),
+        )
+
+        report = asyncio.run(remove_tunnel(lab, tunnel_id=tunnel.id))
+
+        assert report.removed_ids == [tunnel.id]
+        assert (report.unreachable, report.survivors) == ([], [])
+
+    def test_a_failed_kills_output_is_relayed_verbatim(self, settle_clock) -> None:
         """The device's kill error reaches every sink as the device printed it (#697).
 
         The record does not opt in to Rich markup, so the console and both
@@ -296,7 +361,7 @@ class TestRemoveTunnel:
         carrier_fwd, carrier_rev = _LO, _LO + 1
         text_a, _pids_a = _full_ps(tunnel, "a", carrier_fwd, carrier_rev, 100)
         text_b, _pids_b = _full_ps(tunnel, "b", carrier_fwd, carrier_rev, 200)
-        output = "kill: [red](42)[/red] - No such process [/x]"
+        output = "kill: [red](42)[/red] - Operation not permitted [/x]"
         a = FakeHost("a", ps_texts=[text_a, text_a], kill_ok=False, kill_output=output)
         b = FakeHost("b", ps_texts=[text_b, ""])
 
@@ -514,3 +579,27 @@ def test_a_failed_adds_rollback_names_a_process_that_survives_its_kill(
 
     assert settle_clock.now == daemon.KILL_SETTLE_S
     assert all(f"pid {pid} on b" in caplog.text for pid in pids_b), caplog.text
+
+
+@pytest.mark.parametrize("gone", [True, False])
+def test_a_failed_adds_rollback_judges_a_failed_kill_by_its_re_scan(
+    gone: bool, settle_clock, caplog
+) -> None:
+    """A process that ended before its kill is no news; one whose kill was refused is named."""
+    from otto.tunnel.manage import _kill_tunnel_on
+
+    tunnel = Tunnel(protocol="tcp", service_port=8080, path=(TunnelHop("a"), TunnelHop("b")))
+    text, pids = _full_ps(tunnel, "b", _LO, _LO + 1, 200)
+    b = FakeHost("b", ps_texts=[text, "" if gone else text], kill_ok=False)
+
+    asyncio.run(_kill_tunnel_on([b], tunnel.id))
+
+    said = [r.getMessage() for r in caplog.records]
+    if gone:
+        assert said == []
+    else:
+        left = ", ".join(f"pid {pid} on b" for pid in sorted(pids))
+        assert said == [
+            "otto tunnel: kill failed on host 'b': 'boom'",
+            f"otto tunnel: rollback of {tunnel.id} left {left}",
+        ]

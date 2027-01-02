@@ -46,7 +46,7 @@ SWEEP_COMMAND = ps_scan_command(CHECK_PREFIX, mark_failure=True)
 It is :func:`~otto.host.daemon.ps_scan_command`'s scan with the failure
 marker kept: a ``ps`` that fails it prints :data:`~otto.host.daemon.PS_FAILED`
 instead of nothing, so the check says it could not look, never that no echo
-runs there. ``tunnel list``'s discovery keeps the unmarked form.
+runs there.
 
 Its ``' otto-check:'`` needle never matches the link check's
 ``otto-check-<6hex>`` tags — those have a hyphen where this has a colon."""

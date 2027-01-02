@@ -15,7 +15,7 @@ from typing import TYPE_CHECKING, Any, Literal
 from typing_extensions import final
 
 from ..errors import OttoError
-from ..host.daemon import parse_ps_output, ps_scan_command
+from ..host.daemon import parse_ps_output, ps_failed, ps_scan_command
 from ..host.host import exec_own, is_dry_run
 from ..logger.mode import LogMode
 from .model import Direction, ProcKey, Tunnel
@@ -29,7 +29,7 @@ logger = logging.getLogger(__name__)
 _TUNNEL_HOST_TIMEOUT = 30.0
 """Ceiling on any single-host ``exec`` on the discovery path (spec §6.4)."""
 
-DISCOVERY_PS_COMMAND: str = ps_scan_command(SENTINEL_PREFIX)
+DISCOVERY_PS_COMMAND: str = ps_scan_command(SENTINEL_PREFIX, mark_failure=True)
 """The lab-wide daemon scan for tunnel processes. Built by
 :func:`otto.host.daemon.ps_scan_command` — see it for the procps
 portability story. The bytes are pinned by TestPsScanCommand in
@@ -174,11 +174,16 @@ def parse_process_discovery(ps_output: str) -> list[Observation]:
     return out
 
 
-async def _scan_hosts(hosts: list[Any]) -> tuple[list[tuple[str, Observation]], list[str]]:
+async def _scan_hosts(
+    hosts: list[Any], *, whole_lab: bool = False
+) -> tuple[list[tuple[str, Observation]], list[str]]:
     """Gather the discovery command over *hosts*; best-effort + transparent.
 
     Returns ``(observations_by_origin, unreachable_host_ids)``. Also the
     verify primitive for the manage layer, which scans just a chain's hosts.
+    Otto started or killed something on those, so one that cannot list its
+    processes counts as unreachable. In a scan of the *whole_lab* it is passed
+    over: a container without ``ps`` must not fail every command that looks.
     """
 
     # DEBT(no-tuple-return): observations plus an error string.
@@ -195,6 +200,9 @@ async def _scan_hosts(hosts: list[Any]) -> tuple[list[tuple[str, Observation]], 
             result = await _device_read(host, DISCOVERY_PS_COMMAND)
             if result.timed_out:
                 logger.warning(f"otto tunnel: timed out scanning host {host.id!r}")
+                return [], host.id
+            if not whole_lab and (not result.is_ok or ps_failed(result.output)):
+                logger.warning(f"otto tunnel: could not list processes on host {host.id!r}")
                 return [], host.id
             observed = parse_process_discovery(result.output)
         except TunnelNotMeasuredError:
@@ -229,7 +237,7 @@ async def _scan_hosts(hosts: list[Any]) -> tuple[list[tuple[str, Observation]], 
 async def discover_observations(lab: "LabView") -> tuple[list[tuple[str, Observation]], list[str]]:
     """Every tagged tunnel process across the lab's ``has_bash`` hosts."""
     hosts = [h for h in lab.hosts.values() if h.has_bash]
-    return await _scan_hosts(hosts)
+    return await _scan_hosts(hosts, whole_lab=True)
 
 
 @final
