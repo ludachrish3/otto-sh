@@ -833,6 +833,8 @@ def test_the_release_tag_glob_is_cliff_s_tag_pattern_and_selects_only_release_ta
 def test_an_anchored_plain_prefix_becomes_git_s_glob(tmp_path, pattern, glob):
     config = tmp_path / "cliff.toml"
     config.write_text(f'[git]\ntag_pattern = "{pattern}"\n')
+    # Another case's directory may have had this very path: pytest can reuse a name.
+    release_events.release_tag_glob.cache_clear()
     assert release_events.release_tag_glob(config) == glob
 
 
