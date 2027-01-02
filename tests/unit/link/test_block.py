@@ -16,6 +16,7 @@ from typing import Any, ClassVar
 import pytest
 
 from otto import invocation
+from otto.host.errors import SwitchedSessionEndedError
 from otto.link.block import (
     Earlier,
     Footprint,
@@ -31,6 +32,7 @@ from otto.link.hostio import (
     ImpairmentRestoreError,
     LinkCommandFailedError,
     LinkHostUnreachableError,
+    root_run,
 )
 from otto.link.impairer import register_impairer
 from otto.link.netem import NetEmImpairer
@@ -43,6 +45,8 @@ from otto.link.params import (
 )
 from otto.link.receive import device_removal_command, redirect_commands
 from otto.link.sitecore import UnfinishedCleanupError, make_changes
+from otto.models.base import Cred
+from tests._fixtures.elevation_shell import ElevationSession, ElevationShell, attach
 from tests._fixtures.ip_link import link_line
 
 from ._impaired_host import (
@@ -1906,3 +1910,24 @@ async def test_what_came_while_the_end_built_a_guard_stays(port: bool, way: str,
     assert isinstance(failed, ImpairmentRestoreError)
     assert "somebody else has changed the impairment since" in str(failed)
     assert bed.own(way, PORT if port else None) == ImpairmentParams(loss_pct=10.0)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("dropped", ["ended", "rebuilt"])
+async def test_a_block_in_as_user_is_undone_after_the_session_ended(dropped: str) -> None:
+    """The body's own calls are refused then, and the impairment is taken back all the same."""
+    bed = Host(fields={"creds": [Cred(login="admin", password="a")]})
+    session = attach(bed.host, ElevationSession(ElevationShell(accounts={"alice": "w"})))
+
+    async def act() -> None:
+        assert bed.both() == [D50, D50]
+        if dropped == "ended":
+            session._alive = False
+        else:
+            bed.host.rebuild_connections()
+        with pytest.raises(SwitchedSessionEndedError):
+            await root_run(bed.host, "tc qdisc show dev eth1")
+
+    async with bed.host.as_user(user="alice", password="w"):
+        assert await _run(bed.block(delay=50), act) is None
+    assert bed.both() == [Unlike.ABSENT, Unlike.ABSENT]

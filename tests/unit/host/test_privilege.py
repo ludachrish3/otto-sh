@@ -238,8 +238,8 @@ async def test_as_user_restores_previous_user():
     host._session_mgr = mgr
     async with host.as_user(user="root"):
         pass
-    calls = [c.args[0] for c in mgr._set_current_user.call_args_list]
-    assert calls == ["root", "admin"]  # entered as root, restored to admin
+    mgr._set_current_user.assert_called_once_with("root")
+    assert mgr._live_default_session().current_user == "admin"
 
 
 @pytest.mark.asyncio
@@ -560,8 +560,8 @@ async def test_as_user_multi_hop_undoes_in_reverse():
     sent = [c.args[0] for c in mgr.send.await_args_list]
     assert sent.count("exit\n") == 2  # one exit per hop, undone in reverse
 
-    set_user_calls = [c.args[0] for c in mgr._set_current_user.call_args_list]
-    assert set_user_calls == ["mysql", "root"]  # entered as mysql, restored to root
+    mgr._set_current_user.assert_called_once_with("mysql")
+    assert mgr._live_default_session().current_user == "root"
 
 
 @pytest.mark.asyncio
@@ -844,8 +844,8 @@ async def test_as_user_undo_survives_cancellation():
 
     sent = [c.args[0] for c in mgr.send.await_args_list]
     assert sent.count("exit\n") == 2, "the undo chain was torn mid-unwind"
-    set_user_calls = [c.args[0] for c in mgr._set_current_user.call_args_list]
-    assert set_user_calls == ["mysql", "root"]  # entered as mysql, restored to root
+    mgr._set_current_user.assert_called_once_with("mysql")
+    assert mgr._live_default_session().current_user == "root"
 
 
 # ---------------------------------------------------------------------------

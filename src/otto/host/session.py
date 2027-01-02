@@ -82,7 +82,7 @@ from .login_proxy import (
     prove_identity,
     run_proxy,
     switch_and_stamp,
-    undo_hops,
+    undo_switch,
 )
 from .output_codec import (
     _OTTO_GROUP,
@@ -166,6 +166,7 @@ from .host import (
     _LineTurn,
     _owned_choice,
     _takes_own,
+    _UserBlocks,
     held_turn,
     in_turn,
     is_dry_run,
@@ -3808,9 +3809,9 @@ class ShellSession(ABC, _ReadHookGuard):
                 self._alive = False
 
     async def _leave_refused_switch(self, proven: Callable[[], Awaitable[bool]]) -> None:
-        """Get the shell back after a refused user switch, or end the session.
+        """Get the shell back after a refused or cancelled user switch, or end the session.
 
-        The refusal can leave ``su`` waiting for a password. The stop is a timed-out
+        Either can leave ``su`` waiting for a password. The stop is a timed-out
         command's (:meth:`_stop_under_bound`), and what it waits for is the shell's answer to
         the recovery probe. The session is kept only where that answer came and *proven* then
         says, within the stop's bound again, that the shell named the user it was before: a
@@ -6387,18 +6388,21 @@ class HostSession:
         # `is None` check above still narrows it.
         creds = self._creds
 
-        async def _undo() -> None:
-            async with held_turn(_handle_turn(self)):
-                await _undo_in_turn()
+        session = self._session
 
-        async def _undo_in_turn() -> None:
-            # A session that is no longer alive has no shell to leave: typing
-            # the undo would only replace the block's error with a refusal.
-            if not self.alive:
-                return
-            prefix = self._session._new_shell_prefix()  # noqa: SLF001 — the session this handle wraps
-            await undo_hops(self, creds, applied, prev, self._host_id, prefix, protocol=self._term)
-            self._session.current_user = prev
+        async def _undo() -> None:
+            await undo_switch(
+                io=self,
+                creds=lambda: creds,
+                applied=applied,
+                prev=prev,
+                host_id=self._host_id,
+                shell_prefix=session._new_shell_prefix,  # noqa: SLF001 — the session this handle wraps
+                term=self._term,
+                switched=session,
+                live=lambda: session if self.alive else None,
+                turn=lambda: held_turn(_handle_turn(self)),
+            )
 
         # Same contract as PosixPrivilege.as_user's shielded undo: hold a
         # cancellation until every hop is unwound, then re-raise; the body's
@@ -8048,6 +8052,8 @@ class SessionManager:
         # it types under its own turn, so a session_setup hook or a login
         # proxy typing while it opens never waits for a caller holding this.
         self._line = _LineTurn()
+        # The open as_user() blocks, the host's too once it serves through this manager.
+        self._user_blocks = _UserBlocks()
         # Opens begun and not yet finished (waiting for their lock included):
         # a session is registered only once its open completes, so a manager
         # with one in flight is not empty however empty it looks.
@@ -8492,10 +8498,15 @@ class SessionManager:
         user it was opened as — the login target, after proxy hops. This is
         what lets ``exec`` inside ``async with host.as_user(X)`` run as X: the
         switch lives on the default session, and ``exec`` never touches that
-        session, so it has to be told. A dead session still answers with its
-        user, until the next call opens a new one (:attr:`current_user` does not).
+        session, so it has to be told. After ``switch_user()`` a dead session still
+        answers with its user, until the next call opens a new one (:attr:`current_user` does not).
+
+        Raises:
+            ~otto.host.errors.SwitchedSessionEndedError: the session of an
+                open ``as_user()`` block has ended.
         """
-        if self._session is None or self._baseline_user is None:
+        ended = self._user_blocks.refuse_ended(self._live_default_session(), host=self._name)
+        if ended or self._session is None or self._baseline_user is None:
             return None
         current = self._session.current_user
         return current if current != self._baseline_user else None
@@ -8545,7 +8556,12 @@ class SessionManager:
         :meth:`_open_confirmed`, which rebuilds it once after a failed
         handshake; the login proxy's hops and the setup hook run after, and
         are not retried.
+
+        Raises:
+            ~otto.host.errors.SwitchedSessionEndedError: the session of an
+                open ``as_user()`` block has ended, so a new one would be another user's.
         """
+        self._user_blocks.refuse_ended(self._live_default_session(), host=self._name)
         plain = self._wants_plain(terminal)
         current = self._default_session(plain=plain)
         if current and current.alive:

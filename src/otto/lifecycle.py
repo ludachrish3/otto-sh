@@ -989,6 +989,51 @@ async def undone_after(
         await compensate(undo(), what=what)
 
 
+class OwnWork:
+    """One piece of otto's own work (an undo, a question otto asks for itself) while it is *live*.
+
+    Where the session of an ``as_user()`` block has ended, work that began after the block
+    still runs, as the login, and a command of the user's is refused.
+    """
+
+    __slots__ = ("live",)
+
+    def __init__(self) -> None:
+        self.live = True
+
+
+_OWN_WORK: "contextvars.ContextVar[OwnWork | None]" = contextvars.ContextVar(
+    "otto_own_work", default=None
+)
+
+
+@contextlib.contextmanager
+def marked_as(work: "OwnWork | None") -> Generator[None, None, None]:
+    """Run the block, and the tasks it starts, as part of *work*; ``None``: as the user's own."""
+    before = _OWN_WORK.get()
+    _OWN_WORK.set(work)
+    try:
+        yield
+    finally:
+        _OWN_WORK.set(before)  # by value: an abandoned block may end in another context
+
+
+def current_own_work() -> "OwnWork | None":
+    """Return the work the caller is part of, or ``None`` when there is none or it is over."""
+    work = _OWN_WORK.get()
+    return work if work is not None and work.live else None
+
+
+async def own_work(coro: "Coroutine[Any, Any, R]") -> R:
+    """Run *coro* as one piece of otto's own work, which is over when *coro* is."""
+    work = OwnWork()
+    try:
+        with marked_as(work):
+            return await coro
+    finally:
+        work.live = False  # for a task that *coro* left behind
+
+
 # Two overloads for one runtime signature: the ``None`` in the return type is
 # the *timeout* expiry's answer (see the docstring), so it exists only for
 # callers that opt in — a caller that passes no bound still gets ``R``, and the
@@ -1093,7 +1138,9 @@ async def compensate(
     """
     from .invocation import start_unstopped
 
-    task = start_unstopped(coro)
+    task = start_unstopped(own_work(coro))
+    # Cancelled before its first step, the task never reaches *coro*.
+    task.add_done_callback(lambda _: coro.close())
     deadline_timer: "asyncio.TimerHandle | None" = None
     if held is not None:
         deadline_timer = _arm_teardown_deadline(task, deadline)

@@ -87,6 +87,7 @@ from .errors import (
     ConsoleError,
     ForgetResult,
     HostCommandError,
+    SwitchedSessionEndedError,
     UnsupportedOnUserlandError,
 )
 from .file_ops import PosixFileOps
@@ -1925,7 +1926,7 @@ class UnixHost(ImpairVerbs, PosixPrivilege, PosixFileOps, RemoteHost):
         # `PosixPrivilege._prepare_elevation`.
         try:
             await _run_root_work(self, "reboot", timeout=10.0)
-        except UnsupportedOnUserlandError:
+        except (UnsupportedOnUserlandError, SwitchedSessionEndedError):
             # NOT the disconnect race, and the difference is the whole point of
             # the refusal. This one is raised BEFORE anything is sent: otto knew
             # the command could not work and declined to emit it. Swallowing it
@@ -2041,7 +2042,7 @@ class UnixHost(ImpairVerbs, PosixPrivilege, PosixFileOps, RemoteHost):
         command = shutdown_command(userland, host=self.name)
         try:
             result = await _run_root_work(self, command, timeout=10.0)
-        except UnsupportedOnUserlandError:
+        except (UnsupportedOnUserlandError, SwitchedSessionEndedError):
             # NOT the disconnect race, exactly as `_soft_reboot` argues: this
             # is raised BEFORE anything is sent (no elevation on this
             # userland), so swallowing it would report a shutdown on a host
