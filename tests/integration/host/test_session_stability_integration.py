@@ -14,16 +14,20 @@ filter excludes them from ``make ci``. Run via ``make stability-unix`` (requires
 from __future__ import annotations
 
 import asyncio
-import contextlib
 import uuid
 from pathlib import Path
-from typing import cast
+from typing import Any, cast
 
 import pytest
 
+from otto.host.transfer.nc import NcFileTransfer
 from otto.host.unix_host import UnixHost
 from otto.result import CommandResult, Result, Status
-from tests._fixtures.bed_hygiene import _NC_LISTENER_PROBE, local_nc_listeners, probe_lines
+from tests._fixtures.bed_hygiene import (
+    _NC_LISTENER_PROBE,
+    local_nc_listeners,
+    netcat_listeners,
+)
 from tests.integration.host._transfer_retry import transfer_with_retry
 
 # Real I/O is meaningfully slower than mocked; bump the per-test ceiling.
@@ -492,41 +496,50 @@ async def test_real_nc_high_fanout_put(
 
 
 @_NC_TELNET
+@pytest.mark.parametrize("step", ["_await_remote_listener", "_drain_stall_bounded"])
 @pytest.mark.asyncio
 async def test_real_nc_cancel_cleans_up_listener(
     transfer_host: UnixHost,
     tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    step: str,
 ) -> None:
-    """External cancellation mid-transfer must reap the spawned ``nc -l``.
+    """A put cancelled while its ``nc -l`` is up has ended it by the time it returns.
 
-    ``_put_files_nc`` spawns the remote listener as an ``asyncio.Task``;
-    when the parent task is cancelled, the spawned task isn't
-    automatically cancelled, so a careless cleanup path leaves an
-    orphaned ``nc -l <port>`` running on the remote indefinitely.
+    Cancelled once the put has passed *step*: the listener is up and nothing
+    has connected yet, or the file is being sent. The put is held there, so the
+    cancel lands in that state on a host of any speed. Nothing is waited for
+    afterwards: the put returns only once the listener's command has ended.
     """
-    # 20MB file: large enough that the transfer is reliably mid-flight when
-    # the cancel timeout fires, small enough not to slow the test down.
     src = tmp_path / "cancel_target.bin"
-    with src.open("wb") as f:
-        f.seek(20 * 1024 * 1024 - 1)
-        f.write(b"\0")
+    src.write_bytes(bytes(1024 * 1024))
+    reached = asyncio.Event()
+    real = getattr(NcFileTransfer, step)
 
-    # Snapshot listener count before — if the remote already has stray
-    # listeners from a prior test, attribute that separately.
-    before = probe_lines((await transfer_host.run(_NC_LISTENER_PROBE)).only.output)
+    async def held(self: NcFileTransfer, *args: Any) -> Any:
+        await real(self, *args)
+        reached.set()
+        await asyncio.Event().wait()
 
-    with contextlib.suppress(
-        asyncio.TimeoutError, asyncio.CancelledError
-    ):  # expected — we cancelled mid-transfer
-        await asyncio.wait_for(
-            transfer_host.put([src], Path("/tmp")),
-            timeout=0.2,
-        )
+    # Snapshot the listeners before: one a prior test left is not this test's.
+    before = await netcat_listeners(transfer_host, "before the put")
 
-    # Allow a brief grace period for cleanup to settle before checking.
-    await asyncio.sleep(2.0)
+    with monkeypatch.context() as patched:
+        patched.setattr(NcFileTransfer, step, held)
+        putting = asyncio.create_task(transfer_host.put([src], Path("/tmp")))
+        waiting = asyncio.create_task(reached.wait())
+        try:
+            await asyncio.wait({putting, waiting}, return_when=asyncio.FIRST_COMPLETED)
+            assert reached.is_set(), f"the put ended before {step}: {putting}"
+            up = await netcat_listeners(transfer_host, "while the put is held")
+        finally:
+            waiting.cancel()
+            putting.cancel()
+            await asyncio.wait({putting, waiting})
+    assert putting.cancelled()
+    assert [line for line in up if line not in before], "no listener was up when the put was held"
 
-    after = probe_lines((await transfer_host.run(_NC_LISTENER_PROBE)).only.output)
+    after = await netcat_listeners(transfer_host, "after the cancelled put")
     new_listeners = [line for line in after if line not in before]
     assert not new_listeners, f"cancellation orphaned remote nc listener(s): {new_listeners}"
 

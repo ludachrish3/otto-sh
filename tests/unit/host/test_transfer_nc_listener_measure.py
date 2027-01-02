@@ -24,6 +24,9 @@ from otto.utils import Status
 from tests.unit.host._nc_listener_helpers import ReapRecorder, until, userland
 from tests.unit.host.test_transfer_nc_early_exit import _make_ft, _no_status, _status
 
+# These fakes' listeners run until they are cancelled: no close ends them.
+pytestmark = pytest.mark.usefixtures("short_end_by_close_bound")
+
 _PORT = 4000
 _SMALL_BOUND = 0.05
 _HANG = object()
@@ -346,8 +349,9 @@ async def test_a_budget_that_ends_the_measurement_is_exceeded_by_no_more_than_th
         run = _Runner(ss=[RuntimeError("the runner broke")], netstat=["0"])
     await _measure_under(backend, run, grant)
     assert backend.reaps() == 1
-    # The hanging reap was cancelled at compensate's bound, not waited out.
-    assert backend.events[-1] == "abandoned"
+    # The hanging reap was cancelled at compensate's bound, not waited out, and
+    # the listener's command was stopped all the same.
+    assert backend.events[-2:] == ["abandoned", "cancelled"]
     assert any(
         f"nc listener measurement reap (port {_PORT})" in r.message for r in caplog.records
     ), [r.message for r in caplog.records]
@@ -360,7 +364,7 @@ async def test_a_runner_error_that_is_not_the_checks_own_leaves_through_the_tear
     into = NcListenerMeasurement(port=_PORT)
     with pytest.raises(RuntimeError, match="the runner broke"):
         await backend.ft._measure_listener_checks(run, _CHECKS, into, cap_s=90)
-    assert backend.events[-3:] == ["cancelled", f"reap {_PORT}", "reaped"]
+    assert backend.events[-3:] == [f"reap {_PORT}", "reaped", "ended"]
     assert backend.reaps() == 1
 
 

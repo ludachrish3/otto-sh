@@ -36,6 +36,9 @@ from otto.utils import Status
 from tests._fixtures.argv_stub import recorded, run_sh, stub_env
 from tests._fixtures.progress import ProgressEvent, assert_progress_invariants
 
+# These fakes' listeners run until they are cancelled: no close ends them.
+pytestmark = pytest.mark.usefixtures("short_end_by_close_bound")
+
 
 def _ok(output: str = "") -> CommandResult:
     return CommandResult(command="", output=output, status=Status.Success, retcode=0)
@@ -846,12 +849,10 @@ class TestNcPutCancellationReap:
 
     @pytest.mark.asyncio
     async def test_cancel_and_reap_propagates_cancellation_instead_of_swallowing_it(self):
-        """suppress(BaseException) around the listen_task join must not eat a
-        genuine CancelledError landing there (e.g. compensate()'s deadline-
-        fired task.cancel() racing this method mid-join): swallowing it lets
-        the reap start FRESH network I/O after the deadline already fired,
-        which the caller's single follow-up cancel then can't kill (force
-        path stall)."""
+        """A CancelledError landing in the teardown (compensate()'s deadline)
+        must propagate and take the reap with it: swallowed, it would leave
+        network I/O running after the deadline already fired, which the
+        caller's single follow-up cancel then can't kill (force path stall)."""
         listen_task_started = asyncio.Event()
 
         async def _parked_listener() -> None:
@@ -859,17 +860,31 @@ class TestNcPutCancellationReap:
             await asyncio.Event().wait()  # never resolves except via cancellation
 
         listen_task = asyncio.ensure_future(_parked_listener())
-        reap = AsyncMock()
+        reap_started = asyncio.Event()
+        reap_cancelled: "list[bool]" = []
+
+        async def parked_reap(self, port: int) -> bool:
+            reap_started.set()
+            try:
+                await asyncio.Event().wait()
+            except asyncio.CancelledError:
+                reap_cancelled.append(True)
+                raise
+            raise AssertionError("unreachable")
+
         ft = _make_ft(AsyncMock(return_value=_ok("9000\n")))
 
-        with patch.object(NcFileTransfer, "_reap_nc_listener", new=reap):
+        with patch.object(NcFileTransfer, "_reap_nc_listener", new=parked_reap):
+            await listen_task_started.wait()
             outer = asyncio.ensure_future(ft._cancel_and_reap(listen_task, 9000))
-            await listen_task_started.wait()  # listen_task parked; outer now suspended in the join
+            await reap_started.wait()
+            assert not listen_task.done(), "the listener was stopped before the close was tried"
             outer.cancel()
             with pytest.raises(asyncio.CancelledError):
                 await outer
 
-        reap.assert_not_awaited()
+        assert listen_task.cancelled()
+        assert reap_cancelled == [True], "the reap outlived the cancellation of its teardown"
 
 
 class TestNcPutStallBound:

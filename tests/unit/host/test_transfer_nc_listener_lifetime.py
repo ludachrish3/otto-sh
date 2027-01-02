@@ -18,6 +18,7 @@ import pytest
 
 import otto.host.transfer.nc as transfer_mod
 from otto.result import CommandResult
+from otto.utils import Status
 from tests.unit.host._nc_listener_helpers import ReapRecorder, until, userland
 from tests.unit.host.test_transfer_nc_early_exit import _make_ft, _no_status, _status
 
@@ -44,16 +45,26 @@ class _Backend(ReapRecorder):
         self.ft._release_port = release  # type: ignore[method-assign]
         self.ft._reserved_ports.add(_PORT)
         self.ft._reap_nc_listener = self.reap  # type: ignore[method-assign]
+        self.closed: asyncio.Event | None = None
+
+    def after_reap(self) -> None:
+        if self.closed is not None:
+            self.closed.set()
 
 
-def _running_listener(events: list[str]) -> Callable[..., Awaitable[CommandResult]]:
+def _running_listener(
+    events: list[str], closed: asyncio.Event
+) -> Callable[..., Awaitable[CommandResult]]:
+    """A listener that runs until *closed*, as a ``nc -l`` does, or until it is cancelled."""
+
     async def listener(cmd: str, **_kw: Any) -> CommandResult:
         try:
-            await asyncio.Event().wait()
+            await closed.wait()
         except asyncio.CancelledError:
             events.append("cancelled")
             raise
-        raise AssertionError("unreachable")
+        events.append("ended")
+        return _status(0)
 
     return listener
 
@@ -67,10 +78,13 @@ def _ended_listener(ending: "CommandResult | Exception") -> Callable[..., Awaita
     return listener
 
 
-def _running_backend() -> _Backend:
+def _running_backend(*, ends_on_close: bool = True) -> _Backend:
+    """A backend with a running listener; the reap's close ends it unless *ends_on_close* is off."""
     events: list[str] = []
-    backend = _Backend(_running_listener(events))
+    closed = asyncio.Event()
+    backend = _Backend(_running_listener(events, closed))
     backend.events = events
+    backend.closed = closed if ends_on_close else None
     return backend
 
 
@@ -104,11 +118,11 @@ async def test_a_listener_that_gave_its_status_is_not_reaped() -> None:
 
 
 @pytest.mark.asyncio
-async def test_a_listener_still_running_is_cancelled_and_reaped_once_on_exit() -> None:
+async def test_a_listener_still_running_is_ended_by_the_reap_and_not_stopped() -> None:
     backend = _running_backend()
     async with backend.ft._remote_listener(_PORT, _LISTENER):
         await asyncio.sleep(0)
-    assert backend.events == ["cancelled", f"reap {_PORT}", "reaped", *_TORN_DOWN]
+    assert backend.events == [f"reap {_PORT}", "reaped", "ended", *_TORN_DOWN]
 
 
 @pytest.mark.asyncio
@@ -135,6 +149,74 @@ async def _enter_and_wait(backend: _Backend, entered: asyncio.Event, **kw: Any) 
 
 
 @pytest.mark.asyncio
+async def test_a_listener_no_close_can_reach_is_stopped_at_once() -> None:
+    """A connect that failed is the event that starts the stop: no time is waited for."""
+    backend = _running_backend(ends_on_close=False)
+    backend.connects = False
+
+    async def enter_and_leave() -> None:
+        async with backend.ft._remote_listener(_PORT, _LISTENER):
+            await asyncio.sleep(0)
+
+    with patch.object(transfer_mod, "_END_BY_CLOSE_BOUND", 60.0):
+        await asyncio.wait_for(enter_and_leave(), 5.0)
+    assert backend.events == [f"reap {_PORT}", "reaped", "cancelled", *_TORN_DOWN]
+
+
+@pytest.mark.asyncio
+async def test_the_teardown_waits_for_the_listeners_own_end_after_the_close() -> None:
+    """The close alone is no proof: the port is handed back once the command has ended."""
+    backend = _running_backend(ends_on_close=False)
+    closed = asyncio.Event()
+    backend.after_reap = closed.set  # type: ignore[method-assign]
+    ended = asyncio.Event()
+
+    async def listener(cmd: str, **_kw: Any) -> CommandResult:
+        await ended.wait()
+        backend.events.append("ended")
+        return _status(0)
+
+    backend.ft._exec_cmd = listener
+
+    async def enter_and_leave() -> None:
+        async with backend.ft._remote_listener(_PORT, _LISTENER):
+            await asyncio.sleep(0)
+
+    with patch.object(transfer_mod, "_END_BY_CLOSE_BOUND", 60.0):
+        running = asyncio.create_task(enter_and_leave())
+        await until(closed, running)
+        for _ in range(20):
+            await asyncio.sleep(0)
+        assert backend.events == [f"reap {_PORT}", "reaped"]
+        ended.set()
+        await asyncio.wait_for(running, 5.0)
+    assert backend.events == [f"reap {_PORT}", "reaped", "ended", *_TORN_DOWN]
+
+
+@pytest.mark.asyncio
+@pytest.mark.usefixtures("short_end_by_close_bound")
+async def test_a_listener_its_close_does_not_end_is_stopped_as_well() -> None:
+    backend = _running_backend(ends_on_close=False)
+    async with backend.ft._remote_listener(_PORT, _LISTENER):
+        await asyncio.sleep(0)
+    assert backend.events == [f"reap {_PORT}", "reaped", "cancelled", *_TORN_DOWN]
+
+
+@pytest.mark.asyncio
+async def test_a_listener_whose_command_timed_out_fails_the_attempt_and_is_not_raised() -> None:
+    """A returned failure is retried on another port; a raised one ends the transfer."""
+    backend = _running_backend()
+
+    async def timed_out() -> Any:
+        raise asyncio.TimeoutError
+
+    listener = asyncio.create_task(timed_out())
+    result = await backend.ft._await_listener_exit(listener, _PORT)
+    assert result is not None
+    assert result.status is Status.Error
+
+
+@pytest.mark.asyncio
 async def test_a_cancelled_body_reaps_once_under_the_bound_and_reraises_the_cancellation() -> None:
     backend = _running_backend()
     entered = asyncio.Event()
@@ -143,7 +225,7 @@ async def test_a_cancelled_body_reaps_once_under_the_bound_and_reraises_the_canc
     running.cancel()
     with pytest.raises(asyncio.CancelledError):
         await running
-    assert backend.events == ["cancelled", f"reap {_PORT}", "reaped", *_TORN_DOWN]
+    assert backend.events == [f"reap {_PORT}", "reaped", "ended", *_TORN_DOWN]
 
     # The same, with a reap that never finishes: the bound ends it.
     hung = _running_backend()
@@ -181,7 +263,7 @@ async def test_a_cancellation_during_the_ordinary_teardown_does_not_tear_the_rea
     backend.reap_gate.set()
     with pytest.raises(asyncio.CancelledError):
         await running
-    assert backend.events == ["cancelled", f"reap {_PORT}", "reaped", *_TORN_DOWN]
+    assert backend.events == [f"reap {_PORT}", "reaped", "ended", *_TORN_DOWN]
 
 
 @pytest.mark.asyncio
@@ -291,7 +373,7 @@ async def test_a_caller_that_reserved_nothing_still_hands_back_a_forward_nobody_
     backend.ft._reserved_ports.discard(_PORT)
     async with backend.ft._remote_listener(_PORT, _LISTENER, owns_reservation=False):
         await asyncio.sleep(0)
-    assert backend.events == ["cancelled", f"reap {_PORT}", "reaped", f"unforward {_PORT}"]
+    assert backend.events == [f"reap {_PORT}", "reaped", "ended", f"unforward {_PORT}"]
 
 
 @pytest.mark.asyncio

@@ -51,7 +51,7 @@ _SOURCE = Path(inspect.getfile(nc_module)).read_text()
 _TREE = ast.parse(_SOURCE)
 
 # The one function allowed to cancel a listener task, because it is the one
-# that reaps immediately afterwards.
+# that reaps it.
 _REAPING_FUNCTION = "_cancel_and_reap"
 
 
@@ -751,29 +751,13 @@ def test_every_method_that_spawns_a_listener_warms_the_transfer_first():
 
 
 def test_the_listener_spawns_are_plain_foreground_commands():
-    """The precondition that makes the hard cap survivable, pinned at last.
+    """The builder spells the listener as a plain command, in no subshell and not in the background.
 
-    GNU ``timeout`` calls ``setpgid(0,0)``, which on the face of it moves
-    ``nc`` out of the foreground process group and out of reach of the SIGHUP
-    a hangup delivers — the cap outliving the session it should be bounded by.
-    It does not, but only because a job-control shell has ALREADY given the
-    foreground job its own process group and handed it the terminal, making
-    the call a no-op. Measured on a pty by closing the master, with a real
-    listener: unwrapped, wrapped, and wrapped with ``--foreground`` all die on
-    hangup; only ``set +m`` leaves the listener alive at ``ppid=1``.
-
-    So the correctness rests on HOW the command is composed, and that was
-    unguarded. Put a spawn inside ``( … )`` or ``$( … )`` — a subshell is not
-    a job and never gets the terminal — or background it, and the listener
-    stops dying with its session. Silently, on the path where nothing else
-    would notice.
-
-    This exists instead of ``timeout --foreground``, which was added on the
-    strength of a measurement taken inside ``$(...)``. Command substitution
-    disables job control, so that reading described a shell otto never
-    produces. The flag changes nothing measurable on either otto path, which
-    is precisely why no behavioural test could fail when it was removed —
-    whereas this one can.
+    A listener started in the background, or in a subshell of its own, is out
+    of reach of the terminal's hang-up. This checks the spelling only. The
+    exec frame adds a subshell of its own around every command, and GNU
+    ``timeout`` leaves that subshell's process group, so over telnet a capped
+    listener still outlives a session that hangs up (#2548).
     """
     # Over the whole f-string expression, not per line: the command is split
     # across continuation lines, so a line-wise check cannot see a trailing
@@ -800,8 +784,8 @@ def test_the_listener_spawns_are_plain_foreground_commands():
         before_prefix = flat.split("{self._listener_prefix_for(cap_s)}", 1)[0]
         assert not before_prefix.rstrip("f\"' ").rstrip().endswith(("(", "$(")), (
             f"nc.py:{node.lineno} composes the listener into a subshell: {flat[:90]!r}. "
-            "A subshell is not a job, so it never gets the terminal, and the "
-            "listener stops receiving the hangup that currently kills it."
+            "A subshell of its own is not a job, so it never gets the terminal, "
+            "and no hangup reaches the listener."
         )
         backgrounded = flat.replace("2>&1", "").replace("&&", "")
         assert "&" not in backgrounded, (

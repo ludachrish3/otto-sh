@@ -636,3 +636,13 @@ def frames(monkeypatch: pytest.MonkeyPatch) -> "list[tuple[str, bool]]":
 def _owned_of(frames: "list[tuple[str, bool]]", cmd: str) -> list[bool]:
     """The ``owned`` of each time *cmd* reached the :func:`frames` spy, in order."""
     return [owned for typed, owned in frames if typed == cmd]
+
+
+@pytest.fixture
+def short_end_by_close_bound(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Cut the wait for a netcat listener to end by otto's close.
+
+    For a fake listener that runs until it is cancelled: no close ends it, so
+    its teardown would wait the product's whole bound.
+    """
+    monkeypatch.setattr("otto.host.transfer.nc._END_BY_CLOSE_BOUND", 0.01)
