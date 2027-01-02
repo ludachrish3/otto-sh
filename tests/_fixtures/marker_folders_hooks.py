@@ -20,7 +20,7 @@ import pytest
 from tests._fixtures.deferred_violations import Deferred, may_raise_now
 from tests._fixtures.marker_folders import (
     MARKER_FOLDERS,
-    WRITTEN_MARKER,
+    WRITTEN_MARKERS,
     may_select,
     misplaced,
     misread,
@@ -50,7 +50,8 @@ def rules_out(config: Any, path: Path) -> bool:
     if judged is None:
         return False
     # Read only where the text can settle something: a module, and an expression that asks.
-    asks = WRITTEN_MARKER in expression and path.suffix == ".py" and path.is_file()
+    names_one = any(marker in expression for marker in WRITTEN_MARKERS)
+    asks = names_one and path.suffix == ".py" and path.is_file()
     return not may_select(expression, judged, path.read_text(encoding="utf-8") if asks else None)
 
 
@@ -72,12 +73,11 @@ def make_hooks() -> "tuple[Callable[..., Any], Callable[..., Any]]":
             "add its folder to the marker's row of MARKER_FOLDERS"
             for marker in misplaced(path, markers)
         ]
-        if misread(source_of(item.path), markers):
-            found.append(
-                f"{path}: {WRITTEN_MARKER} is read from the module's text, and a test differs: "
-                "write the marker out on the test or once for the whole module, or remove the "
-                "module's line"
-            )
+        found.extend(
+            f"{path}: {marker} is read from the module's text, and a test differs: write the "
+            "marker out on the test or once for the whole module, or remove the module's line"
+            for marker in misread(source_of(item.path), markers)
+        )
         return found
 
     @pytest.hookimpl(wrapper=True, tryfirst=True, specname="pytest_collection_modifyitems")

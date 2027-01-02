@@ -16,21 +16,24 @@ would run in no lane, and nothing would say so. The hooks of both halves are in
 
 import ast
 import re
-from collections.abc import Iterable
+from collections.abc import Collection, Iterable
 from pathlib import PurePosixPath
 
 _BED = ("tests/integration", "tests/e2e")
 
-WRITTEN_MARKER = "interpreter_agnostic"
-"""The marker that stands in the test module itself, in words: no conftest stamps it.
+GUARD_MARKER = "interpreter_agnostic"
 
-So the module's text tells whether its tests carry it, without an import. The guards session
-reads only the modules that name it, and the unit sessions, which leave its tests
-out, skip the modules that are marked as a whole. Every run holds the text to the truth, as it
+WRITTEN_MARKERS = (GUARD_MARKER, "serial_timing")
+"""The markers that stand in the test module itself, in words: no conftest stamps them.
+
+So the module's text tells whether its tests carry one, without an import. A session that
+wants the marker reads only the modules that name it, and one that leaves its tests
+out skips the modules that are marked as a whole. Every run holds the text to the truth, as it
 does the table: a test that its module's text speaks wrongly of is an error (:func:`misread`).
 The session that skipped such a module cannot say so, but the other one reads it: a module that
-does not name the marker is read by the unit sessions, and one marked as a whole by the guards
-session. Every pull request runs both.
+does not name the marker is read by the session that leaves it out, and one marked as a whole by
+the session that wants it. Every lane that leaves out ``serial_timing`` has a second run for it, and
+every pull request runs the guards session and the unit sessions.
 """
 
 MARKER_FOLDERS: "dict[str, tuple[str, ...]]" = {
@@ -42,7 +45,7 @@ MARKER_FOLDERS: "dict[str, tuple[str, ...]]" = {
     "conformance": ("tests/conformance",),
     "busybox": ("tests/busybox", "tests/unit/host"),
     "kmodcov": ("tests/e2e/cov",),
-    WRITTEN_MARKER: ("tests/unit",),
+    GUARD_MARKER: ("tests/unit",),
 }
 """Each marker whose lanes need only some folders, and those folders, from the checkout's root.
 
@@ -51,8 +54,11 @@ drift apart unseen: a stamp outside its row is refused, and a folder too many co
 """
 
 
-_WHOLE_MODULE = re.compile(rf"^pytestmark = pytest\.mark\.{WRITTEN_MARKER}$", re.MULTILINE)
-"""The one spelling that is read as "every test of this module carries it"."""
+_WHOLE_MODULE = {
+    marker: re.compile(rf"^pytestmark = pytest\.mark\.{marker}$", re.MULTILINE)
+    for marker in WRITTEN_MARKERS
+}
+"""For each, the one spelling that is read as "every test of this module carries it"."""
 
 
 _PLAIN = re.compile(r"[\w\s()]+", re.ASCII)
@@ -83,27 +89,30 @@ def _value(node: ast.expr, known: "dict[str, bool]") -> "bool | None":
     return None  # a marker with arguments, or a word Python reads otherwise
 
 
-def _written(source: str) -> "bool | None":
-    """Whether the tests of the module *source* carry :data:`WRITTEN_MARKER`.
+def _written(source: str, marker: str) -> "bool | None":
+    """Whether the tests of the module *source* carry *marker*, one of :data:`WRITTEN_MARKERS`.
 
     True: all of them. False: none. None: the text does not settle it.
     """
-    if WRITTEN_MARKER not in source:
+    if marker not in source:
         return False
-    return True if _WHOLE_MODULE.search(source) else None
+    return True if _WHOLE_MODULE[marker].search(source) else None
 
 
-def misread(source: str, markers: "Iterable[str]") -> bool:
-    """Whether a test with *markers* is not what the text of its module, *source*, says."""
-    written = _written(source)
-    return written is not None and written is not (WRITTEN_MARKER in markers)
+def misread(source: str, markers: "Collection[str]") -> "list[str]":
+    """The markers that the text of a module, *source*, says wrongly of a test with *markers*."""
+    return [
+        marker
+        for marker in WRITTEN_MARKERS
+        if _written(source, marker) not in (None, marker in markers)
+    ]
 
 
 def may_select(expression: str, path: PurePosixPath, source: "str | None" = None) -> bool:
     """Whether the marker *expression* may pick a test in *path*, from the checkout's root.
 
     *path* is a folder or a test module, and *source* the module's text; without it
-    only the folder tells of :data:`WRITTEN_MARKER`.
+    only the folder tells of :data:`WRITTEN_MARKERS`.
 
     True whenever the table does not settle it, so an expression this reader
     cannot follow costs time and never a test.
@@ -115,9 +124,10 @@ def may_select(expression: str, path: PurePosixPath, source: "str | None" = None
     except SyntaxError:
         return True
     known = {marker: False for marker in MARKER_FOLDERS if not could_hold(path, marker)}
-    written = None if source is None else _written(source)
-    if written is not None:
-        known.setdefault(WRITTEN_MARKER, written)  # outside its folder it is refused, not skipped
+    for marker in WRITTEN_MARKERS if source is not None else ():
+        written = _written(source, marker)
+        if written is not None:
+            known.setdefault(marker, written)  # outside its folder it is refused, not skipped
     return _value(tree.body, known) is not False
 
 
