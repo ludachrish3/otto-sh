@@ -123,7 +123,8 @@ FROM host AS kmodcov
 
 # The old-kernel guest script, and the helper it asks what a guest is with the two files that one
 # reads: the pins and the guests' build recipe. The guests' images are not in the image.
-COPY scripts/bed/guests/_lib.sh scripts/bed/guests/_kvm.sh scripts/bed/guests/kmodcov.sh \
+COPY scripts/bed/guests/_lib.sh scripts/bed/guests/_kvm.sh scripts/bed/guests/_seed.sh \
+     scripts/bed/guests/kmodcov.sh \
      /opt/otto-bed/scripts/bed/guests/
 COPY scripts/kmodcov_guests/recipe.json /opt/otto-bed/scripts/kmodcov_guests/
 COPY tests/_fixtures/kmodcov_guests.py tests/_fixtures/kmodcov_guest_pins.json \

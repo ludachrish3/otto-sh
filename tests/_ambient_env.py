@@ -255,7 +255,15 @@ AMBIENT_OPT_INS: "dict[str, str]" = {
         "=1 forbids every download and pull in scripts/provision_kmodcov_kernels.sh; "
         "spared so the staged tree provisioning the kmodcov cells run "
         "(tests/e2e/cov/_kmodcov_cells.py) passes it on. Set by hand. Stripped, "
-        "a staged provision downloads what it lacks"
+        "a staged provision downloads what it lacks. A CI job of one old kernel sets it "
+        "for the whole lane: a file its directory lacks then fails the test that reads it, "
+        "named, and is not downloaded in the middle of a run"
+    ),
+    "OTTO_KMODCOV_GUEST_CACHE": (
+        "the directory of verified old-kernel guest files that takes the place of "
+        "~/.cache/otto/kmodcov-guests (tests/_fixtures/kmodcov_guests.py, cache_dir); set by "
+        "a CI job of one old kernel, which fetched its files once. Stripped, the tests "
+        "look in the user's own cache, which is empty there"
     ),
     "OTTO_KMODCOV_METHODS_PHASE": (
         "which phase of the coverage-method comparison's workload "

@@ -326,7 +326,9 @@ upgrades it, and suspends `needrestart`: `test1` also runs the
 restart them.
 
 It fetches each image through `tests/_fixtures/kmodcov_guests.py`, which reads its
-sha256 from `tests/_fixtures/kmodcov_guest_pins.json` and refuses any other bytes. A
+sha256 from `tests/_fixtures/kmodcov_guest_pins.json` and refuses any other bytes. In a container
+that was given [its kernel's files](../../contributing.md#the-guests-downloads) it takes them from
+there, by the same check, and downloads none. A
 re-run downloads only a file whose hash is not the pin, replaces a copy only when it
 differs (written beside it under a temporary name, then renamed), adds only missing
 TAPs (and refuses a device of a TAP's name that is not a tap owned by `vagrant`), writes

@@ -2450,6 +2450,72 @@ def test_the_run_file_of_the_guests_host_names_the_lanes_kernel_and_no_other_doe
     assert (runner_bed.RUN_DIR / "test2").read_text() == "test2\naccel=kvm\n"
 
 
+def _kernel_files_verify(monkeypatch) -> "list[tuple[Path, str]]":
+    """Record what ``guest_files.verify`` is asked of a directory that is one kernel's."""
+    asked: "list[tuple[Path, str]]" = []
+    monkeypatch.setattr(
+        guest_files, "verify", lambda directory, *, kernel="": asked.append((directory, kernel))
+    )
+    return asked
+
+
+def test_a_kernels_files_are_verified_as_its_own_and_its_guests_host_downloads_nothing(
+    monkeypatch, tmp_path
+):
+    asked = _kernel_files_verify(monkeypatch)
+    _view(monkeypatch, "unix,kmodcov")
+    monkeypatch.setenv("BED_KMODCOV_KERNEL", "kg313-64")
+    rec = _happy(HOSTS)
+    runner_bed.up(rec, guest_files=tmp_path, timeout_s=5, poll_s=0.01)
+    assert asked == [(tmp_path, "kg313-64")]
+    mount = f"{tmp_path.resolve()}:{runner_bed.guest_files_mount()}:ro"
+    assert {_named(c): mount in _the_mounts(c) for c in _runs(rec)} == {
+        "test1": True,
+        "test2": False,
+        "test3": False,
+    }
+    line = "kmodcov_kernel=kg313-64\nkmodcov_no_pull=1\n"
+    assert (runner_bed.RUN_DIR / "test1").read_text() == f"test1 kmodcov\naccel=kvm\n{line}"
+    assert (runner_bed.RUN_DIR / "test2").read_text() == "test2\naccel=kvm\n"
+
+
+def test_a_kernels_files_that_do_not_verify_end_up_before_anything_starts(monkeypatch, tmp_path):
+    def refuse(directory: Path, *, kernel: str) -> None:
+        raise BedError(f"{kernel}: {directory} lacks a build tree")
+
+    monkeypatch.setattr(guest_files, "verify", refuse)
+    _view(monkeypatch, "kmodcov")
+    monkeypatch.setenv("BED_KMODCOV_KERNEL", "kg313-64")
+    rec = _happy(["test1"])
+    with pytest.raises(BedError, match=r"kg313-64: .* lacks a build tree"):
+        runner_bed.up(rec, guest_files=tmp_path, timeout_s=5, poll_s=0.01)
+    assert rec.calls == []
+
+
+def test_old_kernel_guests_with_no_kernel_named_take_no_directory(monkeypatch, tmp_path):
+    """A directory holds one kernel's files, so it cannot serve every guest of the view."""
+    asked = _kernel_files_verify(monkeypatch)
+    _view(monkeypatch, "kmodcov")
+    rec = _happy(["test1"])
+    with pytest.raises(BedError, match="no guest that needs it"):
+        runner_bed.up(rec, guest_files=tmp_path, timeout_s=5, poll_s=0.01)
+    assert (asked, rec.calls) == ([], [])
+
+
+def test_beside_guests_that_need_the_directory_it_is_theirs_and_a_kernel_changes_nothing(
+    monkeypatch,
+):
+    _view(monkeypatch, "chaos,kmodcov")
+    monkeypatch.setenv("BED_KMODCOV_KERNEL", "kg313-64")
+    rec = _happy(["test1", "zephyr"])
+    runner_bed.up(rec, guest_files=GUEST_FILES, timeout_s=5, poll_s=0.01)
+    assert [GUEST_FILES] == VERIFIED
+    assert "kmodcov_no_pull" not in (runner_bed.RUN_DIR / "test1").read_text()
+    where = f"{runner_bed.guest_files_mount()}:ro"
+    mounted = {_named(c): any(m.endswith(where) for m in _the_mounts(c)) for c in _runs(rec)}
+    assert mounted == {"test1": False, "zephyr": True}
+
+
 @pytest.mark.parametrize(
     ("view", "kernel", "said"),
     [

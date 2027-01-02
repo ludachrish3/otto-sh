@@ -4,36 +4,54 @@
 as assets of numbered GitHub releases, and ``kmodcov_guest_pins.json`` names, for
 every asset, the release that holds it and its sha256. A test asks :func:`guest` (or
 :func:`asset` for one file) and gets a verified local copy under
-``~/.cache/otto/kmodcov-guests/``.
+``~/.cache/otto/kmodcov-guests/``, or under ``OTTO_KMODCOV_GUEST_CACHE`` when that
+names a directory.
 
 Each asset has exactly one source: the release the pin file names for it. There is no
-fallback host, because no other host serves these bytes; a fetch that fails is
-the failure. A cached file whose sha256 is not the pin is deleted and fetched
+fallback host, because no other host serves these bytes; a fetch that the network
+broke is tried a few times (:func:`ask_again`), and one that still fails is the
+failure. A cached file whose sha256 is not the pin is deleted and fetched
 again; a downloaded one is deleted and refused (:class:`AssetPinMismatch`).
 Neither is ever used. With ``OTTO_KMODCOV_NO_PULL=1`` (a hosted build's
-mirror-only switch) nothing is downloaded: a file not already cached with its pin
-is refused (:class:`AssetNotCachedError`). A published release is
-never edited: a rebuild goes to a new release number and the pin file moves to
-it in a reviewed commit. The pin file's ``rebuild`` lists the published guests the
+mirror-only switch) nothing is downloaded or deleted: a file not already cached with
+its pin is refused (:class:`AssetNotCachedError`), and the directory may be read-only.
+A published release is never edited: a rebuild goes to a new release number and the pin
+file moves to it in a reviewed commit. The pin file's ``rebuild`` lists the published guests the
 next release builds again (:func:`rebuild_list`); it is empty except between the
 commit that asks for a rebuild and the commit that pins its result.
 """
 
 import hashlib
+import http.client
 import json
 import os
+import re
 import shutil
 import sys
+import time
+import urllib.error
 import urllib.request
 import uuid
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
+from typing import TypeVar
+
+T = TypeVar("T")
 
 _PINS = Path(__file__).with_name("kmodcov_guest_pins.json")
 RECIPE_IN_CHECKOUT = Path("scripts", "kmodcov_guests", "recipe.json")
 """Where the guest build recipe sits, relative to the checkout root."""
-_RELEASES = "https://github.com/ludachrish3/otto-sh/releases/download"
+REPOSITORY = "ludachrish3/otto-sh"
+"""The GitHub project whose releases hold every pinned file."""
+_RELEASES = f"https://github.com/{REPOSITORY}/releases/download"
+CACHE_VARIABLE = "OTTO_KMODCOV_GUEST_CACHE"
+"""The variable that names the directory of verified files instead of the user's own cache: the
+files a runner's job fetched once serve both its bed and its builds from one place."""
 _TIMEOUT_S = 60
+PAUSES_S = (5, 10)
+"""How long to wait before each further try at an outside server (:func:`ask_again`): three tries
+in all, as ``tests/_fixtures/busybox.py`` has for its downloads."""
 
 
 def guest_ids(recipe: dict) -> "list[str]":
@@ -224,6 +242,15 @@ def installed_assets(gid: str, recipe: "dict | None" = None) -> "list[str]":
     No module build tree: test1 boots guests and builds nothing for them.
     """
     return [f"{gid}.bzImage", f"initramfs-{word_of(gid, recipe)}.cpio.gz"]
+
+
+def config_asset(gid: str) -> str:
+    """Return the asset that is guest *gid*'s kernel configuration.
+
+    Neither test1 nor a build takes it: the tests read it to know what the guest's kernel checks
+    (``tests/_fixtures/kmodcov_image_config.py``).
+    """
+    return f"{gid}-config"
 
 
 _KVM_CPU = {"i386": "qemu32,vendor=GenuineIntel", "x86_64": "qemu64,vendor=AuthenticAMD"}
@@ -452,6 +479,19 @@ def provisionable_trees() -> "list[str]":
     return [tree_id(g, recipe) for g in published_guests()]
 
 
+def trees_of_kernel(kernel: str) -> "list[str]":
+    """Return the tree ids of every published guest of one kernel, in recipe order.
+
+    Raises:
+        KeyError: The recipe has no such kernel (an empty name is none), or none of its guests
+            is published.
+    """
+    if not kernel:
+        raise KeyError("an empty name is not a kernel")
+    recipe = load_guest_recipe()
+    return [tree_id(gid, recipe) for gid in guests_of_kernel(kernel)]
+
+
 def __getattr__(name: str) -> "tuple[str, ...]":
     # ``GUESTS`` is computed each time it is asked for, not at import, so a command that
     # needs no recipe (``input <name>``) runs where there is none.
@@ -474,8 +514,13 @@ class GuestImages:
 
 
 def cache_dir() -> Path:
-    """Where verified assets are kept between runs."""
-    return Path.home() / ".cache" / "otto" / "kmodcov-guests"
+    """Where verified assets are kept between runs: :data:`CACHE_VARIABLE`, or the user's own."""
+    named = os.environ.get(CACHE_VARIABLE)
+    return Path(named) if named else Path.home() / ".cache" / "otto" / "kmodcov-guests"
+
+
+def _release_of_asset(pins: dict, name: str) -> str:
+    return pins.get("asset_release", {}).get(name, pins["release"])
 
 
 def url_for(name: str) -> str:
@@ -483,8 +528,21 @@ def url_for(name: str) -> str:
 
     That is the release ``asset_release`` names for it, else the pin file's ``release``.
     """
+    return f"{_RELEASES}/{_release_of_asset(_load_pins(), name)}/{name}"
+
+
+def input_url(name: str) -> str:
+    """Return the one URL a build input is fetched from: the pin file's inputs release."""
+    return f"{_RELEASES}/{_load_pins()['inputs_release']}/{name}"
+
+
+def pinned_releases() -> "dict[str, dict[str, str]]":
+    """Return every release the pin file names, each with its pinned files and their sha256."""
     pins = _load_pins()
-    return f"{_RELEASES}/{pins.get('asset_release', {}).get(name, pins['release'])}/{name}"
+    releases = {pins["inputs_release"]: dict(pins["inputs"])}
+    for name, pin in pins["assets"].items():
+        releases.setdefault(_release_of_asset(pins, name), {})[name] = pin
+    return releases
 
 
 def _sha256(path: Path) -> str:
@@ -495,9 +553,66 @@ def _sha256(path: Path) -> str:
     return digest.hexdigest()
 
 
-def _download(url: str, dest: Path) -> None:
+class DownloadError(OSError):
+    """A file could not be downloaded; the message names it and says why."""
+
+
+class CutShortError(ConnectionError):
+    """A download ended before the length its server had announced."""
+
+
+def ask_again(ask: "Callable[[], T]", passing: "Callable[[Exception], bool]") -> T:
+    """Return what *ask* returns, asking an outside server again a few times if it must.
+
+    *passing* says whether a failure may be gone at the next try; any other one is raised at once,
+    and so is the last. The pause before each further try (:data:`PAUSES_S`) is a plain wait: the
+    server is not ours, and nothing tells us when it is well again.
+    """
+    for pause in PAUSES_S:
+        try:
+            return ask()
+        except Exception as exc:  # noqa: PERF203 -- each try is its own
+            if not passing(exc):
+                raise
+            time.sleep(pause)
+    return ask()
+
+
+def _network_failed(exc: Exception) -> bool:
+    """Whether *exc* is the network's or a server's trouble, and not an answer.
+
+    A status below 500 is an answer (the file is not there, or not for us), and a full disk is
+    this machine's own.
+    """
+    if isinstance(exc, urllib.error.HTTPError):
+        return exc.code >= 500
+    return isinstance(
+        exc, (urllib.error.URLError, http.client.HTTPException, TimeoutError, ConnectionError)
+    )
+
+
+def _download_once(url: str, dest: Path) -> None:
     with urllib.request.urlopen(url, timeout=_TIMEOUT_S) as response, dest.open("wb") as fh:
         shutil.copyfileobj(response, fh)
+        came, said = fh.tell(), response.headers.get("Content-Length")
+    # A connection that closes early ends the copy above like a whole file does.
+    if said is not None and came != int(said):
+        raise CutShortError(f"cut off: {came} of {said} bytes came")
+
+
+def _download(url: str, dest: Path) -> None:
+    tries = 0
+
+    def ask() -> None:
+        nonlocal tries
+        tries += 1
+        _download_once(url, dest)
+
+    try:
+        ask_again(ask, _network_failed)
+    except (OSError, http.client.HTTPException) as exc:
+        times = "1 try" if tries == 1 else f"{tries} tries"
+        raise DownloadError(f"{url} could not be downloaded after {times}: {exc!r}") from exc
 
 
 def _verify(name: str, path: Path, expected: str) -> None:
@@ -515,21 +630,32 @@ class AssetNotCachedError(OSError):
     """A file is not cached with its pin while ``OTTO_KMODCOV_NO_PULL=1`` refuses downloads."""
 
 
+def part_of(name: str) -> str:
+    """Return the file that *name* is an unfinished download of (:func:`_fetch`), or nothing."""
+    found = re.fullmatch(r"(.+)\.[0-9a-f]+\.part", name)
+    return found.group(1) if found else ""
+
+
 def _fetch(name: str, expected: str, url: str, cache: "Path | None") -> Path:
     where = cache or cache_dir()
     target = where / name
+    mirror_only = os.environ.get("OTTO_KMODCOV_NO_PULL") == "1"
+    found = "no such file is there"
     # A cached copy is used only if it still matches. One that does not is removed and
     # fetched again; another worker may remove it first, so a vanished file is simply
     # not cached.
     try:
-        if _sha256(target) == expected:
+        actual = _sha256(target)
+        if actual == expected:
             return target
-        target.unlink(missing_ok=True)
+        found = f"the file there has sha256 {actual}"
+        if not mirror_only:
+            target.unlink(missing_ok=True)
     except FileNotFoundError:
         pass
-    if os.environ.get("OTTO_KMODCOV_NO_PULL") == "1":
+    if mirror_only:
         raise AssetNotCachedError(
-            f"{name} is not in {where} with its pinned sha256 {expected}, and "
+            f"{name} is not in {where} with its pinned sha256 {expected} ({found}), and "
             f"OTTO_KMODCOV_NO_PULL=1 refuses any download: copy the mirrored file there first"
         )
     where.mkdir(parents=True, exist_ok=True)
@@ -552,6 +678,26 @@ def pinned_sha256(name: str) -> str:
     return pins[name]
 
 
+def pinned_input_sha256(name: str) -> str:
+    """Return the sha256 the pin file gives build input *name*; a KeyError for an unknown name."""
+    pins = _load_pins()["inputs"]
+    if name not in pins:
+        raise KeyError(f"{name} is not a pinned kmodcov guest input ({_PINS.name})")
+    return pins[name]
+
+
+def input_named(sha256: str) -> str:
+    """Return the build input whose pin is *sha256*; a KeyError when none has it.
+
+    A toolchain's deb is known to ``scripts/provision_kmodcov_kernels.sh`` by its upstream URL,
+    and the inputs release holds it under a name of its own. The sha256 is what both state.
+    """
+    for name, pin in _load_pins()["inputs"].items():
+        if pin == sha256:
+            return name
+    raise KeyError(f"no pinned kmodcov guest input has sha256 {sha256} ({_PINS.name})")
+
+
 def asset(name: str, cache: "Path | None" = None) -> Path:
     """Return a verified local copy of one pinned asset, fetching it if needed.
 
@@ -567,11 +713,7 @@ def input_asset(name: str, cache: "Path | None" = None) -> Path:
     Fetched from the inputs release the pin file names, and from nowhere else;
     raises like :func:`asset`.
     """
-    pins = _load_pins()
-    if name not in pins["inputs"]:
-        raise KeyError(f"{name} is not a pinned kmodcov guest input ({_PINS.name})")
-    url = f"{_RELEASES}/{pins['inputs_release']}/{name}"
-    return _fetch(name, pins["inputs"][name], url, cache)
+    return _fetch(name, pinned_input_sha256(name), input_url(name), cache)
 
 
 def guest(gid: str, cache: "Path | None" = None) -> GuestImages:
@@ -588,9 +730,10 @@ def guest(gid: str, cache: "Path | None" = None) -> GuestImages:
 
 
 _USAGE = (
-    "usage: kmodcov_guests.py asset|input <name> | pin <asset> | installed-assets <gid> | "
+    "usage: kmodcov_guests.py asset|input <name> | input-of-sha256 <sha256> | pin <asset> | "
+    "installed-assets <gid> | "
     "run-sh <gid> <hop ip> <guest ip> <tap> <port> <kvm|tcg> | test1-guests <kernel> | "
-    "provisionable-trees\n"
+    "kernel-trees <kernel> | provisionable-trees\n"
 )
 
 
@@ -600,21 +743,25 @@ def main(argv: "list[str]") -> int:
     ``asset|input <name>`` prints the verified local path of one file, what
     ``scripts/provision_kmodcov_kernels.sh`` and ``scripts/bed/guests/kmodcov.sh`` fetch through, so
     the shell side has the same one source and the same pin check.
+    ``input-of-sha256 <sha256>`` does the same for the input :func:`input_named` finds.
     ``pin <asset>`` prints :func:`pinned_sha256` and fetches nothing.
     ``installed-assets <gid>`` prints :func:`installed_assets`, one per line, and
     ``run-sh <gid> <hop ip> <guest ip> <tap> <port> <kvm|tcg>`` prints :func:`test1_run_sh`.
     ``test1-guests <kernel>`` prints the guests of a kernel (every guest when it is empty,
     :func:`guests_of_kernel`) as test1 keeps them, one per line: the id and its
     :data:`TEST1_NETS` row, tab-separated.
+    ``kernel-trees <kernel>`` prints :func:`trees_of_kernel`, one per line.
     ``provisionable-trees`` prints :func:`provisionable_trees`, one per line.
     """
     arity = {
         "asset": 2,
         "input": 2,
+        "input-of-sha256": 2,
         "pin": 2,
         "installed-assets": 2,
         "run-sh": 7,
         "test1-guests": 2,
+        "kernel-trees": 2,
         "provisionable-trees": 1,
     }
     if not argv or arity.get(argv[0]) != len(argv):
@@ -628,10 +775,12 @@ def main(argv: "list[str]") -> int:
             return 1
         sys.stdout.write(text)
         return 0
-    if argv[0] in ("installed-assets", "run-sh", "test1-guests"):
+    if argv[0] in ("installed-assets", "run-sh", "test1-guests", "kernel-trees"):
         try:
             if argv[0] == "installed-assets":
                 text = "".join(f"{name}\n" for name in installed_assets(argv[1]))
+            elif argv[0] == "kernel-trees":
+                text = "".join(f"{tree}\n" for tree in trees_of_kernel(argv[1]))
             elif argv[0] == "test1-guests":
                 nets = [(gid, TEST1_NETS[gid]) for gid in guests_of_kernel(argv[1])]
                 text = "".join(
@@ -653,7 +802,12 @@ def main(argv: "list[str]") -> int:
             return 1
         sys.stdout.write(text)
         return 0
-    answer = {"asset": asset, "input": input_asset, "pin": pinned_sha256}[argv[0]]
+    answer = {
+        "asset": asset,
+        "input": input_asset,
+        "input-of-sha256": lambda pin: input_asset(input_named(pin)),
+        "pin": pinned_sha256,
+    }[argv[0]]
     try:
         sys.stdout.write(f"{answer(argv[1])}\n")
     except (KeyError, AssetPinMismatch, OSError) as exc:

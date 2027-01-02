@@ -971,7 +971,8 @@ Vagrant.configure("2") do |config|
     def provision_kmodcov_guests(vm)
         provision_bed_script(
             vm, "kmodcov", nil, "kmodcov-guests", dir: "guests",
-            reads: ["scripts/bed/guests/_kvm.sh", "scripts/kmodcov_guests/recipe.json",
+            reads: ["scripts/bed/guests/_kvm.sh", "scripts/bed/guests/_seed.sh",
+                    "scripts/kmodcov_guests/recipe.json",
                     "tests/_fixtures/kmodcov_guests.py",
                     "tests/_fixtures/kmodcov_guest_pins.json"]
         )

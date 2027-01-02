@@ -22,7 +22,7 @@ from pathlib import Path
 
 import pytest
 
-from tests._fixtures.kmodcov_guests import guest_ids, load_guest_recipe
+from tests._fixtures.kmodcov_guests import guest_ids, load_guest_recipe, load_pins
 from tests._fixtures.kmodcov_toolchain import (
     TODAYS_KERNEL_IDS,
     default_build_trees,
@@ -201,7 +201,15 @@ def _bin_dir_with_real_tools(tmp_path: Path, tools: tuple[str, ...]) -> Path:
         real = shutil.which(tool, path=os.defpath)
         assert real, f"{tool} is not on {os.defpath}"
         (bin_dir / tool).symlink_to(real)
+    _machine(bin_dir, "aarch64")
     return bin_dir
+
+
+def _machine(bin_dir: Path, machine: str) -> None:
+    """Make the script's machine *machine*, whatever runs the test: the dev VM is ``aarch64``,
+    a runner ``x86_64``."""
+    (bin_dir / "uname").write_text(f'#!/bin/sh\n[ "$*" = -m ] && echo {machine}\n')
+    (bin_dir / "uname").chmod(0o755)
 
 
 def _stub_tool(bin_dir: Path, name: str) -> None:
@@ -648,8 +656,13 @@ def test_a_column_s_tree_is_prepared_under_its_lock():
     ]
 
 
-def _clang_run(tmp_path: Path, *, clang_exit: int, libs: bool) -> subprocess.CompletedProcess:
-    """Provision 2.6.25-x86_64 with every clang deb fetched and unpacked by a fake dpkg."""
+def _clang_run(
+    tmp_path: Path, *, fails: str = "", libs: bool, machine: str = "aarch64"
+) -> subprocess.CompletedProcess:
+    """Provision 2.6.25-x86_64 with every clang deb fetched and unpacked by a fake dpkg.
+
+    *fails* is the unpacked program that does not start, as one that lacks a library.
+    """
     run_dir = tmp_path / "run"
     run_dir.mkdir()
     bin_dir = _bin_dir_with_real_tools(
@@ -674,6 +687,7 @@ def _clang_run(tmp_path: Path, *, clang_exit: int, libs: bool) -> subprocess.Com
             "touch",
         ),
     )
+    _machine(bin_dir, machine)
     _stub_tool(bin_dir, "docker")
     _stub_tool(bin_dir, "curl")
     fetched = tmp_path / "fetched"
@@ -685,10 +699,12 @@ def _clang_run(tmp_path: Path, *, clang_exit: int, libs: bool) -> subprocess.Com
     fake_dpkg.write_text(
         "#!/bin/sh\n"
         'mkdir -p "$3/usr/lib/llvm-21/bin" "$3/usr/lib/llvm-21/lib"\n'
-        'mkdir -p "$3/usr/lib/aarch64-linux-gnu"\n'
-        f"printf '#!/bin/sh\\nexit {clang_exit}\\n' > \"$3/usr/lib/llvm-21/bin/clang\"\n"
-        + ('touch "$3/usr/lib/aarch64-linux-gnu/libLLVM.so.21.1"\n' if libs else "")
-        + 'chmod 755 "$3/usr/lib/llvm-21/bin/clang"\n'
+        f'mkdir -p "$3/usr/lib/{machine}-linux-gnu"\n'
+        'cd "$3/usr/lib/llvm-21/bin"\n'
+        "for tool in clang ld.lld llvm-cov; do\n"
+        f'  [ "$tool" = "{fails}" ] && code=127 || code=0\n'
+        "  printf '#!/bin/sh\\nexit %s\\n' $code > $tool; chmod 755 $tool\n"
+        "done\n" + (f'touch "$3/usr/lib/{machine}-linux-gnu/libLLVM.so.21.1"\n' if libs else "")
     )
     fake_dpkg.chmod(0o755)
     kernels = tmp_path / "kernels"
@@ -706,16 +722,18 @@ def _clang_run(tmp_path: Path, *, clang_exit: int, libs: bool) -> subprocess.Com
     )
 
 
-def test_an_unpacked_clang_that_does_not_run_is_refused(tmp_path: Path):
-    result = _clang_run(tmp_path, clang_exit=127, libs=True)
+@pytest.mark.parametrize("tool", ["clang", "ld.lld", "llvm-cov"])
+def test_an_unpacked_tool_that_does_not_run_is_refused_by_name(tmp_path: Path, tool: str):
+    """Each needs libraries of the machine's own, and not the same ones."""
+    result = _clang_run(tmp_path, fails=tool, libs=True)
     assert result.returncode == 1, result.stderr
-    assert "the unpacked clang does not run" in result.stderr, result.stderr
+    assert f"the unpacked {tool} does not run" in result.stderr, result.stderr
     assert not (tmp_path / "kernels" / ".prepared-clang-21").exists()
 
 
 def test_clang_packages_without_their_libraries_are_refused(tmp_path: Path):
     """No lib*.so.21.1 under the triplet directory: a clear refusal, never a dangling link."""
-    result = _clang_run(tmp_path, clang_exit=0, libs=False)
+    result = _clang_run(tmp_path, libs=False)
     assert result.returncode == 1, result.stderr
     assert "no lib*.so.21.1" in result.stderr, result.stderr
     lib_dir = tmp_path / "kernels" / "clang-21" / "usr" / "lib" / "llvm-21" / "lib"
@@ -1173,19 +1191,219 @@ def test_a_comment_only_debs_file_gives_an_empty_pin_set(tmp_path, fn):
 
 
 def test_a_guest_tree_id_without_binfmt_is_refused(tmp_path):
+    _machine(tmp_path, "aarch64")
     done = subprocess.run(
         ["/bin/bash", str(SCRIPT), "2.6.16-x86_64"],
         capture_output=True,
         text=True,
         check=False,
         env={
-            "PATH": "/usr/bin:/bin",
+            "PATH": f"{tmp_path}:/usr/bin:/bin",
             "OTTO_KMODCOV_KERNELS_DIR": str(tmp_path / "k"),
             "OTTO_KMODCOV_BINFMT_CHECK": str(tmp_path / "absent"),
         },
     )
     assert done.returncode == 1
     assert "install qemu-user-static" in done.stderr
+
+
+# --- what this machine is, and what follows from it ------------------------------------------
+
+
+def _on(tmp_path: Path, machine: str, program: str, *args: str, binfmt: bool = False, **env: str):
+    """*program* with the script sourced, on a *machine* that has an emulator or has none."""
+    bin_dir = tmp_path / f"bin-{machine}"
+    bin_dir.mkdir(exist_ok=True)
+    _machine(bin_dir, machine)
+    check = SCRIPT if binfmt else tmp_path / "no-emulator"
+    return _sourced(
+        program,
+        *args,
+        path=f"{bin_dir}:/usr/bin:/bin",
+        env={"OTTO_KMODCOV_BINFMT_CHECK": str(check), **env},
+    )
+
+
+@pytest.mark.parametrize(
+    ("machine", "platform", "binfmt", "runs"),
+    [
+        ("x86_64", "linux/amd64", False, True),
+        ("aarch64", "linux/amd64", False, False),
+        ("aarch64", "linux/amd64", True, True),
+        ("aarch64", "linux/arm64", False, True),
+        ("x86_64", "linux/arm64", False, False),
+    ],
+)
+def test_a_platform_needs_an_emulator_only_where_the_machine_is_another(
+    tmp_path, machine, platform, binfmt, runs
+):
+    done = _on(tmp_path, machine, 'need_platform "$1" it', platform, binfmt=binfmt)
+    assert (done.returncode == 0) is runs, done.stderr
+    if not runs:
+        other = platform.removeprefix("linux/")
+        assert f"it runs {other} under emulation: install qemu-user-static" in done.stderr
+        assert "binfmt-support" in done.stderr
+
+
+@pytest.mark.parametrize("binfmt", [False, True])
+def test_a_platform_the_script_does_not_know_is_refused_whatever_is_registered(tmp_path, binfmt):
+    done = _on(tmp_path, "x86_64", 'need_platform "$1" it', "linux/riscv64", binfmt=binfmt)
+    assert done.returncode == 1
+    assert "it runs riscv64, and only amd64 and arm64 are known" in done.stderr
+
+
+def test_every_id_of_a_run_is_asked_whether_it_needs_an_emulator(tmp_path):
+    """3.13 is an arm64 machine's own: the amd64 column after it must still be refused."""
+    program = 'require() { :; }; provision() { echo "ran $1"; }; main "$@"'
+    for ids in (("3.13", "5.4-amd64"), ("5.4-amd64", "3.13")):
+        done = _on(tmp_path, "aarch64", program, *ids)
+        assert done.returncode == 1
+        assert "5.4-amd64 runs amd64 under emulation" in done.stderr
+        assert done.stdout == ""
+
+
+@pytest.mark.parametrize("args", [("3.13",), ("--inputs", "5.4-x86_64"), ("--clear-trees", "3.13")])
+def test_a_relative_directory_of_the_trees_is_refused(tmp_path, args):
+    """docker takes a relative source of ``-v`` as the name of a volume, which is then empty."""
+    done = subprocess.run(
+        ["/bin/bash", str(SCRIPT), *args],
+        capture_output=True,
+        text=True,
+        check=False,
+        cwd=tmp_path,
+        env={"PATH": "/usr/bin:/bin", "OTTO_KMODCOV_KERNELS_DIR": "kernels"},
+    )
+    assert done.returncode == 1
+    assert "OTTO_KMODCOV_KERNELS_DIR is kernels: give an absolute path" in done.stderr
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_a_machine_that_is_neither_is_refused_by_name(tmp_path):
+    done = _on(tmp_path, "riscv64", 'need_platform "$1" it', "linux/amd64", binfmt=True)
+    assert done.returncode == 1
+    assert "riscv64" in done.stderr
+
+
+@pytest.mark.parametrize("machine", ["x86_64", "aarch64"])
+@pytest.mark.parametrize(
+    "program",
+    [
+        # Provisioning itself, and the probe of a column's grep: the two places that run a column.
+        'require() { :; }; provision() { :; }; main "$1"',
+        (
+            "image_present() { :; }; check_grep_shim() { :; }; shim_run() { :; }; "
+            'install_grep_shim "$1"'
+        ),
+    ],
+    ids=["provision", "grep-probe"],
+)
+def test_both_places_that_run_a_column_agree_on_whether_it_needs_an_emulator(
+    tmp_path, machine, program
+):
+    """No emulator is there: x86_64 runs the amd64 column itself, and arm64 refuses it."""
+    done = _on(tmp_path, machine, program, "5.4-amd64")
+    assert done.returncode == (0 if machine == "x86_64" else 1), done.stderr
+    assert ("install qemu-user-static" in done.stderr) is (machine == "aarch64")
+
+
+CLANG_21 = {
+    "clang-21",
+    "libclang-common-21-dev",
+    "libclang-cpp21",
+    "libclang1-21",
+    "libllvm21",
+    "lld-21",
+    "llvm-21-linker-tools",
+    "llvm-21-runtime",
+    "llvm-21",
+}
+"""clang 21's package and those it needs, as the inputs release holds them for either machine."""
+
+
+@pytest.mark.parametrize(("machine", "arch"), [("x86_64", "amd64"), ("aarch64", "arm64")])
+def test_clang_21_is_the_machines_own_and_its_libraries_are_linked_from_there(
+    tmp_path, machine, arch
+):
+    result = _clang_run(tmp_path, libs=True, machine=machine)
+    clang = tmp_path / "kernels" / "clang-21"
+    lib = clang / "usr" / "lib" / "llvm-21" / "lib" / "libLLVM.so.21.1"
+    assert f"{clang}: unpacked" in result.stdout, result.stderr
+    assert str(lib.readlink()) == f"../../{machine}-linux-gnu/libLLVM.so.21.1"
+    assert lib.exists()
+    fetched = {path.name for path in (tmp_path / "fetched").iterdir()}
+    clang_debs = {name for name in fetched if "_21.1.8" in name}
+    assert {name.split("_")[0] for name in clang_debs} == CLANG_21
+    assert {name.rpartition("_")[2] for name in clang_debs} == {f"{arch}.deb"}
+    assert clang_debs <= set(load_pins()["inputs"])
+
+
+# --- the files a run reads, said without reading them -----------------------------------------
+
+
+def _inputs_of(tmp_path: Path, machine: str, *trees: str) -> "list[str]":
+    done = _on(tmp_path, machine, 'main --inputs "$@"', *trees)
+    assert done.returncode == 0, done.stderr
+    return done.stdout.splitlines()
+
+
+@pytest.mark.parametrize(("machine", "arch"), [("x86_64", "amd64"), ("aarch64", "arm64")])
+def test_the_inputs_of_trees_are_each_tree_the_machines_clang_and_their_columns_toolchain(
+    tmp_path, machine, arch
+):
+    lines = _inputs_of(tmp_path, machine, "6.17-x86_64", "6.17-x86_64-gcov")
+    assert len(lines) == len(set(lines)), "two trees of one column name its files once"
+    assert [line for line in lines if line.startswith("asset ")] == [
+        "asset kg617-64-buildtree.tar.xz",
+        "asset kg617-64-gcov-buildtree.tar.xz",
+    ]
+    named = [line.removeprefix("input ") for line in lines if line.startswith("input ")]
+    assert "ubuntu-25.10-amd64.docker.tar.xz" in named
+    assert {n.split("_")[0] for n in named if n.endswith(f"_{arch}.deb")} == CLANG_21
+    assert len(named) == len(CLANG_21) + 1
+    debs = (SCRIPT.parent / "kmodcov_guests/toolchains/6.17-amd64.debs").read_text().splitlines()
+    sums = [line.split()[1] for line in debs if line and not line.startswith("#")]
+    told = [line.split() for line in lines if line.startswith("sha256 ")]
+    assert [sum_ for _, sum_, _, _ in told] == sums
+    assert {column for _, _, column, _ in told} == {"6.17-amd64-gnu"}, "where its debs go"
+    urls = [line.split()[0] for line in debs if line and not line.startswith("#")]
+    assert [name for *_, name in told] == [url.rpartition("/")[2] for url in urls]
+
+
+def test_the_2_6_32_column_has_its_nine_debs_and_no_mirrored_base_or_source(tmp_path):
+    """Its base is pulled by the image's own build, and a guest's tree is not made from the
+    kernel's source."""
+    lines = _inputs_of(tmp_path, "x86_64", "2.6.16-i386")
+    assert len([line for line in lines if line.startswith("sha256 ")]) == 9
+    assert not [line for line in lines if "docker.tar" in line]
+    source = "60a5ffe0206a0ea8997c29ccc595aa7dae55f6cb20c7d92aab88029ca4fef598"
+    assert source not in " ".join(lines)
+
+
+def test_every_base_named_for_a_column_is_a_pinned_input():
+    bases = _sourced('for c in "${BASE_IDS[@]}"; do base_tarball "${c%%|*}"; done').stdout.split()
+    assert len(bases) == len(AMD64) + 1
+    assert set(bases) <= set(load_pins()["inputs"])
+
+
+def test_the_inputs_of_a_column_that_is_not_mirrored_are_refused(tmp_path):
+    """A list with a placeholder in it would fail later, at the fetch, naming no cause."""
+    copy = unmirrored_script(tmp_path, "5.4-amd64")
+    done = subprocess.run(
+        ["/bin/bash", str(copy), "--inputs", "5.4-x86_64"],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert done.returncode == 1
+    assert "5.4-amd64: its toolchain is not mirrored yet" in done.stderr
+    assert done.stdout == ""
+
+
+@pytest.mark.parametrize("args", [(), ("5.4-amd64",), ("2.6.32",), ("no-such-tree",)])
+def test_inputs_takes_guest_trees_only(tmp_path, args):
+    done = _on(tmp_path, "x86_64", 'main --inputs "$@"', *args)
+    assert done.returncode != 0
+    assert done.stdout == ""
 
 
 def test_usage_names_the_guest_build_columns():

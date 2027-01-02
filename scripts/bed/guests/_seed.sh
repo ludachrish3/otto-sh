@@ -1,7 +1,7 @@
 # shellcheck shell=bash
-# What the guest scripts that download files (busybox.sh, chaos.sh) share; sourced after _lib.sh, never
-# run. It is a file of its own so that the Zephyr firmware's recipe (scripts/bed/zephyr_guests.py
-# RECIPE, which hashes _lib.sh) does not change when these functions do.
+# What the guest scripts that download files (busybox.sh, chaos.sh, kmodcov.sh) share; sourced after
+# _lib.sh, never run. It is a file of its own so that the Zephyr firmware's recipe
+# (scripts/bed/zephyr_guests.py RECIPE, which hashes _lib.sh) does not change when these functions do.
 #
 # On a runner the files such a script would download (the BusyBox kernel and dropbear, the reboot
 # guest's cloud image) are in one directory that `runner_bed up --guest-files` mounts read-only at one

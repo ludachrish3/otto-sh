@@ -8,7 +8,7 @@ tests are collected: collection also runs where the assets are not.
 import re
 from dataclasses import dataclass
 
-from tests._fixtures.kmodcov_guests import asset, kernel_entry, load_guest_recipe
+from tests._fixtures.kmodcov_guests import asset, config_asset, kernel_entry, load_guest_recipe
 
 FAIL_NTH_SINCE = (4, 14)
 """The first release whose injector can fail exactly the nth allocation of a task."""
@@ -58,7 +58,7 @@ def checks_of(config: str, version: str) -> ImageChecks:
 
 def guest_config(guest_id: str) -> str:
     """Return the text of *guest_id*'s pinned kernel configuration."""
-    return asset(f"{guest_id}-config").read_text(errors="replace")
+    return asset(config_asset(guest_id)).read_text(errors="replace")
 
 
 def image_checks(guest_id: str) -> ImageChecks:

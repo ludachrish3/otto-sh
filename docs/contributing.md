@@ -453,7 +453,7 @@ the firmware job's directory: `zephyr_build.sh verify` checks it against this ch
 before anything starts, and it is mounted read-only where `zephyr.sh` looks for it. A view with
 BusyBox, reboot or module guests takes `up --guest-files DIR` the same way (see [The bed on
 GitHub](#the-bed-on-github)): `up` refuses the view without it, and refuses it for a view with no
-such guest.
+such guest and no old kernel named (below).
 
 The old-kernel guests (the lab `kmodcov`) are on demand, as on the local bed: `kmodcov.sh` installs
 them, its `start` checks that they are there and starts none, and `up` does not wait for them. They
@@ -461,7 +461,10 @@ run on KVM unless `BED_ACCEL=tcg` asks for emulation, with one fixed CPU and ven
 architecture, so that a guest is the same on every runner. `BED_KMODCOV_KERNEL=<kernel>`, an entry of
 `kernels` in `scripts/kmodcov_guests/recipe.json` such as `kg313-64`, has `up` install that kernel's
 guests alone; empty or unset it is every guest. `up` refuses a name that is no kernel, and a kernel
-for a view that holds none of its guests, before anything starts.
+for a view that holds none of its guests, before anything starts. With a kernel named,
+`up --guest-files DIR` takes the directory `guest_files fill --kernel <kernel>` made: it is checked and
+mounted read-only as the other guests' is, and the container downloads nothing. Without it the
+container downloads its guests' images itself.
 
 `up` then waits for every other guest, about 300 s at most: a login or shell prompt, finished cloud-init
 for an Ubuntu guest (read from the console file of this boot only: a module guest's unit start moves
@@ -576,7 +579,7 @@ is not run. A container of the runner's bed that does not find the directory fai
 downloads. A machine that is no such container (a VM of the local bed) downloads as before, the same
 files in the same order.
 
-`python -m scripts.bed.guest_files` has four verbs. `names` prints what decides each file: its
+`python -m scripts.bed.guest_files` has three verbs. `names` prints what decides each file: its
 name, its pin and the URLs it comes from, and a hash of the text of the guest scripts' download
 functions (not of this module's code: the content is pinned), sorted; the cache key `bed-guest-files-<runner OS>-<architecture>-<hash>` is the hash of that text, so
 a changed pin (in `tests/_fixtures/busybox_pins.json`, the dropbear pin, or the pins of the cloud image and its kernel's headers) or a
@@ -593,6 +596,24 @@ entry that is gone (unused for a week, or evicted for room) is refilled under th
 the archive's current debs, and a pull request's own entry may differ from `main`'s. One run is
 consistent, since it takes one directory, whole. The artifact is stored uncompressed, and uploaded only when a guests lane will take it; a push to
 `main` fills `main`'s entry.
+
+The job of a lane with one old kernel (the record field `kmodcov_kernel`) takes none of these files. It
+fetches its own, with the same verbs and `--kernel <kernel>`: what the guests of that kernel boot from,
+the build tree and the kernel configuration of each of them, and the compilers their modules are
+built with, each from this project's releases and held to its pin in `tests/_fixtures/kmodcov_guest_pins.json`. They are kept in
+the cache under `kmodcov-files-<runner OS>-<architecture>-<kernel>-<hash>`, one entry a kernel of 100 to 260 MB,
+and checked after a hit as after a download. The one directory serves every user of it: `up` mounts
+it into the container, `scripts/stage_kmodcov_inputs.sh` sets up from it, before the bed comes up,
+the trees and compilers the runner builds with, and the tests read a guest's configuration there
+(`OTTO_KMODCOV_GUEST_CACHE`) and download nothing (`OTTO_KMODCOV_NO_PULL=1`).
+
+A download that the network broke is tried three times. A file that is not its pin fails the job
+before any guest starts, naming it and both hashes. A cache entry that comes back damaged does not
+fail the job: `fill --kernel` keeps what is whole, fetches again what is missing or wrong, and puts
+a warning on the job's page with the key of the entry. Delete that entry (`gh cache delete <key>`):
+GitHub never writes an entry twice, so every later run would fetch those files again. The fill
+deletes no file it does not know: a directory that holds any other file is refused, unchanged, so
+the cache that all checkouts share cannot be given to `--out`.
 
 A red `guest-files` job turns every `guests-lane` job red, not skipped, as a red `firmware` job
 does. By case:

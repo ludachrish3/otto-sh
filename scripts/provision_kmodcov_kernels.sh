@@ -5,6 +5,7 @@
 #   scripts/provision_kmodcov_kernels.sh --list      # the pin table, no network, no docker
 #   scripts/provision_kmodcov_kernels.sh --clear-trees <id>...   # drop fetched guest trees
 #   scripts/provision_kmodcov_kernels.sh --grep-shims [<column>...]   # only the grep shims (below)
+#   scripts/provision_kmodcov_kernels.sh --inputs <guest tree id>...   # the pinned files those trees need
 #
 # For each kernel, idempotently, under ${OTTO_KMODCOV_KERNELS_DIR:-/home/vagrant/build/kmodcov-kernels}/<id>/:
 #   1. fetch its files into _downloads/ and verify each against the sha256 pinned here;
@@ -35,7 +36,7 @@
 # it, on no fixed schedule of its own; a fetch that 404s means the same thing and the same
 # remedy -- re-pin here, never skip.
 #
-# 2.6.32 builds in Ubuntu 12.04 (amd64, under the VM's qemu-x86_64 binfmt) with gcc 4.7.3
+# 2.6.32 builds in Ubuntu 12.04 (amd64, emulated where need_platform says so) with gcc 4.7.3
 # from Ubuntu's toolchain team's build of it for that release (the ubuntu-toolchain-r/test
 # PPA, nine pinned debs): 12.04's own archive carries gcc 4.4 to 4.6 and only 4.7's base
 # package, 12.10/13.04 exist on Docker Hub only as schema-1 manifests docker refuses, and
@@ -53,7 +54,8 @@
 # amd64 guest build column. For each distinct column among the requested trees, provisioning
 # writes ${ROOT}/<gcov>-wrapper once (that column's gcov, e.g. gcov-4.7, run in its image, the
 # working directory mounted at its own path) and builds the image once; any guest tree also
-# unpacks the pinned clang 21.1.8 arm64 packages, fetched the same way from the pinned inputs
+# unpacks the pinned clang 21.1.8 packages of this machine's own architecture (clang runs here, not
+# in a column's image), fetched the same way from the pinned inputs
 # release, into ${ROOT}/clang-21/ (clang at clang-21/usr/lib/llvm-21/bin/clang). The images and
 # clang are tooling and stay; the trees are a cache that --clear-trees removes, stamp first.
 # A run given no id provisions every column and the trees of the published guests only
@@ -75,8 +77,8 @@
 # ~/.cache/otto/kmodcov-guests, with its pin. scripts/build_kmodcov_guest_images.py honours the
 # same switch, and so does the docker run that prepares a column's tree. It does not stop the
 # docker build of the 2.6.32 column or of the arm64 headers columns, which still pull their bases
-# and apt packages, and it does not reach the gcov-4.7 wrapper this script writes to disk: that
-# wrapper runs later, on whatever machine uses it, with docker's own pull policy.
+# and apt packages. A gcov wrapper this script writes, and a module build in a column's image,
+# never pull, with or without the switch: the image is made here, and no registry has it.
 # A column whose base or debs still read TO-FETCH is refused (column_ready) before anything is
 # fetched.
 #
@@ -94,9 +96,9 @@ IMAGE_PREFIX="otto-kmodcov-kernel"
 RUN_ID="${OTTO_KMODCOV_RUN:-$$}"
 FETCH_HELPER="${BASH_SOURCE[0]%/*}/../tests/_fixtures/kmodcov_guests.py"
 GUEST_PINS="kmodcov_guest_pins.json"
-# 2.6.32 builds amd64 under qemu-user emulation; overridable so a unit test can point this at a
-# file it controls instead of the real binfmt_misc mount.
-PROVISION_BINFMT_CHECK="${OTTO_KMODCOV_BINFMT_CHECK:-/proc/sys/fs/binfmt_misc/qemu-x86_64}"
+# The file need_platform takes as the proof that an emulator is registered; empty is the real
+# binfmt_misc entry of the architecture in question. A unit test points it at a file it controls.
+PROVISION_BINFMT_CHECK="${OTTO_KMODCOV_BINFMT_CHECK:-}"
 # How long a run waits for another run's lock on the same tree (with_tree_lock).
 LOCK_SECONDS="${PROVISION_LOCK_SECONDS:-600}"
 # The status of a run that gave up on that lock, and only of that: sysexits' EX_TEMPFAIL. The tree
@@ -127,19 +129,20 @@ COLUMNS=(
   "6.17-amd64-gnu|linux/amd64|ubuntu@sha256:e0b84ef30bbe766773e6056c60a3e706712e4119508e3da12516f1eddd6f761b|gcc|-"
 )
 
-# The guest build columns' bases: id | manifest ID | config ID. The same loaded base has a
+# The guest build columns' bases: id | manifest ID | config ID | the input that holds the base
+# (base_tarball). The same loaded base has a
 # different local image ID (`docker image inspect --format '{{.Id}}'`) on each docker image
 # store: the manifest digest on the containerd store, the config digest (the mirrored
 # tarball's manifest.json Config) on the classic store. Both are pinned and either is accepted
 # (ensure_base); the image is built from the one that matched, never from a tag or digest, so
 # building it consults no registry. TO-FETCH means not mirrored.
 BASE_IDS=(
-  "3.13-amd64|sha256:881afbae521c910f764f7187dbfbca3cc10c26f8bafa458c76dda009a901c29d|sha256:13b66b487594a1f2b75396013bc05d29d9f527852d96c5577cc4f187559875d0"
-  "4.4-amd64|sha256:a3785f78ab8547ae2710c89e627783cfa7ee7824d3468cae6835c9f4eae23ff7|sha256:b6f50765242581c887ff1acc2511fa2d885c52d8fb3ac8c4bba131fd86567f2e"
-  "5.4-amd64|sha256:c664f8f86ed5a386b0a340d981b8f81714e21a8b9c73f658c4bea56aa179d54a|sha256:b7bab04fd9aa0c771e5720bf0cc7cbf993fd6946645983d9096126e5af45d713"
-  "5.15-amd64|sha256:9040fa528ca1bf83869d9572c53fa2047335e980ac5606774b369d3363d97591|sha256:8e9535ad1abbecf1f8f7b41afd69df511aea86a0b908a53c73118c21e6c4c50f"
-  "6.17-amd64|sha256:e0b84ef30bbe766773e6056c60a3e706712e4119508e3da12516f1eddd6f761b|sha256:3a2e92b4133d06d1287f96ec47bacd743717b377f4b9df6be1e3af626c35dbb0"
-  "6.17-amd64-gnu|sha256:e0b84ef30bbe766773e6056c60a3e706712e4119508e3da12516f1eddd6f761b|sha256:3a2e92b4133d06d1287f96ec47bacd743717b377f4b9df6be1e3af626c35dbb0"
+  "3.13-amd64|sha256:881afbae521c910f764f7187dbfbca3cc10c26f8bafa458c76dda009a901c29d|sha256:13b66b487594a1f2b75396013bc05d29d9f527852d96c5577cc4f187559875d0|ubuntu-14.04-amd64.docker.tar.xz"
+  "4.4-amd64|sha256:a3785f78ab8547ae2710c89e627783cfa7ee7824d3468cae6835c9f4eae23ff7|sha256:b6f50765242581c887ff1acc2511fa2d885c52d8fb3ac8c4bba131fd86567f2e|ubuntu-16.04-amd64.docker.tar.xz"
+  "5.4-amd64|sha256:c664f8f86ed5a386b0a340d981b8f81714e21a8b9c73f658c4bea56aa179d54a|sha256:b7bab04fd9aa0c771e5720bf0cc7cbf993fd6946645983d9096126e5af45d713|ubuntu-20.04-amd64.docker.tar.xz"
+  "5.15-amd64|sha256:9040fa528ca1bf83869d9572c53fa2047335e980ac5606774b369d3363d97591|sha256:8e9535ad1abbecf1f8f7b41afd69df511aea86a0b908a53c73118c21e6c4c50f|ubuntu-22.04-amd64.docker.tar.xz"
+  "6.17-amd64|sha256:e0b84ef30bbe766773e6056c60a3e706712e4119508e3da12516f1eddd6f761b|sha256:3a2e92b4133d06d1287f96ec47bacd743717b377f4b9df6be1e3af626c35dbb0|ubuntu-25.10-amd64.docker.tar.xz"
+  "6.17-amd64-gnu|sha256:e0b84ef30bbe766773e6056c60a3e706712e4119508e3da12516f1eddd6f761b|sha256:3a2e92b4133d06d1287f96ec47bacd743717b377f4b9df6be1e3af626c35dbb0|ubuntu-25.10-amd64.docker.tar.xz"
 )
 
 # The amd64 columns the guest kernels build in (Ubuntu 14.04, 16.04, 20.04, 22.04, 25.10).
@@ -243,14 +246,49 @@ inventory=(2.6.16-x86_64 2.6.16-i386 2.6.25-x86_64 2.6.25-i386 2.6.32 2.6.32-gue
   5.4-x86_64 5.4-x86_64-gcov 5.4-x86_64-plain 5.15-x86_64 5.15-x86_64-gcov 5.15-x86_64-plain
   5.15-i386 5.15-i386-gcov 5.15-i386-plain 6.17-x86_64 6.17-x86_64-gcov 6.17-x86_64-plain)
 
-# clang 21.1.8 for arm64, as the inputs release names it (pins: the `inputs` section).
-CLANG_SUFFIX="21.1.8___20251221032922_2078da43e25a-1_exp1_20251221153059.70_arm64.deb"
-CLANG_DEBS=(
-  "clang-21_$CLANG_SUFFIX" "libclang-common-21-dev_$CLANG_SUFFIX" "libclang-cpp21_$CLANG_SUFFIX"
-  "libclang1-21_$CLANG_SUFFIX" "libllvm21_$CLANG_SUFFIX" "lld-21_$CLANG_SUFFIX"
-  "llvm-21-linker-tools_$CLANG_SUFFIX" "llvm-21-runtime_$CLANG_SUFFIX" "llvm-21_$CLANG_SUFFIX"
-)
+# clang 21.1.8 as the inputs release names it (pins: the `inputs` section): one set of packages
+# for each architecture clang_debs may be asked for.
+CLANG_VERSION="21.1.8___20251221032922_2078da43e25a-1_exp1_20251221153059.70"
+CLANG_PACKAGES=(clang-21 libclang-common-21-dev libclang-cpp21 libclang1-21 libllvm21 lld-21
+  llvm-21-linker-tools llvm-21-runtime llvm-21)
 CLANG_DIR_NAME="clang-21"
+
+# What this machine is, asked once: HOST_ARCH (docker's and Debian's name) and HOST_TRIPLET (the
+# directory of its libraries). Everything that depends on the machine reads these two: whether a
+# column is emulated (need_platform), and which clang runs here (clang_debs, provision_clang).
+HOST_ARCH=""
+HOST_TRIPLET=""
+read_host() {
+  local machine
+  [ -z "$HOST_ARCH" ] || return 0
+  machine=$(uname -m)
+  case "$machine" in
+    x86_64) HOST_ARCH=amd64 ;;
+    aarch64) HOST_ARCH=arm64 ;;
+    *) echo "this machine is $machine; $0 knows x86_64 and aarch64" >&2; exit 1 ;;
+  esac
+  HOST_TRIPLET="$machine-linux-gnu"
+}
+
+need_platform() { # <docker platform> <who>: refuse a platform that can run here only through an
+                  # emulator when none is registered; the machine's own platform needs none
+  local arch=${1#linux/} entry
+  read_host
+  [ "$arch" != "$HOST_ARCH" ] || return 0
+  case "$arch" in
+    amd64) entry=qemu-x86_64 ;;
+    arm64) entry=qemu-aarch64 ;;
+    *) echo "$2 runs $arch, and only amd64 and arm64 are known" >&2; exit 1 ;;
+  esac
+  entry=${PROVISION_BINFMT_CHECK:-/proc/sys/fs/binfmt_misc/$entry}
+  [ -e "$entry" ] \
+    || { echo "$2 runs $arch under emulation: install qemu-user-static and binfmt-support (no $entry)" >&2; exit 1; }
+}
+
+clang_debs() { # clang's packages for this machine, one per line; read_host first
+  local package
+  for package in "${CLANG_PACKAGES[@]}"; do printf '%s_%s_%s.deb\n' "$package" "$CLANG_VERSION" "$HOST_ARCH"; done
+}
 
 # Downloads per id: "<url> <sha256>" lines. Headers columns: the -generic deb, then the _all deb.
 downloads_for() {
@@ -340,6 +378,15 @@ base_ids_for() { # <id>: the guest build column's two pinned base image IDs (BAS
   return 1
 }
 
+base_tarball() { # <id>: the input that holds the guest build column's base, for docker load
+  local b f
+  for b in "${BASE_IDS[@]}"; do
+    IFS='|' read -r -a f <<<"$b"
+    if [ "${f[0]}" = "$1" ]; then printf '%s\n' "${f[3]:-}"; return; fi
+  done
+  return 1
+}
+
 column_ready() { # <id>: 0 when every input the id is built from is pinned; else why not, status 1
   local id=$1 base_ids manifest_id config_id debs pinned=1 _url sum
   local digest='sha256:[0-9a-f]{64}'
@@ -405,6 +452,7 @@ column_field() { # <id> <n>: the n-th |-separated field of the id's row; pure ba
 usage_text() {
   printf 'usage: %s [--list] [--help] [--clear-trees] [<id>...]   ids: %s\n' "$0" "$(all_ids | tr '\n' ' ')"
   printf '       %s --grep-shims [<column>...]   only the grep shims; --grep-shims must come first\n' "$0"
+  printf '       %s --inputs <guest tree id>...   the pinned files those trees need; --inputs must come first\n' "$0"
   printf 'guest build columns: %s\n' "${GUEST_BUILD_COLUMNS[*]}"
   printf 'module-build columns: %s (6.17-amd64 with GNU coreutils first, which build on an arm64 machine under emulation)\n' "${MODULE_BUILD_COLUMNS[*]}"
 }
@@ -425,6 +473,28 @@ list_table() { # pure bash: no external command, so a machine without docker can
         printf '%s %s:%s %s %s\n' "$id" "$IMAGE_PREFIX" "$id" "$cc" "$tree"
       fi
     done
+  done
+}
+
+list_inputs() { # <guest tree id>...: every pinned file that provisioning the trees here reads,
+                # once each, without reading any: "asset <name>" and "input <name>" as the fetch
+                # helper names them, and "sha256 <sum> <column> <file name>" for a deb of a
+                # column, which downloads_for knows by its URL: fetch looks for it under that file
+                # name in the column's _downloads. Not here: what the 2.6.32 column's docker
+                # build pulls, and the column a grep shim comes from, which an emulated column needs.
+  local id column columns=() url sum
+  for id in "$@"; do
+    is_guest "$id" || { echo "$id is not a guest-tree id; --inputs takes: $(printf '%s ' "${GUESTS[@]%%|*}")" >&2; exit 1; }
+    column=$(guest_field "$id" 4)
+    column_ready "$column" || exit 1
+    [[ " ${columns[*]} " == *" $column "* ]] || columns+=("$column")
+  done
+  read_host
+  for id in "$@"; do printf 'asset %s-buildtree.tar.xz\n' "$(guest_field "$id" 2)"; done
+  clang_debs | while read -r url; do printf 'input %s\n' "$url"; done
+  for column in "${columns[@]}"; do
+    if url=$(base_tarball "$column"); then printf 'input %s\n' "$url"; fi
+    while read -r url sum; do printf 'sha256 %s %s %s\n' "$sum" "$column" "${url##*/}"; done < <(context_pins_for "$column")
   done
 }
 
@@ -810,7 +880,7 @@ $(declare -f grep_shim_mounts)
 shim=\$(grep_shim_mounts $(grep_shim_dir "$column")) || exit 1
 mounts="\$mounts \$shim"
 # shellcheck disable=SC2086 # each mount is one word: the paths have no spaces
-exec docker run --rm --platform $platform --user "\$(id -u):\$(id -g)" \$mounts -w "\$PWD" $IMAGE_PREFIX:$column $tool "\$@"
+exec docker run --rm --pull never --platform $platform --user "\$(id -u):\$(id -g)" \$mounts -w "\$PWD" $IMAGE_PREFIX:$column $tool "\$@"
 WRAPPER
   chmod 0755 "$wrapper.part"
   mv "$wrapper.part" "$wrapper"
@@ -960,9 +1030,7 @@ install_grep_shim() { # <column>: probe the image's grep; shim it only where gre
   name="otto-kmodcov-grep-$(kernels_digest)-$column-$$-$RANDOM"
   image_present "$image" \
     || { echo "$image: not present; provision the column first (nothing about its grep shim changed)" >&2; exit 1; }
-  if [ "$platform" = linux/amd64 ] && [ ! -e "$PROVISION_BINFMT_CHECK" ]; then
-    echo "$column runs amd64 under emulation: install qemu-user-static and binfmt-support (no $PROVISION_BINFMT_CHECK)" >&2; exit 1
-  fi
+  need_platform "$platform" "$column"
   check_grep_shim "$shim"
   # Through sh, never as the container's PID 1: qemu-user's crash kills its own process with
   # SIGSEGV, which PID 1 ignores, so a crashing grep run directly hangs instead of failing.
@@ -1035,10 +1103,12 @@ ensure_column_image() { # <column>: the image a guest tree builds in, built once
   build_image "$column" "$(recipe_for "$column")"
 }
 
-provision_clang() { # clang 21.1.8 arm64 under $ROOT/clang-21, kept between runs
-  local dir="$ROOT/$CLANG_DIR_NAME" stamp="$ROOT/.prepared-$CLANG_DIR_NAME" deb paths=() sums="" sum hash lib libs
+provision_clang() { # clang 21.1.8 for this machine under $ROOT/clang-21, kept between runs
+  local debs dir="$ROOT/$CLANG_DIR_NAME" stamp="$ROOT/.prepared-$CLANG_DIR_NAME" deb paths=() sums="" sum hash lib libs tool
   echo "== clang 21"
-  for deb in "${CLANG_DEBS[@]}"; do
+  read_host
+  mapfile -t debs < <(clang_debs)
+  for deb in "${debs[@]}"; do
     paths+=("$(fetch_pinned input "$deb")")
     sum=$(sha256sum "${paths[-1]}"); sums+="${sum%% *} $deb"$'\n'
   done
@@ -1051,13 +1121,17 @@ provision_clang() { # clang 21.1.8 arm64 under $ROOT/clang-21, kept between runs
   [ -x "$dir/usr/lib/llvm-21/bin/clang" ] || { echo "$dir: no usr/lib/llvm-21/bin/clang after unpacking" >&2; exit 1; }
   # clang's RUNPATH is $ORIGIN/../lib, and an installed system finds libLLVM.so.21.1 in
   # /usr/lib/<triplet> through ld.so's cache instead; unpacked here, it must sit in that lib/.
-  libs=$(shopt -s nullglob; printf '%s\n' "$dir"/usr/lib/aarch64-linux-gnu/lib*.so.21.1)
-  [ -n "$libs" ] || { echo "$dir: no lib*.so.21.1 under usr/lib/aarch64-linux-gnu after unpacking (is a pinned clang package missing?)" >&2; exit 1; }
+  libs=$(shopt -s nullglob; printf '%s\n' "$dir/usr/lib/$HOST_TRIPLET"/lib*.so.21.1)
+  [ -n "$libs" ] || { echo "$dir: no lib*.so.21.1 under usr/lib/$HOST_TRIPLET after unpacking (is a pinned clang package missing?)" >&2; exit 1; }
   while read -r lib; do
-    [ -e "$dir/usr/lib/llvm-21/lib/${lib##*/}" ] || ln -s "../../aarch64-linux-gnu/${lib##*/}" "$dir/usr/lib/llvm-21/lib/${lib##*/}"
+    [ -e "$dir/usr/lib/llvm-21/lib/${lib##*/}" ] || ln -s "../../$HOST_TRIPLET/${lib##*/}" "$dir/usr/lib/llvm-21/lib/${lib##*/}"
   done <<<"$libs"
-  "$dir/usr/lib/llvm-21/bin/clang" --version >/dev/null \
-    || { echo "$dir: the unpacked clang does not run (see the error above)" >&2; exit 1; }
+  # Each needs libraries of this machine's own that the packages here do not hold: libxml2 all
+  # three, libcurl only llvm-cov.
+  for tool in clang ld.lld llvm-cov; do
+    "$dir/usr/lib/llvm-21/bin/$tool" --version >/dev/null \
+      || { echo "$dir: the unpacked $tool does not run (see the error above)" >&2; exit 1; }
+  done
   printf '%s\n' "$hash" > "$stamp.part"; mv "$stamp.part" "$stamp"
   echo "$dir: unpacked ($dir/usr/lib/llvm-21/bin/clang)"
 }
@@ -1140,7 +1214,17 @@ provision() { # <id>
 
 main() {
   local ids=() columns=() arg clear=0 column
+  # docker takes a relative source of -v as the name of a volume, and mounts an empty one.
+  case "$ROOT" in
+    /*) ;;
+    *) echo "OTTO_KMODCOV_KERNELS_DIR is $ROOT: give an absolute path" >&2; exit 1 ;;
+  esac
   if [ "${1:-}" = --grep-shims ]; then shift; grep_shims "$@"; exit 0; fi
+  if [ "${1:-}" = --inputs ]; then
+    shift
+    [ $# -gt 0 ] || usage
+    list_inputs "$@"; exit 0
+  fi
   for arg in "$@"; do
     case "$arg" in
       --list) list_table; exit 0 ;;
@@ -1162,7 +1246,7 @@ main() {
   fi
   for arg in "${ids[@]}"; do
     is_known "$arg" || { echo "$arg is not a kernel id; the set is: $(all_ids | tr '\n' ' ')" >&2; exit 1; }
-    # An unpinned guest build column is refused here, before the binfmt check: an input that
+    # An unpinned guest build column is refused here, before need_platform: an input that
     # is not mirrored is the truer reason it cannot be built.
     column_ready "$arg" || exit 1
     if is_guest "$arg"; then
@@ -1174,11 +1258,9 @@ main() {
   done
   if [ "${PROVISION_DRY_IDS:-}" = 1 ]; then printf '%s\n' "${ids[@]}"; exit 0; fi
   for arg in "${ids[@]}"; do
-    if is_guest "$arg" || [ "$(column_field "$arg" 2)" = linux/amd64 ]; then
-      [ -e "$PROVISION_BINFMT_CHECK" ] \
-        || { echo "$arg builds amd64 under emulation: install qemu-user-static and binfmt-support (no $PROVISION_BINFMT_CHECK)" >&2; exit 1; }
-      break
-    fi
+    column=$arg
+    if is_guest "$arg"; then column=$(guest_field "$arg" 4); fi
+    need_platform "$(column_field "$column" 2)" "$arg"
   done
   require docker docker.io
   require curl curl

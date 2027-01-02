@@ -11,18 +11,19 @@
 # asks of the guests, and is exported as BED_ACCEL. An optional line after it,
 # `copies=<element=N>`, asks for copies of a guest and is exported as BED_COPIES
 # (scripts/bed/guest_copies.py). An optional `kmodcov_kernel=<id>` names the one kernel whose guests
-# kmodcov.sh installs, and is exported as BED_KMODCOV_KERNEL. The hostname is no key: test4's is
-# `zephyr`.
+# kmodcov.sh installs, and is exported as BED_KMODCOV_KERNEL. An optional `kmodcov_no_pull=1` after it
+# says that kmodcov.sh's files are mounted here, and is exported as OTTO_KMODCOV_NO_PULL. The hostname
+# is no key: test4's is `zephyr`.
 # The runner works the lines out from the lab file; the image has no otto.
 #
 # The image (a target of the Dockerfile here, chosen by what the host runs) carries the packages
 # of the host's roles and guest scripts: the build ran `<script> packages`. So `install` fetches
 # no package. It writes the host's files, enables its units and takes what a guest boots from (the
 # BusyBox kernel, the Ubuntu guests' image) from the guest-files directory, which must be mounted
-# (only kmodcov.sh downloads here: it fetches its guests' images itself). Then `start` brings them
-# up, or, for guests that are started on demand, checks that they are there: base first, then the
-# roles of hosts.json in its order, and last the guest scripts of the line, as the Vagrantfile runs
-# them on a VM.
+# (only kmodcov.sh may download here, its guests' images, and not with kmodcov_no_pull=1). Then
+# `start` brings them up, or, for guests that are started on demand, checks that they are there: base
+# first, then the roles of hosts.json in its order, and last the guest scripts of the line, as the
+# Vagrantfile runs them on a VM.
 set -euo pipefail
 
 bed=$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)
@@ -37,10 +38,12 @@ read -r key guests <"$run_file" || [ -n "$key" ]
 accel_line=
 copies_line=
 kernel_line=
+no_pull_line=
 line=
 # The lines after the first are each optional, and are told apart by their names: accel=kvm|tcg, the
-# accelerator the runner asks of the guests, copies=<element=N>, and kmodcov_kernel=<id>. A run file
-# without one exports nothing for it, and a guest script then takes its own.
+# accelerator the runner asks of the guests, copies=<element=N>, kmodcov_kernel=<id> and
+# kmodcov_no_pull=1. A run file without one exports nothing for it, and a guest script then takes its
+# own.
 {
     read -r _ || true
     while read -r line || [ -n "$line" ]; do
@@ -48,6 +51,7 @@ line=
         accel=*) accel_line=$line ;;
         copies=*) copies_line=$line ;;
         kmodcov_kernel=*) kernel_line=$line ;;
+        kmodcov_no_pull=*) no_pull_line=$line ;;
         esac
     done
 } <"$run_file"
@@ -76,6 +80,9 @@ copies=*) export BED_COPIES=${copies_line#copies=} ;;
 esac
 case $kernel_line in
 kmodcov_kernel=*) export BED_KMODCOV_KERNEL=${kernel_line#kmodcov_kernel=} ;;
+esac
+case $no_pull_line in
+kmodcov_no_pull=*) export OTTO_KMODCOV_NO_PULL=${no_pull_line#kmodcov_no_pull=} ;;
 esac
 # systemd gives a system service no HOME, which a login on a VM always has.
 export HOME=${HOME:-/root}

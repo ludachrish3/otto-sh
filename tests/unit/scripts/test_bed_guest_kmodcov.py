@@ -21,7 +21,13 @@ from pathlib import Path
 import pytest
 
 from scripts.bed import runner_bed
-from tests._fixtures.kmodcov_guests import GUESTS, TEST1_NETS, kernel_entry, load_guest_recipe
+from tests._fixtures.kmodcov_guests import (
+    GUESTS,
+    TEST1_NETS,
+    installed_assets,
+    kernel_entry,
+    load_guest_recipe,
+)
 from tests._fixtures.paths import TESTS_ROOT
 from tests.unit.scripts._bed_guest_harness import KVM_STUBS, GuestScriptBed, exec_command
 from tests.unit.scripts.test_bed_provision import _evaluate, _need_tool
@@ -35,6 +41,7 @@ READS = (
     "tests/_fixtures/kmodcov_guest_pins.json",
     "scripts/kmodcov_guests/recipe.json",
 )
+SOURCED = ("scripts/bed/guests/_kvm.sh", "scripts/bed/guests/_seed.sh")
 HOME = "home/vagrant/kmodcov-guests"
 DATA = TESTS_ROOT / "unit" / "scripts" / "data" / "kmodcov_guests"
 RUN_SH = TESTS_ROOT / "unit" / "host" / "data" / "kmodcov_run_sh"
@@ -49,12 +56,14 @@ TEMPLATE = "etc/systemd/system/kmodcov-guest@.service"
 _STUBS = {
     **KVM_STUBS,
     # As the real one does, it gives the command none of the caller's variables of this kind.
-    "sudo": "unset OTTO_KMODCOV_NO_PULL\n" + KVM_STUBS["sudo"],
+    "sudo": "unset OTTO_KMODCOV_NO_PULL OTTO_KMODCOV_GUEST_CACHE\n" + KVM_STUBS["sudo"],
     # A guest's files are downloaded by one verb of the helper; the rest of the helper is real.
     "python3": """
 echo "python3 $*" >> "$STUB_STATE/log"
 if [ "$2" = asset ]; then
+    echo "cache=${OTTO_KMODCOV_GUEST_CACHE-unset}" >> "$STUB_STATE/log"
     echo "asset $3 no_pull=${OTTO_KMODCOV_NO_PULL-unset}" >> "$STUB_STATE/log"
+    [ -z "$STUB_REAL_ASSETS" ] || exec /usr/bin/python3 "$@"
     [ "$3" != "$STUB_NO_ASSET" ] || { echo "$3: no such release" >&2; exit 1; }
     mkdir -p "$STUB_STATE/assets"
     echo "the bytes of $3" > "$STUB_STATE/assets/$3"
@@ -216,7 +225,7 @@ def test_the_provisioner_checks_for_every_file_the_script_reads():
     assert "bash /vagrant/scripts/bed/guests/kmodcov.sh install ''" in inline
     assert inline.index("kmodcov.sh install") < inline.index("kmodcov.sh start")
     checked = re.search(r"for f in (.*?); do", inline).group(1).split()
-    assert {*READS, "scripts/bed/guests/kmodcov.sh", "scripts/bed/guests/_kvm.sh"} <= set(checked)
+    assert {*READS, "scripts/bed/guests/kmodcov.sh", *SOURCED} <= set(checked)
 
 
 def test_an_image_that_changed_is_replaced_and_one_that_did_not_is_left(bed):
@@ -285,6 +294,80 @@ def test_a_refusal_of_downloads_reaches_the_helper_that_runs_as_vagrant(bed, giv
     assert len(asked) == 2 * len(KERNELS["kg44-64"])
     assert {c.split()[-1] for c in asked} == {f"no_pull={seen}"}
     assert len([c for c in run.calls if c.startswith("sudo -u vagrant ")]) == len(asked)
+
+
+# --- the directory of a runner's job ----------------------------------------------------------
+
+LANE = {"BED_KMODCOV_KERNEL": "kg44-64", "OTTO_KMODCOV_NO_PULL": "1"}
+
+
+def _pinned_directory(bed: KmodcovBed, kernel: str) -> Path:
+    """The mounted directory of *kernel*'s files, and a checkout whose pins are those files'."""
+    where = bed.root / runner_bed.guest_files_mount().lstrip("/")
+    where.mkdir(parents=True)
+    pins_file = bed.checkout / "tests/_fixtures/kmodcov_guest_pins.json"
+    pins = json.loads(pins_file.read_text())
+    for gid in KERNELS[kernel]:
+        for name in installed_assets(gid):
+            body = f"the bytes of {name}\n".encode()
+            (where / name).write_bytes(body)
+            pins["assets"][name] = hashlib.sha256(body).hexdigest()
+    pins_file.write_text(json.dumps(pins))
+    return where
+
+
+def _in_a_container(bed: KmodcovBed) -> None:
+    run_file = bed.root / runner_bed.RUN_FILE.lstrip("/")
+    run_file.parent.mkdir(parents=True)
+    run_file.write_text("test1 kmodcov\n")
+
+
+def test_the_files_come_from_the_directory_that_is_mounted_and_it_stays_as_it_is(bed):
+    _in_a_container(bed)
+    where = _pinned_directory(bed, "kg44-64")
+    before = {path.name: path.stat().st_mtime_ns for path in where.iterdir()}
+    run = bed.run_guest("install", STUB_REAL_ASSETS="1", **LANE)
+    assert run.returncode == 0, run.stderr
+    assert {c for c in run.calls if c.startswith("cache=")} == {f"cache={where}"}
+    assert bed.guests == KERNELS["kg44-64"]
+    for gid in bed.guests:
+        kernel = (bed.root / HOME / gid / "bzImage").read_text()
+        assert kernel == f"the bytes of {gid}.bzImage\n"
+    assert {path.name: path.stat().st_mtime_ns for path in where.iterdir()} == before
+
+
+@pytest.mark.parametrize("trouble", ["missing", "changed"])
+def test_a_file_the_directory_lacks_or_has_wrong_fails_the_install_naming_it(bed, trouble):
+    _in_a_container(bed)
+    name = "kg44-64-gcov.bzImage"
+    path = _pinned_directory(bed, "kg44-64") / name
+    pin = hashlib.sha256(path.read_bytes()).hexdigest()
+    path.unlink()
+    if trouble == "changed":
+        path.write_bytes(b"another kernel")
+    run = bed.run_guest("install", STUB_REAL_ASSETS="1", **LANE)
+    assert run.returncode == 1
+    found = {"missing": "no such file", "changed": hashlib.sha256(b"another kernel").hexdigest()}
+    for said in (name, pin, found[trouble]):
+        assert said in run.stderr
+    assert not (bed.root / HOME / "kg44-64-gcov" / "bzImage").exists()
+
+
+def test_a_container_told_to_download_nothing_fails_without_the_directory(bed):
+    _in_a_container(bed)
+    run = bed.run_guest("install", **LANE)
+    assert run.returncode == 1
+    assert "guest-files" in run.stderr
+    assert "is not mounted" in run.stderr
+    assert not [c for c in run.calls if c.startswith("asset ")]
+
+
+def test_a_vm_keeps_its_logins_own_cache(bed):
+    """It has no directory and no run file, and a refusal of downloads changes nothing in that."""
+    for given in ({"BED_KMODCOV_KERNEL": "kg44-64"}, LANE):
+        run = bed.run_guest("install", **given)
+        assert run.returncode == 0, run.stderr
+        assert {c for c in run.calls if c.startswith("cache=")} == {"cache=unset"}
 
 
 # --- start: a check, and no guest started ---------------------------------------------------

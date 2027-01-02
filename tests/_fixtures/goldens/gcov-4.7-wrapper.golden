@@ -62,4 +62,4 @@ grep_shim_mounts ()
 shim=$(grep_shim_mounts @ROOT@/2.6.32/grep-shim) || exit 1
 mounts="$mounts $shim"
 # shellcheck disable=SC2086 # each mount is one word: the paths have no spaces
-exec docker run --rm --platform linux/amd64 --user "$(id -u):$(id -g)" $mounts -w "$PWD" otto-kmodcov-kernel:2.6.32 gcov-4.7 "$@"
+exec docker run --rm --pull never --platform linux/amd64 --user "$(id -u):$(id -g)" $mounts -w "$PWD" otto-kmodcov-kernel:2.6.32 gcov-4.7 "$@"

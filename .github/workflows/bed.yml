@@ -554,13 +554,87 @@ jobs:
           path: ${{ runner.temp }}/images
 
       # Each lane takes the downloads its own view needs (the record's `firmware` and
-      # `guest_files`, which `runner_bed up` checks against the view) and no more.
+      # `guest_files`, which `runner_bed up` checks against the view) and no more. A lane of one old
+      # kernel takes none of these: it has files of its own, below.
       - name: Fetch the guest files
-        if: matrix.record.guest_files == 'true'
+        if: matrix.record.guest_files == 'true' && matrix.record.kmodcov_kernel == ''
         uses: actions/download-artifact@v8
         with:
           name: guest-files
           path: ${{ runner.temp }}/guest-files
+
+      # What a lane of one old kernel needs (the record's `kmodcov_kernel`, which only such a lane
+      # has): that kernel's guests' images, the build tree and the configuration of each of them, and
+      # the compilers of its modules. They come from this project's releases, each held to its pin,
+      # once per kernel and set of pins, and into the one directory where the other lanes' guest files
+      # would be: the bed's container has it mounted, and the builds and the tests on the runner read
+      # it. No other job does this for the lane, since each kernel has its own files, and only its own
+      # job needs them.
+      - name: The cache key of the old kernel's files
+        id: kernel-key
+        if: matrix.record.kmodcov_kernel != ''
+        env:
+          KMODCOV_KERNEL: ${{ matrix.record.kmodcov_kernel }}
+        run: |
+          set -euo pipefail
+          hash=$(uv run --no-sync python -m scripts.bed.guest_files names --kernel "$KMODCOV_KERNEL" | sha256sum | cut -d' ' -f1)
+          echo "key=kmodcov-files-${RUNNER_OS}-${RUNNER_ARCH}-${KMODCOV_KERNEL}-${hash}" >> "$GITHUB_OUTPUT"
+
+      - name: Restore the old kernel's files of these names
+        id: kernel-restore
+        if: matrix.record.kmodcov_kernel != ''
+        uses: actions/cache/restore@v6
+        with:
+          path: ${{ runner.temp }}/guest-files
+          key: ${{ steps.kernel-key.outputs.key }}
+
+      # After a hit too: GitHub never writes an entry twice, so a damaged one would be red every night.
+      # What is whole is kept, what is missing or wrong is fetched again, and a warning names the entry to
+      # delete. Only a hit has an entry. A file that is none of the kernel's is a refusal, and is never in
+      # an entry, which is saved after `verify`.
+      - name: Download the old kernel's files, or those the cache gave back damaged
+        if: matrix.record.kmodcov_kernel != ''
+        timeout-minutes: 10
+        env:
+          KMODCOV_KERNEL: ${{ matrix.record.kmodcov_kernel }}
+          ENTRY: ${{ steps.kernel-restore.outputs.cache-hit == 'true' && steps.kernel-key.outputs.key || '' }}
+        run: uv run --no-sync python -m scripts.bed.guest_files fill --kernel "$KMODCOV_KERNEL" --out "$RUNNER_TEMP/guest-files" --entry "$ENTRY"
+
+      # After a hit and after a miss alike: the one definition of a complete directory.
+      - name: Verify the old kernel's files
+        if: matrix.record.kmodcov_kernel != ''
+        env:
+          KMODCOV_KERNEL: ${{ matrix.record.kmodcov_kernel }}
+        run: uv run --no-sync python -m scripts.bed.guest_files verify --kernel "$KMODCOV_KERNEL" --dir "$RUNNER_TEMP/guest-files"
+
+      - name: Keep the old kernel's files for the next run of these names
+        if: matrix.record.kmodcov_kernel != '' && steps.kernel-restore.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: ${{ runner.temp }}/guest-files
+          key: ${{ steps.kernel-key.outputs.key }}
+
+      # Before the bed, so that what cannot be set up fails before any guest starts. The unpacked clang,
+      # its linker and its llvm-cov need libxml2, and llvm-cov needs libcurl too: no package installs
+      # them here, and the script runs all three. The directory is under the runner's own, where its
+      # user may write. Later steps find it by the name `make` has for it and by the one the scripts
+      # have, and the tests read the fetched files where they are and download none.
+      - name: The build trees and the compilers of the old kernel's modules
+        if: matrix.record.kmodcov_kernel != ''
+        timeout-minutes: 10
+        env:
+          KMODCOV_KERNEL: ${{ matrix.record.kmodcov_kernel }}
+        run: |
+          set -euo pipefail
+          kernels="$RUNNER_TEMP/kmodcov-kernels"
+          scripts/ci_apt_install.sh --no-install-recommends libxml2 libcurl4t64
+          OTTO_KMODCOV_KERNELS_DIR="$kernels" scripts/stage_kmodcov_inputs.sh kernel "$RUNNER_TEMP/guest-files" "$KMODCOV_KERNEL"
+          echo "KMODCOV_KERNELS_DIR=$kernels" >> "$GITHUB_ENV"
+          echo "OTTO_KMODCOV_KERNELS_DIR=$kernels" >> "$GITHUB_ENV"
+          echo "OTTO_KMODCOV_GUEST_CACHE=$RUNNER_TEMP/guest-files" >> "$GITHUB_ENV"
+          echo "OTTO_KMODCOV_NO_PULL=1" >> "$GITHUB_ENV"
+          du -sh "$RUNNER_TEMP/guest-files" "$kernels"
+          df -h .
 
       # What a lane that builds kernel modules needs on the runner (the record's `kernel_release`,
       # which only such a lane has): the compiler, kmod and the headers of the module guests' kernel.
@@ -591,15 +665,19 @@ jobs:
       # token is this step's alone.
       # Its time limit, the lane's and the diagnostics' together are below the job's, so the
       # diagnostics always run.
+      # A lane of one old kernel hands over its own files the same way, and names the kernel.
       - name: Bring the bed up
         timeout-minutes: 33
         env:
           GH_TOKEN: ${{ github.token }}
+          BED_KMODCOV_KERNEL: ${{ matrix.record.kmodcov_kernel }}
         run: |
           set -euo pipefail
           options=(--images "$RUNNER_TEMP/images" --ready)
           if [ "$NEEDS_FIRMWARE" = true ]; then options+=(--firmware "$RUNNER_TEMP/firmware"); fi
-          if [ "$NEEDS_GUEST_FILES" = true ]; then options+=(--guest-files "$RUNNER_TEMP/guest-files"); fi
+          if [ "$NEEDS_GUEST_FILES" = true ] || [ -n "$BED_KMODCOV_KERNEL" ]; then
+            options+=(--guest-files "$RUNNER_TEMP/guest-files")
+          fi
           uv run --no-sync python -m scripts.bed.runner_bed up "${options[@]}"
 
       - name: Run the lane

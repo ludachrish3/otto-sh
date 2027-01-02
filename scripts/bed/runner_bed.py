@@ -47,7 +47,9 @@ so Docker Hub is asked only for a name the directory lacks. A view with guests t
 when they start (the BusyBox kernel and dropbear, the cloud image of the reboot guest and of the
 kernel-module guests) needs ``--guest-files DIR``, the guest-files job's output
 (``scripts/bed/guest_files.py``): it is verified before anything starts and mounted read-only where
-those guest scripts look for it, and they take every such file from it and download nothing.
+those guest scripts look for it, and they take every such file from it and download nothing. The
+old-kernel guests of one named kernel take the same option, with the directory of that kernel's
+files (``guest_files fill --kernel``); without it their container downloads its guests' images.
 ``setup`` returns ``preflight``'s status, so there is no separate preflight step. ``diagnostics``
 never opens a console: the console server is single-client, and a read would take the test's place,
 and every command it runs has a time limit.
@@ -709,13 +711,16 @@ def run_file_text(
     accel: "str | None" = None,
     copies: str = "",
     kmodcov_kernel: str = "",
+    kmodcov_no_pull: bool = False,
 ) -> str:
     """Return the run file of host *key*: its id, then its guest scripts in run order.
 
     With *accel* a second line ``accel=<value>`` follows, which ``boot.sh`` exports as
     ``BED_ACCEL``; the first line keeps its form. With *copies* a line ``copies=<value>`` follows,
     exported as ``BED_COPIES``, and with *kmodcov_kernel* a line ``kmodcov_kernel=<value>``,
-    exported as ``BED_KMODCOV_KERNEL``.
+    exported as ``BED_KMODCOV_KERNEL``. With *kmodcov_no_pull* a line ``kmodcov_no_pull=1``,
+    exported as ``OTTO_KMODCOV_NO_PULL``: the host has its old-kernel guests' files mounted, and
+    downloads none.
     """
     lines = [" ".join([key, *scripts.get(key, [])])]
     if accel is not None:
@@ -724,6 +729,8 @@ def run_file_text(
         lines.append(f"copies={copies}")
     if kmodcov_kernel:
         lines.append(f"kmodcov_kernel={kmodcov_kernel}")
+    if kmodcov_no_pull:
+        lines.append("kmodcov_no_pull=1")
     return "".join(f"{line}\n" for line in lines)
 
 
@@ -1137,7 +1144,9 @@ def up(
     start in them. *images* is a directory ``base_images fill`` made: it is served as the mirror
     of the runner and its containers before anything is built. *guest_files* is a directory
     ``guest_files fill`` made: the view needs it when a guest script of it downloads files
-    (``guest_files.takes_files``), refuses it otherwise, and it is verified before anything starts.
+    (``guest_files.takes_files``), and it is verified before anything starts. In a view without such
+    a guest it is the directory of the kernel ``BED_KMODCOV_KERNEL`` names, verified as that
+    kernel's, and optional; any other view refuses it.
 
     Raises:
         BedError: A needed option is absent, one is given that the view does not use, or a
@@ -1168,6 +1177,7 @@ def up(
     elif firmware is not None:
         raise BedError("--firmware was given, and the view holds no Zephyr guest")
     seeded = seeded_hosts(scripts)
+    kernel_seeded: "set[str]" = set()
     if seeded:
         if guest_files is None:
             raise BedError(
@@ -1176,6 +1186,10 @@ def up(
             )
         guest_files_job.verify(guest_files)
         guest_files = guest_files.resolve()
+    elif guest_files is not None and kernels:
+        guest_files_job.verify(guest_files, kernel=asked_kernel())
+        guest_files = guest_files.resolve()
+        kernel_seeded = set(kernels)
     elif guest_files is not None:
         raise BedError("--guest-files was given, and the view holds no guest that needs it")
     targets = {key: target_of(key, row, scripts.get(key, [])) for key, row in chosen.items()}
@@ -1212,7 +1226,14 @@ def up(
     for key in chosen:
         run_file = RUN_DIR / key
         copies = os.environ["BED_COPIES"] if key in copy_hosts else ""
-        text = run_file_text(key, scripts, accel, copies, kernels.get(key, ""))
+        text = run_file_text(
+            key,
+            scripts,
+            accel,
+            copies,
+            kernels.get(key, ""),
+            kmodcov_no_pull=key in kernel_seeded,
+        )
         run_file.write_text(text, encoding="utf-8")
         has_zephyr = "zephyr" in scripts.get(key, [])
         shell.run(
@@ -1222,7 +1243,7 @@ def up(
                 made[targets[key].name],
                 run_file=run_file.resolve(),
                 firmware=mounted if has_zephyr else None,
-                guest_files=guest_files if key in seeded else None,
+                guest_files=guest_files if key in seeded | kernel_seeded else None,
                 daemon_json=daemon_json.resolve() if daemon_json else None,
             )
         )
@@ -1544,7 +1565,7 @@ def main(argv: "list[str] | None" = None) -> int:
         "--guest-files",
         type=Path,
         help="the guest-files job's directory of the files the guests download (a view with "
-        "BusyBox or reboot guests)",
+        "BusyBox or reboot guests), or that of the kernel BED_KMODCOV_KERNEL names",
     )
     sub.add_parser("diagnostics").add_argument("--out", type=Path, required=True)
     run_parser = sub.add_parser("run")

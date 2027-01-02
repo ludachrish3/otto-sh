@@ -20,7 +20,7 @@ def unmirrored_script(dest: Path, column: str) -> Path:
     """Write the copy under *dest* and return its path."""
     text = SCRIPT.read_text()
     digest = r"sha256:[0-9a-f]{64}"
-    row = re.search(rf'"{re.escape(column)}\|{digest}\|{digest}"', text)
+    row = re.search(rf'"{re.escape(column)}\|{digest}\|{digest}\|[^"|]+"', text)
     if row is None:
         raise AssertionError(f"no pinned BASE_IDS row for {column} in {SCRIPT}")
     shutil.copytree(TOOLCHAINS, dest / "kmodcov_guests" / "toolchains")

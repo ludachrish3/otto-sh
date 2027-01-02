@@ -5,19 +5,25 @@ these tests pin what a test run may fetch, from where, and that a published
 release is never replaced in place.
 """
 
+import errno
 import hashlib
+import http.client
+import io
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
+import urllib.error
+import urllib.request
 from pathlib import Path
 
 import pytest
 import yaml
 
 from scripts.build_kmodcov_guest_images import GUEST_IDS, guest_assets, load_recipe
-from tests._fixtures import kmodcov_guests, kmodcov_published_all
+from tests._fixtures import busybox, kmodcov_guests, kmodcov_published_all
 from tests._fixtures.paths import CHECKOUT_ROOT
 
 # It runs this project's own scripts, which run on one Python only.
@@ -171,6 +177,212 @@ def test_a_mirror_only_fetch_refuses_a_missing_or_corrupt_cached_file(
         kmodcov_guests.asset("x.bin", cache=tmp_path)
     (tmp_path / "x.bin").write_bytes(body)
     assert kmodcov_guests.asset("x.bin", cache=tmp_path) == tmp_path / "x.bin"
+
+
+def test_a_mirror_only_fetch_names_what_it_found_and_leaves_the_file_alone(tmp_path, monkeypatch):
+    """The directory is one somebody else filled, and may be read-only: nothing in it is changed."""
+    wanted, found = hashlib.sha256(b"pinned bytes").hexdigest(), hashlib.sha256(b"other")
+    pins = {**_pins(), "assets": {"x.bin": wanted}}
+    monkeypatch.setattr(kmodcov_guests, "_load_pins", lambda: pins)
+    monkeypatch.setattr(kmodcov_guests, "_download", _refuse_download)
+    monkeypatch.setenv("OTTO_KMODCOV_NO_PULL", "1")
+    (tmp_path / "x.bin").write_bytes(b"other")
+    with pytest.raises(kmodcov_guests.AssetNotCachedError) as refused:
+        kmodcov_guests.asset("x.bin", cache=tmp_path)
+    for said in ("x.bin", wanted, found.hexdigest(), str(tmp_path)):
+        assert said in str(refused.value)
+    assert (tmp_path / "x.bin").read_bytes() == b"other"
+
+
+def test_the_cache_is_where_the_environment_names_it_else_the_users_own(tmp_path, monkeypatch):
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    monkeypatch.delenv("OTTO_KMODCOV_GUEST_CACHE", raising=False)
+    own = tmp_path / "home" / ".cache" / "otto" / "kmodcov-guests"
+    assert kmodcov_guests.cache_dir() == own
+    monkeypatch.setenv("OTTO_KMODCOV_GUEST_CACHE", "")
+    assert kmodcov_guests.cache_dir() == own, "set and empty is not a directory"
+    monkeypatch.setenv("OTTO_KMODCOV_GUEST_CACHE", str(tmp_path / "files"))
+    assert kmodcov_guests.cache_dir() == tmp_path / "files"
+
+
+def test_every_pin_is_listed_once_under_the_release_it_is_fetched_from():
+    pins, releases = _pins(), kmodcov_guests.pinned_releases()
+    assert set(releases) == {pins["inputs_release"], *_PINNED_TO}
+    assert releases[pins["inputs_release"]] == pins["inputs"]
+    listed = {
+        name: release
+        for release, files in releases.items()
+        if release != pins["inputs_release"]
+        for name in files
+    }
+    assert set(listed) == set(pins["assets"])
+    for name, release in listed.items():
+        assert releases[release][name] == pins["assets"][name]
+        assert kmodcov_guests.url_for(name) == f"{_RELEASES}{release}/{name}"
+
+
+def test_an_input_is_named_by_the_sha256_of_its_bytes():
+    for name, pin in _pins()["inputs"].items():
+        assert kmodcov_guests.input_named(pin) == name
+    with pytest.raises(KeyError, match="0" * 64):
+        kmodcov_guests.input_named("0" * 64)
+
+
+def test_the_trees_of_a_kernel_are_those_of_every_variant_it_has(capsys):
+    assert kmodcov_guests.main(["kernel-trees", "kg313-64"]) == 0
+    assert capsys.readouterr().out.split() == [
+        "3.13-x86_64",
+        "3.13-x86_64-gcov",
+        "3.13-x86_64-plain",
+    ]
+    assert kmodcov_guests.trees_of_kernel("kg2632-64") == ["2.6.32-guest", "2.6.32-x86_64-plain"]
+    kernels = load_recipe()["kernels"]
+    of_each = [tree for kernel in kernels for tree in kmodcov_guests.trees_of_kernel(kernel)]
+    assert sorted(of_each) == sorted(kmodcov_guests.provisionable_trees())
+
+
+@pytest.mark.parametrize("name", ["", "kg313-64-gcov", "busybox"])
+def test_a_name_that_is_no_kernel_has_no_trees(name, capsys):
+    assert kmodcov_guests.main(["kernel-trees", name]) == 1
+    told = capsys.readouterr()
+    assert told.out == ""
+    assert "is not a kernel" in told.err
+
+
+# --- an outside server that does not answer, and one that does ---------------------------------
+
+
+class _Body(io.BytesIO):
+    """An answer of a server: its bytes, and the length it said they have."""
+
+    def __init__(self, sent: bytes, said: "int | None") -> None:
+        super().__init__(sent)
+        self.headers = {} if said is None else {"Content-Length": str(said)}
+
+
+def _http(code: int) -> urllib.error.HTTPError:
+    return urllib.error.HTTPError("https://example.invalid/x.bin", code, "no", {}, None)
+
+
+class _Server:
+    """What each request gets, in order (the last one for every later one), and the pauses."""
+
+    def __init__(self, monkeypatch, *answers: object) -> None:
+        self.answers = list(answers)
+        self.asked = 0
+        self.pauses: "list[float]" = []
+        monkeypatch.setattr(urllib.request, "urlopen", self._open)
+        monkeypatch.setattr(kmodcov_guests.time, "sleep", self.pauses.append)
+        pins = {**_pins(), "assets": {"x.bin": hashlib.sha256(BODY).hexdigest()}}
+        monkeypatch.setattr(kmodcov_guests, "_load_pins", lambda: pins)
+        monkeypatch.delenv("OTTO_KMODCOV_NO_PULL", raising=False)
+
+    def _open(self, url: str, timeout: float) -> _Body:
+        answer = self.answers[min(self.asked, len(self.answers) - 1)]
+        self.asked += 1
+        if isinstance(answer, Exception):
+            raise answer
+        sent, said = answer
+        return _Body(sent, said)
+
+
+BODY = b"b" * 1000
+PASSING = {
+    "cut off": (BODY[:300], 1000),
+    "timeout": TimeoutError("timed out"),
+    "no route": urllib.error.URLError("no route to host"),
+    "reset": ConnectionResetError("reset by peer"),
+    "half a chunk": http.client.IncompleteRead(b"x"),
+    "no status line": http.client.RemoteDisconnected("closed"),
+    "busy": _http(503),
+}
+
+
+@pytest.mark.parametrize("trouble", PASSING.values(), ids=PASSING)
+def test_a_download_the_network_broke_is_tried_again_after_a_growing_pause(
+    tmp_path, monkeypatch, trouble
+):
+    server = _Server(monkeypatch, trouble, trouble, (BODY, 1000))
+    assert kmodcov_guests.asset("x.bin", cache=tmp_path).read_bytes() == BODY
+    assert server.asked == 3
+    assert server.pauses == sorted(set(server.pauses)), "each pause is longer than the last"
+    assert [path.name for path in tmp_path.iterdir()] == ["x.bin"]
+
+
+@pytest.mark.parametrize("trouble", PASSING.values(), ids=PASSING)
+def test_a_network_that_stays_broken_fails_after_a_few_tries_naming_the_file(
+    tmp_path, monkeypatch, capsys, trouble
+):
+    server = _Server(monkeypatch, trouble)
+    with pytest.raises(OSError, match=r"x\.bin.* after 3 tries") as failed:
+        kmodcov_guests.asset("x.bin", cache=tmp_path)
+    assert not isinstance(failed.value, kmodcov_guests.AssetPinMismatch)
+    assert server.asked == 3
+    assert list(tmp_path.iterdir()) == []
+    monkeypatch.setenv(kmodcov_guests.CACHE_VARIABLE, str(tmp_path))
+    assert kmodcov_guests.main(["asset", "x.bin"]) == 1
+    assert "x.bin" in capsys.readouterr().err
+
+
+def test_a_cut_off_download_says_how_much_of_the_file_came(tmp_path, monkeypatch):
+    _Server(monkeypatch, (BODY[:300], 1000))
+    with pytest.raises(OSError, match="300 of 1000 bytes"):
+        kmodcov_guests.asset("x.bin", cache=tmp_path)
+
+
+@pytest.mark.parametrize("code", [403, 404, 410, 429])
+def test_a_refusal_is_an_answer_and_is_not_asked_for_again(tmp_path, monkeypatch, code):
+    server = _Server(monkeypatch, _http(code))
+    with pytest.raises(OSError, match=rf"x\.bin.*{code}"):
+        kmodcov_guests.asset("x.bin", cache=tmp_path)
+    assert (server.asked, server.pauses) == (1, [])
+
+
+@pytest.mark.parametrize("said", [1000, None])
+def test_a_whole_file_that_is_another_one_is_not_asked_for_again(tmp_path, monkeypatch, said):
+    server = _Server(monkeypatch, (b"c" * 1000, said))
+    with pytest.raises(kmodcov_guests.AssetPinMismatch, match=r"x\.bin"):
+        kmodcov_guests.asset("x.bin", cache=tmp_path)
+    assert (server.asked, server.pauses) == (1, [])
+
+
+def test_a_full_disk_is_not_the_networks_and_is_not_tried_again(tmp_path, monkeypatch):
+    server = _Server(monkeypatch, OSError(errno.ENOSPC, "No space left on device"))
+    with pytest.raises(OSError, match="No space left"):
+        kmodcov_guests.asset("x.bin", cache=tmp_path)
+    assert (server.asked, server.pauses) == (1, [])
+
+
+def test_the_pauses_are_those_of_the_other_downloads_of_the_suite():
+    """This file runs alone and can import nothing, so the numbers are held equal here."""
+    assert kmodcov_guests.PAUSES_S == busybox._RETRY_BACKOFF_S
+
+
+# --- what the tests read about a guest ----------------------------------------------------------
+
+
+def test_a_guests_configuration_is_a_pinned_asset_that_test1_does_not_install():
+    for gid in kmodcov_guests.GUESTS:
+        name = kmodcov_guests.config_asset(gid)
+        assert name in _pins()["assets"]
+        assert name not in kmodcov_guests.installed_assets(gid)
+
+
+def test_an_input_is_had_by_the_sha256_of_its_bytes(tmp_path, monkeypatch, capsys):
+    pin = hashlib.sha256(b"deb").hexdigest()
+    monkeypatch.setattr(kmodcov_guests, "_load_pins", lambda: {**_pins(), "inputs": {"x": pin}})
+    monkeypatch.setenv(kmodcov_guests.CACHE_VARIABLE, str(tmp_path))
+    monkeypatch.setenv("OTTO_KMODCOV_NO_PULL", "1")
+    (tmp_path / "x").write_bytes(b"deb")
+    assert kmodcov_guests.main(["input-of-sha256", pin]) == 0
+    assert capsys.readouterr().out == f"{tmp_path / 'x'}\n"
+    assert kmodcov_guests.main(["input-of-sha256", "0" * 64]) == 1
+    assert "0" * 64 in capsys.readouterr().err
+    (tmp_path / "x").write_bytes(b"other")
+    assert kmodcov_guests.main(["input-of-sha256", pin]) == 1
+    told = capsys.readouterr().err
+    for said in ("x is not in", pin, hashlib.sha256(b"other").hexdigest()):
+        assert said in told
 
 
 def test_the_isolated_fetch_helper_refuses_to_download_when_mirror_only(tmp_path):
@@ -463,11 +675,13 @@ def _step(name: str) -> dict:
     return step
 
 
-def test_the_workflow_passes_the_binfmt_check_on_its_native_amd64_runner():
-    """Provisioning refuses an amd64 column without a qemu-x86_64 binfmt handler; the hosted
-    runner is x86_64 and needs none, so the workflow points the check at a path that exists."""
-    env = yaml.safe_load(WORKFLOW.read_text())["jobs"]["build"]["env"]
-    assert env["OTTO_KMODCOV_BINFMT_CHECK"] == "/dev/null"
+def test_no_workflow_answers_for_the_provisioning_scripts_check_of_an_emulator():
+    """The script knows that an x86_64 runner runs amd64 itself: a bypass would also hide the day
+    a job runs on another machine."""
+    for path in WORKFLOW.parent.glob("*.yml"):
+        assert "OTTO_KMODCOV_BINFMT_CHECK" not in path.read_text(), path.name
+    build = yaml.safe_load(WORKFLOW.read_text())["jobs"]["build"]
+    assert build["runs-on"] == "ubuntu-24.04"
 
 
 def test_assets_are_never_replaced_in_place():
@@ -761,10 +975,7 @@ def test_the_probe_never_reaches_a_release_and_release_mode_builds_only_the_plan
     resolve = _step("Resolve the guests")["run"]
     assert "$RUNNER_TEMP/plan/" in resolve
     assert "$RUNNER_TEMP/assets" not in resolve
-    assert (
-        "OTTO_KMODCOV_NO_PULL=1"
-        in _step("Load the pinned build images and the compiler debs")["run"]
-    )
+    assert env["OTTO_KMODCOV_NO_PULL"] == "1"
 
 
 def test_the_logs_are_kept_as_a_workflow_artifact_only():
@@ -967,8 +1178,9 @@ def _load_inputs(tmp_path: Path, manifest: "list[str]", files: "list[str]") -> N
     _stub(
         work / "scripts",
         "provision_kmodcov_kernels.sh",
-        f'echo "$OTTO_KMODCOV_NO_PULL $1" >> "{tmp_path}/provisioned"\n',
+        f'[ "$1" = --list ] || echo "$OTTO_KMODCOV_NO_PULL $1" >> "{tmp_path}/provisioned"\n',
     )
+    shutil.copy2(ROOT / "scripts" / "stage_kmodcov_inputs.sh", work / "scripts")
 
 
 _ROW = "a_1.deb\tsha\thttps://example.invalid/pool/a_1~x.deb\tscripts/kmodcov_guests/toolchains/5.4-amd64.debs"
@@ -982,6 +1194,16 @@ def _load(tmp_path: Path) -> subprocess.CompletedProcess:
         OTTO_KMODCOV_KERNELS_DIR=str(tmp_path / "kernels"),
         INPUTS_RELEASE="ci-assets-kmodcov-inputs-1",
     )
+
+
+def test_the_load_step_gives_the_shared_script_the_whole_release_and_the_plans_columns():
+    """The steps of it are in the script, which the lane of an old kernel runs too: none is here."""
+    run = _step("Load the pinned build images and the compiler debs")["run"]
+    assert [line for line in run.splitlines() if not line.startswith("#")] == [
+        "set -euo pipefail",
+        'mapfile -t columns < "$RUNNER_TEMP/plan/columns"',
+        'scripts/stage_kmodcov_inputs.sh columns "$RUNNER_TEMP/inputs" "${columns[@]}"',
+    ]
 
 
 def test_the_load_step_copies_a_columns_debs_under_their_upstream_names(tmp_path):

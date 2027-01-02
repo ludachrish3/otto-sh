@@ -231,6 +231,7 @@ def test_the_gcov_wrapper_of_a_column_runs_its_gcov_in_its_image(tmp_path: Path)
     assert os.access(wrapper, os.X_OK)
     exec_line = [line for line in wrapper.read_text().splitlines() if line.startswith("exec ")]
     assert len(exec_line) == 1
+    assert exec_line[0].startswith("exec docker run --rm --pull never ")
     assert exec_line[0].endswith('otto-kmodcov-kernel:5.4-amd64 gcov-9 "$@"'), exec_line
 
 
@@ -362,6 +363,9 @@ def _stub(tmp_path: Path, **extra: str) -> "tuple[dict[str, str], Path]":
     stub_bin.mkdir(exist_ok=True)
     (stub_bin / "docker").write_text(_STUB_DOCKER)
     (stub_bin / "docker").chmod(0o755)
+    # The dev VM, whatever runs the test: there an amd64 column needs the emulator.
+    (stub_bin / "uname").write_text("#!/bin/sh\necho aarch64\n")
+    (stub_bin / "uname").chmod(0o755)
     log = tmp_path / "docker.log"
     env = {
         "PATH": f"{stub_bin}:/usr/bin:/bin",

@@ -28,6 +28,8 @@ from scripts.bed import ready_images
 from scripts.bed.hosted import RUNNER_LANES, job_name
 from scripts.bed.runner_bed import asked_copies
 from scripts.release_bed import RESULTS_FILE, results_artifact
+from tests._ambient_env import AMBIENT_OPT_INS
+from tests._fixtures import kmodcov_guests
 from tests._fixtures.paths import CHECKOUT_ROOT
 
 pytestmark = pytest.mark.interpreter_agnostic
@@ -594,10 +596,9 @@ def test_the_guests_lane_takes_the_firmware_and_brings_the_bed_up_with_it_before
         "set -euo pipefail",
         'options=(--images "$RUNNER_TEMP/images" --ready)',
         'if [ "$NEEDS_FIRMWARE" = true ]; then options+=(--firmware "$RUNNER_TEMP/firmware"); fi',
-        (
-            'if [ "$NEEDS_GUEST_FILES" = true ]; then'
-            ' options+=(--guest-files "$RUNNER_TEMP/guest-files"); fi'
-        ),
+        'if [ "$NEEDS_GUEST_FILES" = true ] || [ -n "$BED_KMODCOV_KERNEL" ]; then',
+        'options+=(--guest-files "$RUNNER_TEMP/guest-files")',
+        "fi",
         'uv run --no-sync python -m scripts.bed.runner_bed up "${options[@]}"',
     ]
     assert names.index(fetch["name"]) < names.index(up["name"]) < names.index(lane["name"])
@@ -605,7 +606,10 @@ def test_the_guests_lane_takes_the_firmware_and_brings_the_bed_up_with_it_before
     assert lane["run"].strip() == LANE_RUNS
     assert "if" not in lane
     assert "continue-on-error" not in lane
-    assert up["env"] == {"GH_TOKEN": "${{ github.token }}"}
+    assert up["env"] == {
+        "GH_TOKEN": "${{ github.token }}",
+        "BED_KMODCOV_KERNEL": "${{ matrix.record.kmodcov_kernel }}",
+    }
     bounded = (
         _guests_step("Bring the bed up")["timeout-minutes"]
         + lane["timeout-minutes"]
@@ -838,6 +842,72 @@ def test_the_guest_files_a_guests_lane_needs_follow_from_the_runner_lanes_table(
     text = (_WORKFLOWS / "bed.yml").read_text()
     for key in RUNNER_LANES:
         assert key not in text, key
+
+
+# --- the lane of one old kernel: files of its own ---------------------------------------------
+
+KERNEL_IF = "matrix.record.kmodcov_kernel != ''"
+KERNEL_FILES = "${{ runner.temp }}/guest-files"
+
+
+def _kernel_steps() -> "list[dict[str, Any]]":
+    return [s for s in GUESTS_STEPS if KERNEL_IF in s.get("if", "")]
+
+
+def test_a_lane_with_no_kernel_runs_none_of_a_kernels_steps_and_fetches_what_it_did():
+    """No record of the table names a kernel today: the field is then absent, which is empty."""
+    from scripts.bed.hosted import _record
+
+    fetch = _guests_step("Fetch the guest files")
+    assert fetch["if"] == (
+        "matrix.record.guest_files == 'true' && matrix.record.kmodcov_kernel == ''"
+    )
+    assert fetch["with"] == {"name": "guest-files", "path": KERNEL_FILES}
+    for key in RUNNER_LANES:
+        assert "kmodcov_kernel" not in _record(key), key
+    for step in _kernel_steps():
+        assert step["if"].startswith(KERNEL_IF), step["name"]
+        assert "||" not in step["if"], step["name"]
+
+
+def test_a_kernels_files_are_cached_by_kernel_and_pins_with_no_fallback():
+    """A key that misses a part would give back another kernel's files, or old ones."""
+    key, restore, *_, save, _stage = _kernel_steps()
+    assert 'guest_files names --kernel "$KMODCOV_KERNEL" | sha256sum' in key["run"]
+    for part in ("${RUNNER_ARCH}", "${KMODCOV_KERNEL}", "${hash}"):
+        assert part in key["run"]
+    of_the_key = {"path": KERNEL_FILES, "key": f"${{{{ steps.{key['id']}.outputs.key }}}}"}
+    assert restore["with"] == save["with"] == of_the_key
+
+
+def test_a_kernels_files_are_mended_and_verified_after_a_hit_too_and_before_any_use():
+    key, restore, fill, verify, save, stage = _kernel_steps()
+    assert fill["if"] == verify["if"] == stage["if"] == KERNEL_IF, "whether it was a hit or not"
+    assert f"steps.{restore['id']}.outputs.cache-hit != 'true'" in save["if"]
+    assert " fill " in fill["run"]
+    assert " verify " in verify["run"]
+    assert fill["env"]["ENTRY"] == (
+        f"${{{{ steps.{restore['id']}.outputs.cache-hit == 'true'"
+        f" && steps.{key['id']}.outputs.key || '' }}}}"
+    ), "after a miss there is no entry to delete, and every file is missing"
+    assert '--entry "$ENTRY"' in fill["run"], "without it a damaged entry is mended unseen"
+    assert not any("continue-on-error" in step for step in _kernel_steps())
+    names = [step.get("name") for step in GUESTS_STEPS]
+    assert names.index(stage["name"]) < names.index("Bring the bed up")
+
+
+def test_the_lane_finds_a_kernels_trees_and_files_and_downloads_nothing():
+    """A name that is not read, or that the suite's own conftest drops, would leave the tests with
+    their defaults: another directory, and a download in the middle of a run."""
+    told = re.findall(r'echo "(\w+)=(\S+)" >> "\$GITHUB_ENV"', _kernel_steps()[-1]["run"])
+    assert dict(told) == {
+        "KMODCOV_KERNELS_DIR": "$kernels",
+        "OTTO_KMODCOV_KERNELS_DIR": "$kernels",
+        kmodcov_guests.CACHE_VARIABLE: "$RUNNER_TEMP/guest-files",
+        "OTTO_KMODCOV_NO_PULL": "1",
+    }
+    assert {name for name, _ in told if name.startswith("OTTO_")} <= set(AMBIENT_OPT_INS)
+    assert "KMODCOV_KERNELS_DIR ?=" in (CHECKOUT_ROOT / "Makefile").read_text()
 
 
 # --- the jobs of ci.yml that choose, call and judge the hosted lanes ------------------------
@@ -1107,3 +1177,5 @@ def test_the_guests_jobs_limit_covers_the_longest_lane_and_leaves_ten_minutes():
     for key, lane in RUNNER_LANES.items():
         steps = sum(fixed.values()) + products * bool(lane.products) + headers * lane.headers
         assert steps + 10 <= (with_products if lane.products else others), key
+    kernel = sum(step.get("timeout-minutes", 0) for step in _kernel_steps())
+    assert sum(fixed.values()) + kernel + 10 <= others, "a lane of one old kernel"

@@ -20,6 +20,8 @@
 # A guest's kernel and initramfs come from the release the helper's pin file names, through the
 # helper's own cache of the login vagrant: a file is downloaded only when the cache has none with the
 # pinned hash, and never with OTTO_KMODCOV_NO_PULL=1: a file the cache lacks then fails the install.
+# A container of the runner's bed that is told so (boot.sh, from the run file) has the files of its one
+# kernel mounted (_seed.sh): that directory is the helper's cache there, read and never written.
 set -euo pipefail
 # shellcheck source=../provision/_lib.sh
 . "$(dirname "${BASH_SOURCE[0]}")/../provision/_lib.sh"
@@ -27,6 +29,8 @@ set -euo pipefail
 . "$(dirname "${BASH_SOURCE[0]}")/_lib.sh"
 # shellcheck source=_kvm.sh
 . "$(dirname "${BASH_SOURCE[0]}")/_kvm.sh"
+# shellcheck source=_seed.sh
+. "$(dirname "${BASH_SOURCE[0]}")/_seed.sh"
 
 HELPER=$BED_ROOT/tests/_fixtures/kmodcov_guests.py
 HOME_DIR=/home/vagrant/kmodcov-guests
@@ -70,9 +74,11 @@ kmodcov_put_images() {
         *) dest=$dir/bzImage ;;
         esac
         # As vagrant, whose cache it is. A file that is not the pinned one fails here. sudo drops the
-        # caller's variables, and a dropped refusal of downloads would download, so it is named again.
+        # caller's variables, and a dropped refusal of downloads would download, so it is named again,
+        # with the directory that takes the cache's place.
         src=$(sudo -u vagrant \
             env ${OTTO_KMODCOV_NO_PULL+"OTTO_KMODCOV_NO_PULL=$OTTO_KMODCOV_NO_PULL"} \
+            ${GUEST_SEED:+"OTTO_KMODCOV_GUEST_CACHE=$GUEST_SEED"} \
             python3 "$HELPER" asset "$asset")
         if ! cmp -s "$src" "$dest"; then
             install -m 0644 -o vagrant -g vagrant "$src" "$dest.part"
@@ -163,6 +169,7 @@ role_install() {
     local row
     guest_need_bed_host
     kvm_choose
+    if [ "${OTTO_KMODCOV_NO_PULL:-}" = 1 ]; then guest_seed_resolve; fi
     bed_apt_install python3
     kmodcov_read_guests
     kvm_access join

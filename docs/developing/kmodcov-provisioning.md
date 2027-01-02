@@ -318,7 +318,7 @@ also writes and keeps:
 - `${OTTO_KMODCOV_KERNELS_DIR}/gcov-4.7-wrapper`: gcov 4.7 run in the
   2.6.32 image, with the working directory mounted at its own path;
 - `${OTTO_KMODCOV_KERNELS_DIR}/clang-21/`: the pinned clang 21.1.8 for
-  arm64, from the inputs release; the tests run its compiler,
+  the machine's own architecture, from the inputs release; the tests run its compiler,
   `clang-21/usr/lib/llvm-21/bin/clang`.
 
 The image, the wrapper and clang are tooling and stay between runs. The
@@ -441,8 +441,9 @@ on the dev VM, and refused instead when `OTTO_KMODCOV_NO_PULL=1`.
   sha256.
 - The release-fetch helper `tests/_fixtures/kmodcov_guests.py`, which
   provisioning calls for guest assets and inputs, downloads nothing: each file must
-  already be in the guest cache, `~/.cache/otto/kmodcov-guests/`, with its
-  pin.
+  already be in the guest cache, `~/.cache/otto/kmodcov-guests/` or the directory
+  `OTTO_KMODCOV_GUEST_CACHE` names, with its pin. A file that is missing or is another
+  one is refused, naming both hashes, and nothing in the directory is changed.
 - `scripts/build_kmodcov_guest_images.py` reads each pinned input only from
   a `--mirror` directory (not from its own download cache), uses only a
   pinned BusyBox from a `--mirror` directory, runs the two Alpine images
@@ -482,12 +483,14 @@ For building modules against the 6.17 trees,
 [the 6.17 module-build column](#the-617-module-build-column) gives the
 dev VM a column that works.
 
-Every amd64 column, these five and 2.6.32, needs the qemu-x86_64 binfmt
-handler on the arm64 dev VM; the script checks for
-`/proc/sys/fs/binfmt_misc/qemu-x86_64` (or the path in
-`OTTO_KMODCOV_BINFMT_CHECK`) before any docker work, so the hosted x86_64
-workflow, which runs them natively, sets `OTTO_KMODCOV_BINFMT_CHECK` to
-`/dev/null`.
+A column of another architecture than the machine's own needs an emulator. On
+the arm64 dev VM that is every amd64 column, these five and 2.6.32: the script
+checks for the handler `/proc/sys/fs/binfmt_misc/qemu-x86_64` before any docker
+work, and names the packages to install when it is not there. On an x86_64
+machine, such as a hosted runner, they run natively and nothing is checked. The
+script asks `uname -m` once and the same answer chooses the clang 21 packages,
+which run on the machine itself and not in a column's image. A test points the
+check at a file of its own with `OTTO_KMODCOV_BINFMT_CHECK`; no workflow sets it.
 
 Building a 4.16-or-newer tree under amd64 emulation on the dev VM fails at
 `allnoconfig`: Ubuntu 20.04's flex 2.6.4 crashes under qemu-user 8.2.2
@@ -613,6 +616,36 @@ apt.llvm.org's `llvm-toolchain-noble-21` suite: `clang-21`, `lld-21`,
 file added. A changed guest or input goes into the next number, and the pin
 file moves to it in a reviewed commit, so every commit keeps naming bytes
 that still exist.
+
+### Checking the releases
+
+A published release is never edited, and a job that has its files from a cache
+would not notice one that was. This asks GitHub for every file the pin file
+names, in every release it names, and compares the sha256 GitHub states with the
+pin. It downloads nothing and uses no cache:
+
+```bash
+uv run python -m scripts.audit_kmodcov_releases
+```
+
+It needs `gh` with read access. It fails when a file is missing or different, or
+when a release cannot be read, and names every such file, not only the first. A call
+that GitHub does not answer is made again a few times before that.
+
+It sees the releases only. Two things the 2.6.32 column's image is built from are not
+in them: its Ubuntu 12.04 base on Docker Hub, and its packages on
+old-releases.ubuntu.com. When one of those goes away, this stays green and the next
+build of that image fails.
+
+### The files of one kernel
+
+`scripts/provision_kmodcov_kernels.sh --inputs <guest tree id>...` prints the pinned
+files that provisioning those trees reads on this machine, and fetches none. A job
+that tests one old kernel fetches exactly these, with what its guests boot from and
+their kernel configurations, which the tests read ([the guests' downloads](../contributing.md#the-guests-downloads)), and then
+`scripts/stage_kmodcov_inputs.sh kernel DIR KERNEL` sets up the trees, clang and the
+column's image from that directory with downloads off. Only the 2.6.32 column still
+pulls something: its `docker build`, as above.
 
 ### Rebuilding and republishing
 
@@ -931,7 +964,8 @@ The first step refuses a malformed or unknown `only`, and `only` together with
 `release_number`. Either mode refuses, before loading anything, a guest whose
 build column's toolchain is not mirrored yet. The build images come from the
 `docker save` tarballs of the inputs release, and each build column's debs are
-copied from its `MANIFEST.tsv` rows; a column with no row, or a row naming a
+copied from its `MANIFEST.tsv` rows, both by `scripts/stage_kmodcov_inputs.sh
+columns`; a column with no row, or a row naming a
 file not among the verified inputs, fails the step. Provisioning then runs
 with `OTTO_KMODCOV_NO_PULL=1`, so a base missing from the tarballs is refused,
 not pulled, and no deb or source is downloaded. In both modes, BusyBox comes

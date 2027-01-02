@@ -66,9 +66,6 @@ jobs:
       INPUTS_RELEASE_NUMBER: ${{ inputs.inputs_release_number }}
       PINS: tests/_fixtures/kmodcov_guest_pins.json
       OTTO_KMODCOV_KERNELS_DIR: ${{ github.workspace }}/../kmodcov-kernels
-      # The runner is amd64: every build image (2.6.32 and the amd64 era columns) runs natively,
-      # so provisioning's qemu-user check is pointed at a path that exists.
-      OTTO_KMODCOV_BINFMT_CHECK: /dev/null
     steps:
       - uses: actions/checkout@v7.0.1
 
@@ -161,41 +158,10 @@ jobs:
       - name: Load the pinned build images and the compiler debs
         run: |
           set -euo pipefail
-          in="$RUNNER_TEMP/inputs"
-          for image in "$in"/*.docker.tar.xz; do
-            xz -dc "$image" | docker load
-          done
           mapfile -t columns < "$RUNNER_TEMP/plan/columns"
-          for column in "${columns[@]}"; do
-            # Each column's debs go where the provisioning script looks first, under their
-            # upstream names: the gcc 4.7 debs it pins for 2.6.32, a toolchain file's for the others.
-            if [ "$column" = 2.6.32 ]; then
-              pinned_in=scripts/provision_kmodcov_kernels.sh
-            else
-              pinned_in="scripts/kmodcov_guests/toolchains/$column.debs"
-            fi
-            dl="$OTTO_KMODCOV_KERNELS_DIR/$column/_downloads"
-            mkdir -p "$dl"
-            # Every deb comes from the verified inputs: provisioning runs with downloads off, so
-            # a column with no row here, or a row naming a file that is not there, fails now.
-            mapfile -t rows < <(awk -F'\t' -v where="$pinned_in" '$4 == where {print $1 "\t" $3}' "$in/MANIFEST.tsv")
-            [ "${#rows[@]}" -gt 0 ] \
-              || { echo "$column: no MANIFEST.tsv row is pinned in $pinned_in: its debs are not in $INPUTS_RELEASE" >&2; exit 1; }
-            for row in "${rows[@]}"; do
-              name=${row%%$'\t'*}
-              url=${row#*$'\t'}
-              [ -f "$in/$name" ] \
-                || { echo "$column: MANIFEST.tsv names $name, which is not among the verified inputs" >&2; exit 1; }
-              cp "$in/$name" "$dl/${url##*/}"
-            done
-            if [ "$column" = 2.6.32 ]; then
-              cp "$in/linux-2.6.32.71.tar.xz" "$dl/"
-            fi
-          done
-          # A base image absent after the loads above is refused, never pulled.
-          for column in "${columns[@]}"; do
-            OTTO_KMODCOV_NO_PULL=1 scripts/provision_kmodcov_kernels.sh "$column"
-          done
+          # Loads the images, puts each column's debs where provisioning looks first, and builds each
+          # column with downloads off.
+          scripts/stage_kmodcov_inputs.sh columns "$RUNNER_TEMP/inputs" "${columns[@]}"
 
       - name: Build the guests
         run: |

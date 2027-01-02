@@ -523,6 +523,7 @@ HOSTED_RUN_FILES = (
     "scripts/ci_apt_install.sh",
     "scripts/gate_tip.py",
     "scripts/local_gate_status.py",
+    "scripts/stage_kmodcov_inputs.sh",
     "tests/_fixtures/busybox_pins.json",
 )
 """What a hosted lane runs on: a tip that changes one of these needs every lane of
@@ -530,7 +531,8 @@ HOSTED_RUN_FILES = (
 
 The guests' files and `gate_tip.py` (its ``LANE_KNOBS``) are here because
 ``scripts/bed/runner_bed.py`` imports them whatever bed it starts; the pins, because the
-`guest-files` job downloads by them. Such a change reaches the bed
+`guest-files` job downloads by them; and the staging script, because the lane job runs it for an
+old kernel. Such a change reaches the bed
 (:attr:`Plan.reaches_bed`), so no stamp of a bed lane is carried across it."""
 GUARD_RIDERS = [
     "tests/unit/test_error_base.py",

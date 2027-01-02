@@ -550,10 +550,12 @@ def _boot(
     accel: "str | None" = None,
     copies: "str | None" = None,
     kernel: "str | None" = None,
+    more: str = "",
 ):
     """Run the boot script of the tree *app* (the checkout's own by default) with a run file, with
     no HOME, as systemd runs a system service. *accel* is the run file's accelerator line,
-    *copies* the line of copies after it and *kernel* the line of the old-kernel guests'."""
+    *copies* the line of copies after it, *kernel* the line of the old-kernel guests', and *more*
+    any text after those."""
     run_file = bed.root / "etc" / "otto-bed" / "run"
     run_file.parent.mkdir(parents=True, exist_ok=True)
     run_file.write_text(
@@ -562,6 +564,7 @@ def _boot(
         + ("" if accel is None else f"accel={accel}\n")
         + ("" if copies is None else f"copies={copies}\n")
         + ("" if kernel is None else f"kmodcov_kernel={kernel}\n")
+        + more
     )
     env = {
         "PATH": f"{bed.stubs}:/usr/bin:/bin",
@@ -712,6 +715,25 @@ def test_the_run_files_kernel_is_exported_to_the_guest_scripts(tmp_path, copies,
     assert [line for line in done.stdout.splitlines() if line.startswith("guest ")] == [
         f"guest kernel={kernel or 'unset'} accel=kvm install",
         f"guest kernel={kernel or 'unset'} accel=kvm start",
+    ]
+
+
+@pytest.mark.parametrize(
+    ("line", "seen"), [("", "unset"), ("kmodcov_no_pull=1\n", "1")], ids=["absent", "given"]
+)
+def test_the_run_files_refusal_of_downloads_is_exported_to_the_guest_scripts(tmp_path, line, seen):
+    app = _tree_with_stub_guests(tmp_path)
+    (app / "scripts/bed/guests/kmodcov.sh").write_text(
+        "#!/bin/bash\n"
+        'echo "guest no_pull=${OTTO_KMODCOV_NO_PULL-unset} kernel=$BED_KMODCOV_KERNEL $1"\n'
+    )
+    table = _TABLE["host"]["test1"]
+    bed = Bed(tmp_path / "bed", data_ip=table["data_ip"], container=True)
+    done = _boot(bed, "test1", "kmodcov", app=app, accel="kvm", kernel="kg313-64", more=line)
+    assert done.returncode == 0, done.stderr
+    assert [line for line in done.stdout.splitlines() if line.startswith("guest ")] == [
+        f"guest no_pull={seen} kernel=kg313-64 install",
+        f"guest no_pull={seen} kernel=kg313-64 start",
     ]
 
 
