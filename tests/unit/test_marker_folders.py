@@ -6,7 +6,7 @@ from types import SimpleNamespace
 import pytest
 
 from tests import conftest
-from tests._fixtures.marker_folders import MARKER_FOLDERS, may_select
+from tests._fixtures.marker_folders import MARKER_FOLDERS, may_select, misplaced
 from tests._fixtures.paths import CHECKOUT_ROOT
 
 pytestmark = pytest.mark.interpreter_agnostic
@@ -42,6 +42,37 @@ def test_a_path_is_skipped_only_when_nothing_in_it_can_match(expression, path, e
     assert may_select(expression, PurePosixPath(path)) is expected
 
 
+_WHOLE = "import pytest\n\npytestmark = pytest.mark.interpreter_agnostic\n"
+_ONE_TEST = "@pytest.mark.interpreter_agnostic\ndef test_a(): pass\n"
+_NONE = "def test_a(): pass\n"
+
+
+@pytest.mark.parametrize(
+    ("expression", "source", "expected"),
+    [
+        ("not integration and interpreter_agnostic", _NONE, False),
+        ("not integration and interpreter_agnostic", _ONE_TEST, True),
+        ("not integration and interpreter_agnostic", _WHOLE, True),
+        ("not integration and not interpreter_agnostic", _NONE, True),
+        ("not integration and not interpreter_agnostic", _ONE_TEST, True),
+        ("not integration and not interpreter_agnostic", _WHOLE, False),
+        ("not interpreter_agnostic", _WHOLE.replace("pytestmark", "    pytestmark"), True),
+        ("serial_timing or interpreter_agnostic", _NONE, True),
+        ("interpreter_agnostic", None, True),
+    ],
+)
+def test_a_module_s_text_tells_whether_it_holds_interpreter_agnostic_tests(
+    expression, source, expected
+):
+    assert may_select(expression, PurePosixPath("tests/unit/test_x.py"), source) is expected
+
+
+def test_a_module_marked_outside_the_unit_tree_is_read_so_that_it_is_refused():
+    path = PurePosixPath("tests/e2e/test_x.py")
+    assert may_select("not interpreter_agnostic", path, _WHOLE)
+    assert misplaced(path, ["interpreter_agnostic"]) == ["interpreter_agnostic"]
+
+
 def _config(expression: str = "", root: Path = CHECKOUT_ROOT) -> SimpleNamespace:
     return SimpleNamespace(
         rootpath=root,
@@ -63,6 +94,17 @@ def test_the_collection_skips_what_the_expression_rules_out(tmp_path):
     assert not ignored(unit / "cli", _config("conformance", root=tmp_path))
     # Beside the testpaths nothing is refused, so nothing is skipped either.
     assert not ignored(CHECKOUT_ROOT / "tests" / "project1", _config("conformance"))
+    # This module is marked as a whole.
+    assert ignored(Path(__file__), _config("not interpreter_agnostic"))
+    assert not ignored(Path(__file__), _config("interpreter_agnostic"))
+    assert not ignored(unit, _config("interpreter_agnostic"))
+
+
+_PLACED = "tests/conformance/test_answer_backreference_contract.py"
+_UNMARKED = "tests/unit/host/test_transfer_nc_put.py"
+"""Two real modules, since the rule reads their text: neither names ``interpreter_agnostic``."""
+_MARKED = "tests/unit/test_marker_folders.py"
+"""This module, marked ``interpreter_agnostic`` as a whole."""
 
 
 class _Item:
@@ -89,31 +131,41 @@ def _collect(items: "list[_Item]", config: SimpleNamespace, during=lambda: None)
 
 def test_a_test_outside_its_marker_s_folders_stops_the_run(monkeypatch):
     monkeypatch.delenv("PYTEST_XDIST_WORKER", raising=False)
-    placed = _Item("tests/conformance/test_x.py", "conformance")
-    late = _Item("tests/unit/test_y.py", "slow")
+    placed = _Item(_PLACED, "conformance")
+    late = _Item(_UNMARKED, "slow")
     _collect([placed, late], _config())
     with pytest.raises(
-        pytest.UsageError, match=r"tests/unit/test_y\.py: conformance \(read in tests/conf"
+        pytest.UsageError, match=r"test_transfer_nc_put\.py: conformance \(read in tests/conf"
     ):
         # A marker that another hook adds counts too.
         _collect([placed, late], _config(), during=lambda: late.markers.append("conformance"))
 
 
+@pytest.mark.parametrize(
+    ("path", "markers"), [(_UNMARKED, ["interpreter_agnostic"]), (_MARKED, ["slow"])]
+)
+def test_a_test_that_its_module_s_text_speaks_wrongly_of_stops_the_run(monkeypatch, path, markers):
+    monkeypatch.delenv("PYTEST_XDIST_WORKER", raising=False)
+    _collect([_Item(_UNMARKED, "slow"), _Item(_MARKED, "interpreter_agnostic")], _config())
+    with pytest.raises(pytest.UsageError, match="read from the module's text"):
+        _collect([_Item(path, *markers)], _config())
+
+
 def test_a_worker_fails_the_test_instead_and_no_expression_hides_it(monkeypatch):
     monkeypatch.setenv("PYTEST_XDIST_WORKER", "gw0")
-    placed = _Item("tests/conformance/test_x.py", "conformance")
-    wrong = _Item("tests/unit/test_y.py", "conformance")
+    placed = _Item(_PLACED, "conformance")
+    wrong = _Item(_UNMARKED, "conformance")
     items = [placed, wrong]
     _collect(items, _config(), during=lambda: items.remove(wrong))
     assert items == [placed, wrong]
     conftest.pytest_marker_folders_setup(placed)
-    with pytest.raises(pytest.fail.Exception, match=r"test_y\.py: conformance"):
+    with pytest.raises(pytest.fail.Exception, match=r"nc_put\.py: conformance"):
         conftest.pytest_marker_folders_setup(wrong)
 
 
 def test_a_project_of_the_fixtures_is_not_judged(tmp_path, monkeypatch):
     monkeypatch.delenv("PYTEST_XDIST_WORKER", raising=False)
-    _collect([_Item("tests/unit/test_y.py", "conformance")], _config(root=tmp_path))
+    _collect([_Item(_UNMARKED, "conformance")], _config(root=tmp_path))
     _collect([_Item("tests/project1/t.py", "conformance")], _config())
 
 

@@ -10,6 +10,7 @@ controller and lose the message.
 
 from __future__ import annotations
 
+import functools
 from collections.abc import Callable
 from pathlib import Path, PurePosixPath
 from typing import Any
@@ -17,7 +18,13 @@ from typing import Any
 import pytest
 
 from tests._fixtures.deferred_violations import Deferred, may_raise_now
-from tests._fixtures.marker_folders import MARKER_FOLDERS, may_select, misplaced
+from tests._fixtures.marker_folders import (
+    MARKER_FOLDERS,
+    WRITTEN_MARKER,
+    may_select,
+    misplaced,
+    misread,
+)
 from tests._fixtures.paths import CHECKOUT_ROOT
 
 
@@ -40,31 +47,44 @@ def rules_out(config: Any, path: Path) -> bool:
     if not expression:
         return False
     judged = _judged(config, path)
-    return judged is not None and not may_select(expression, judged)
+    if judged is None:
+        return False
+    # Read only where the text can settle something: a module, and an expression that asks.
+    asks = WRITTEN_MARKER in expression and path.suffix == ".py" and path.is_file()
+    return not may_select(expression, judged, path.read_text(encoding="utf-8") if asks else None)
 
 
 def make_hooks() -> "tuple[Callable[..., Any], Callable[..., Any]]":
     """Return ``(collection hook, setup hook)``; bind them to ``pytest_``-prefixed names."""
     title = (
-        "a test is marked for lanes that do not read its folder: move the test, or add its "
-        "folder to the marker's row of MARKER_FOLDERS in tests/_fixtures/marker_folders.py"
+        "a test would be skipped by a lane that should run it (tests/_fixtures/marker_folders.py)"
     )
     rule = Deferred(title)
+    source_of = functools.cache(lambda path: path.read_text(encoding="utf-8"))
+
+    def faults(config: Any, item: Any) -> "list[str]":
+        path = _judged(config, item.path)
+        if path is None:
+            return []
+        markers = {marker.name for marker in item.iter_markers()}
+        found = [
+            f"{path}: {marker} (read in {', '.join(MARKER_FOLDERS[marker])}): move the test, or "
+            "add its folder to the marker's row of MARKER_FOLDERS"
+            for marker in misplaced(path, markers)
+        ]
+        if misread(source_of(item.path), markers):
+            found.append(
+                f"{path}: {WRITTEN_MARKER} is read from the module's text, and a test differs: "
+                "write the marker out on the test or once for the whole module, or remove the "
+                "module's line"
+            )
+        return found
 
     @pytest.hookimpl(wrapper=True, tryfirst=True, specname="pytest_collection_modifyitems")
     def collection(config: Any, items: "list[Any]") -> Any:
         everything = list(items)
         result = yield
-        found: "list[tuple[Any, str]]" = []
-        for item in everything:
-            path = _judged(config, item.path)
-            markers = (
-                misplaced(path, (marker.name for marker in item.iter_markers())) if path else []
-            )
-            found += [
-                (item, f"{path}: {marker} (read in {', '.join(MARKER_FOLDERS[marker])})")
-                for marker in markers
-            ]
+        found = [(item, fault) for item in everything for fault in faults(config, item)]
         if found and may_raise_now(config):
             lines = dict.fromkeys(line for _item, line in found)
             raise pytest.UsageError(title + ":\n  " + "\n  ".join(lines))

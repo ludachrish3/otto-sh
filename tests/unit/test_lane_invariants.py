@@ -100,6 +100,8 @@ from scripts import gate_scope as gs
 from scripts.bed import module_guests
 from scripts.gate_stamp_common import test_roots as pyproject_testpaths
 from tests._fixtures.bed_parts import MODULES_MARK
+from tests._fixtures.collected_markers import COLLECTOR
+from tests._fixtures.collected_markers import CollectedItem as _Item
 from tests._fixtures.conformance_child import conformance_child_env
 from tests._fixtures.lane_labs import needed_labs
 from tests._fixtures.make_recipes import (
@@ -888,19 +890,6 @@ def lane_legs() -> "list[_Leg]":
     return legs
 
 
-@dataclasses.dataclass(frozen=True)
-class _Item:
-    """One collected item: pytest's node id and the marker names it resolved."""
-
-    nodeid: str
-    markers: "frozenset[str]"
-
-    @property
-    def path(self) -> str:
-        """The file the item was collected from, relative to the checkout root."""
-        return self.nodeid.split("::", 1)[0]
-
-
 def _collect_marker_sets(plugin_dir: Path, roots: "tuple[str, ...]") -> "list[_Item]":
     """Collect *roots* for real in a child pytest, and return each item's node id and markers.
 
@@ -1003,7 +992,7 @@ def _write_marker_dump_plugin(plugin_dir: Path) -> None:
 
 
 @pytest.fixture(scope="session")
-def collect_marker_sets(tmp_path_factory: pytest.TempPathFactory):
+def collect_marker_sets(pytestconfig: pytest.Config, tmp_path_factory: pytest.TempPathFactory):
     """Memoised real collection, keyed by path set (:func:`_marker_set_collector`).
 
     The collection runs lazily, inside the first test that asks, so it counts
@@ -1012,11 +1001,14 @@ def collect_marker_sets(tmp_path_factory: pytest.TempPathFactory):
     ``xdist_group`` so a distributed run pays for one worker's collection,
     not several workers' duplicates.
     """
-    plugin_dir = tmp_path_factory.mktemp("lane_leg_collect")
-    _write_marker_dump_plugin(plugin_dir)
-    return _marker_set_collector(
-        lambda roots: _collect_marker_sets(plugin_dir, roots), tuple(pyproject_testpaths(_REPO))
-    )
+    if COLLECTOR not in pytestconfig.stash:
+        plugin_dir = tmp_path_factory.mktemp("lane_leg_collect")
+        _write_marker_dump_plugin(plugin_dir)
+        pytestconfig.stash[COLLECTOR] = _marker_set_collector(
+            lambda roots: _collect_marker_sets(plugin_dir, roots),
+            tuple(pyproject_testpaths(_REPO)),
+        )
+    return pytestconfig.stash[COLLECTOR]
 
 
 def test_every_lane_root_is_answered_by_one_child_collection() -> None:
