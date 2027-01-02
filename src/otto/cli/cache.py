@@ -24,6 +24,7 @@ presentation over it.
   of its projects (:func:`~otto.config.cache_maintenance.clear_declared`);
   ``--all`` clears every
   workspace's caches regardless of age, and every record in the home's
+  ``inventory-cache/``,
   ``lab-names/`` (:data:`~otto.config.cache_maintenance.LAB_NAMES_DIRNAME`) and
   ``declared-lists/``,
   via :func:`~otto.config.cache_maintenance.prune` with ``age_blind=True``.
@@ -35,7 +36,7 @@ presentation over it.
   matching :func:`~otto.config.cache_maintenance.prune`'s own default) across
   every workspace -- an installation's directory of sub-caches by when it was last
   written, and the one-file cache's leftovers whatever their age -- each
-  ``lab-names/`` record older than that, and each ``declared-lists/`` record
+  ``lab-names/`` or ``inventory-cache/`` record older than that, and each ``declared-lists/`` record
   older than a day;
   ``--dry-run`` reports what would happen without touching the filesystem.
 - ``otto cache enable`` / ``disable`` -- set ``[cache] enabled`` in the user
@@ -432,7 +433,7 @@ def clear(
         typer.Option(
             "--all",
             help="Clear every workspace's cache files, not just this one's, "
-            "and every lab-names and declared-list record.",
+            "and all inventory snapshots, lab names and declared lists.",
         ),
     ] = False,
 ) -> None:
@@ -441,7 +442,7 @@ def clear(
     Bare, this never removes the workspace directory itself; it also removes the
     home's `declared-lists/` records (each rendered products or dev tools list)
     of this workspace's projects. `--all` clears every workspace's cache files
-    regardless of age, and every record in the home's `lab-names/` (each scoped
+    regardless of age, and every record in the home's `inventory-cache/`, `lab-names/` (each scoped
     jsonnet source's last known lab names) and `declared-lists/`, and removes a
     workspace directory once it is empty; an `env/` virtualenv always keeps its
     directory.
@@ -483,10 +484,10 @@ def prune(
         typer.Option("--dry-run", help="Report what would be pruned without removing anything."),
     ] = False,
 ) -> None:
-    """Remove cache files and lab-names records older than --age days, across every workspace.
+    """Remove cache files, inventory snapshots and lab names older than --age days.
 
     A `lab-names/` record (a scoped jsonnet source's last known lab names)
-    goes by the same age rule as a cache file. A `declared-lists/` record (a
+    or an inventory snapshot ages like a cache file. A `declared-lists/` record (a
     rendered products or dev tools list) goes after one day, or after --age
     when that is shorter.
     """
