@@ -389,7 +389,7 @@ def test_a_line_of_no_known_form_is_a_fault():
 
 
 def test_a_dump_returns_its_first_failed_units_error():
-    good = _op("dump-demo", 0, 10, result="ENOSPC") + _units("-", "28", "28", after="-", size="-")
+    good = _op("dump-demo", 0, 10, result="ENOSPC") + _units("-", "28", "28", after=B)
     assert event_faults(parse_events(good), "full", NEW) == []
     lied = _op("dump-demo", 0, 10) + _units("-", "28", "-")
     (fault,) = event_faults(parse_events(lied), "full", NEW)
@@ -729,28 +729,56 @@ RECOVERED += "copied 1 demo recovered\n"
 WRITTEN = RECOVERED + _op("dump-demo", 14, 15) + _units("-", "-", "-", before=C, after=A)
 SHORT = RECOVERED + _op("dump-demo", 14, 15) + _units("-", "-", "-", before=C, after=A, size="100")
 SEEN = "witness 1 full 18 32\n"
+AGAIN = "kept 1 demo recovered-again\n"
+NO_FIRST = "epoch 1: the first dump onto the full disk did not fail for every unit"
+NO_REWRITE = (
+    "epoch 1: between the two recoveries no dump onto a disk full from its start had three whole "
+    "files to rewrite"
+)
 
 
-def _lost(*errnos: str, before=A, size="0", result="ENOSPC") -> str:
-    return _op("dump-demo", 20, 30, result=result) + _units(
-        *errnos, before=before, after=B, size=size
-    )
+def _lost(*errnos: str, before=A, after=B, size="0", result="ENOSPC") -> str:
+    """Return a dump that leaves *after*, of *size*, where a unit failed, and whole files else."""
+    text = _op("dump-demo", 20, 30, result=result)
+    for n, errno in enumerate(errnos, start=1):
+        left = f"{C} 900" if errno == "-" else f"{after} {size}"
+        text += f"unit 1 {n} {before} {left} {errno}\n"
+    return text
+
+
+def _numbered(text: str, epoch: int) -> str:
+    """Return the lines of epoch 1 as those of *epoch*."""
+    return re.sub(r"^(\w+) 1 ", rf"\1 {epoch} ", text, flags=re.MULTILINE)
+
+
+ONE_LOST = _lost("-", "28", "-")
+BEFORE_THE_FIRST = (
+    (WRITTEN + ONE_LOST + SEEN).replace("copied 1 demo recovered\n", "")
+    + _op("dump-demo", 33, 34)
+    + _units("-", "-", "-", before=B, after=C)
+    + "copied 1 demo recovered\n"
+)
+ACROSS_THE_FIRST = (WRITTEN + ONE_LOST + SEEN).replace("copied 1 demo recovered\n", "")
+ACROSS_THE_FIRST = ACROSS_THE_FIRST.replace(
+    ONE_LOST, ONE_LOST.replace("\n", "\ncopied 1 demo recovered\n", 1)
+)
 
 
 @pytest.mark.parametrize(
-    ("dumps", "lost"),
+    ("dumps", "lost", "fault"),
     [
-        (WRITTEN + _lost("-", "28", "-") + SEEN, True),
-        (WRITTEN + _lost("-", "28", "-"), False),  # nobody saw the disk full around it
-        (WRITTEN + _lost("-", "28", "-") + "witness 1 full 25 32\n", False),
-        (WRITTEN + _lost("-", "28", "-") + _op("dump-demo", 31, 31) + SEEN, False),
-        (_lost("-", "28", "-") + SEEN, False),  # its file was never written whole
-        (SHORT + _lost("-", "28", "-") + SEEN, False),  # nor here, though a dump said so
-        (WRITTEN.replace("copied 1 demo recovered\n", "") + _lost("28") + SEEN, False),
-        (WRITTEN + _lost("28", before=B) + SEEN, False),
-        (WRITTEN + _lost("12", result="ENOMEM") + SEEN, False),
-        (WRITTEN + _lost("28", size="900") + SEEN, False),
-        (WRITTEN + _lost("28", size="-") + SEEN, False),
+        (WRITTEN + ONE_LOST + SEEN, 1, None),
+        # The error says that the disk was full, also where `df` did not catch the moment.
+        (WRITTEN + ONE_LOST, 1, None),
+        (WRITTEN + ONE_LOST + "witness 1 full 25 32\n", 1, None),
+        (WRITTEN + ONE_LOST + _op("dump-demo", 31, 31) + SEEN, 1, None),
+        (ONE_LOST + SEEN, 0, None),  # its file was never written whole
+        (SHORT + ONE_LOST + SEEN, 0, "unit 2 did not fail and left 100 bytes"),
+        (WRITTEN.replace("copied 1 demo recovered\n", "") + ONE_LOST + SEEN, 0, None),
+        (WRITTEN + _lost("28", "28", "28", before=B) + SEEN, 0, None),
+        (WRITTEN + _lost("-", "12", "-", result="ENOMEM") + SEEN, 0, "unit 2 failed with 12"),
+        (WRITTEN + _lost("-", "28", "-", size="900") + SEEN, 0, "left a whole new file"),
+        (WRITTEN + _lost("-", "28", "-", after="-", size="-") + SEEN, 0, "unit 2 had a file"),
     ],
     ids=[
         "all-of-it",
@@ -766,13 +794,87 @@ def _lost(*errnos: str, before=A, size="0", result="ENOSPC") -> str:
         "no-file-left",
     ],
 )
-def test_one_dump_must_show_all_of_a_file_lost_to_the_full_disk(tmp_path, dumps, lost):
+def test_a_whole_file_left_smaller_for_want_of_space_is_a_loss(dumps, lost, fault):
     events = parse_events(FIRST + dumps)
-    assert judge.epochs_that_lost_a_file(events) == ([1] if lost else [])
-    owed = "no dump lost a valid file to the full disk in any epoch"
-    assert vacuous(events, "full", NEW) == ([] if lost else [owed])
-    (tmp_path / "events").write_text(FIRST + dumps)
-    assert _script_says(tmp_path, "a_file_was_lost") is lost
+    assert judge.files_lost(events) == lost
+    faults = event_faults(events, "full", NEW)
+    assert any(fault in f for f in faults) if fault else faults == []
+
+
+@pytest.mark.parametrize(("errno", "result"), [("28", "ENOSPC"), ("-", "ok")])
+def test_a_file_gone_after_a_dump_onto_a_full_disk_is_a_fault(errno, result):
+    """Only the library touches the files there, and it has no reason to delete one."""
+
+    def dumped(before: str, errno=errno, result=result) -> str:
+        return _op("dump-demo", 20, 30, result=result) + _units(
+            errno, errno, errno, before=before, after="-", size="-"
+        )
+
+    gone = [
+        f"epoch 1, dump at 30 ms: unit {n} had a file, and after the dump it has none"
+        for n in (1, 2, 3)
+    ]
+    assert event_faults(parse_events(FIRST + WRITTEN + dumped(A) + SEEN), "full", NEW) == gone
+    # Before anything was recovered too.
+    assert event_faults(parse_events(dumped(A)), "full", NEW) == gone
+    assert event_faults(parse_events(dumped("-")), "full", NEW) == []
+    # Beside a remover a file may go, whatever the dump says.
+    beside = dumped(A) if result == "ok" else dumped(A, "2", "ENOENT")
+    assert event_faults(parse_events(RECOVERED + beside), "removed", NEW) == []
+
+
+def test_every_file_lost_to_the_full_disk_counts():
+    two = _lost("28", "-", "28") + SEEN
+    once = FIRST + WRITTEN + two
+    assert judge.files_lost(parse_events(once)) == 2
+    # What is no longer whole cannot be lost again, until a dump has written it whole.
+    still_short = _op("dump-demo", 40, 41, result="ENOSPC")
+    still_short += _units("28", "28", "28", before=B, after=B, size="0") + "witness 1 full 39 42\n"
+    assert judge.files_lost(parse_events(once + still_short)) == 2
+    whole_again = _op("dump-demo", 50, 51) + _units("-", "-", "-", before=B, after=A)
+    assert judge.files_lost(parse_events(once + still_short + whole_again + two)) == 4
+    assert judge.files_lost(parse_events(once + _numbered(once, 2))) == 4
+
+
+def test_the_record_gets_the_count_of_its_own_scenario():
+    lossy = parse_events(FIRST + WRITTEN + _lost("28", "-", "28") + SEEN)
+    assert judge.rare_cases(lossy, "full") == {"files_lost": 2}
+    assert judge.rare_cases(parse_events(FIRST + WRITTEN), "full") == {"files_lost": 0}
+    gone = "".join(_op("dump-demo", t, t + 1, result="ENOENT") for t in (0, 5))
+    gone += _op("dump-demo", 9, 10) + _op("remove-dir", 0, 9, actor="r1", result="ENOENT")
+    assert judge.rare_cases(parse_events(gone), "removed") == {"dumps_enoent": 2}
+    assert judge.rare_cases(parse_events(gone), "writers") == {}
+
+
+@pytest.mark.parametrize("errno", ["12", "30", "5", "-"])
+def test_a_file_lost_for_any_other_reason_than_a_full_disk_is_a_fault(errno):
+    """With no error at all too: then the dump says that it wrote what is not there."""
+    result = {"12": "ENOMEM", "30": "EROFS", "5": "unknown:5", "-": "ok"}[errno]
+    text = FIRST + WRITTEN + _op("dump-demo", 20, 30, result=result)
+    text += f"unit 1 1 {A} {B} 0 {errno}\nunit 1 2 {A} {C} 900 -\nunit 1 3 {A} {C} 900 -\n" + SEEN
+    faults = event_faults(parse_events(text), "full", NEW)
+    assert any("unit 1" in f for f in faults)
+    allowed = text.replace(f"30 {result}\n", "30 ENOSPC\n").replace(f"{B} 0 {errno}", f"{B} 0 28")
+    assert event_faults(parse_events(allowed), "full", NEW) == []
+
+
+def test_the_dump_after_a_loss_must_be_exact():
+    """Every file whole again, and in it every count, those of the failed dumps among them."""
+    lossy = _seq("load-demo", "exercise-demo") + FIRST + RECOVERED
+    lossy += _seq("exercise-demo") + _op("dump-demo", 14, 15)
+    lossy += _units("-", "-", "-", before=C, after=A)
+    lossy += _seq("exercise-demo") + _lost("28", "28", "28") + SEEN
+    again = _op("dump-demo", 40, 41) + _units("-", "-", "-", before=B, after=C)
+    kept = "kept 1 demo recovered-again\n"
+    events = parse_events(lossy + again + kept)
+    assert event_faults(events, "full", NEW) == []
+    place = judge.Kept(1, "demo", "recovered-again")
+    runs = judge.expected_counts(events)[place]
+    assert runs == Counter(init=1, exercise=3)
+    assert all(len(may) == 1 for may in judge.wanted_lines(place, runs).values())
+    short = parse_events(lossy + again.replace(" 900 ", " 100 ", 1) + kept)
+    (fault,) = event_faults(short, "full", NEW)
+    assert "unit 1 did not fail and left 100 bytes, not 900" in fault
 
 
 def test_a_dump_that_says_ok_must_leave_whole_files():
@@ -814,9 +916,100 @@ def test_every_units_error_must_be_one_the_scenario_causes():
 
 
 def test_a_full_disk_fails_every_unit_of_a_dump_that_saw_it():
-    late = FIRST.replace("full 0 12", "full 6 12") + WRITTEN + _lost("-", "28", "-") + SEEN
+    late = FIRST.replace("full 0 12", "full 6 12") + WRITTEN + _lost("-", "28", "-") + SEEN + AGAIN
     unseen = vacuous(parse_events(late), "full", NEW)
-    assert unseen == ["epoch 1: no dump failed for every unit while the disk was full"]
+    assert unseen == [NO_FIRST]
+
+
+def test_no_later_dump_stands_in_for_the_first_one_onto_the_full_disk():
+    """The first meets no files, so its failure needs no luck. A later one's does."""
+    fine = _op("dump-demo", 5, 10) + _units("-", "-", "-", before="-", after=B)
+    fine += "witness 1 full 0 12\n"
+    later = WRITTEN + _lost("28", "28", "28") + SEEN + AGAIN
+    assert vacuous(parse_events(FIRST + later), "full", NEW) == []
+    assert vacuous(parse_events(fine + later), "full", NEW) == [NO_FIRST]
+    in_part = FIRST.replace("0 28\n", "0 -\n", 1)
+    assert vacuous(parse_events(in_part + later), "full", NEW) == [NO_FIRST]
+    # Every epoch owes it.
+    faults = vacuous(parse_events(FIRST + later + _numbered(fine + later, 2)), "full", NEW)
+    assert faults == [NO_FIRST.replace("epoch 1", "epoch 2")]
+
+
+@pytest.mark.parametrize("what", ["full", "full-before"])
+def test_a_full_disk_epoch_owes_a_rewrite_of_whole_files_and_no_loss(what):
+    """Whether the rewrite costs a file is luck, and so is what `df` says when it is over."""
+    seen = SEEN.replace("full", what)
+    for rewrite in (_lost("-", "28", "-"), _lost("-", "-", "-", result="ok")):
+        text = FIRST + WRITTEN + rewrite + seen + AGAIN
+        assert vacuous(parse_events(text), "full", NEW) == []
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        # No rewrite at all between the two recoveries.
+        FIRST + WRITTEN + AGAIN,
+        FIRST + WRITTEN + ONE_LOST + AGAIN,
+        FIRST + WRITTEN + ONE_LOST + "witness 1 full-before 25 32\n" + AGAIN,
+        FIRST + WRITTEN + _lost("-", "28", "-", before=B) + SEEN + AGAIN,
+        FIRST + WRITTEN + ONE_LOST.replace(f"unit 1 3 {A}", f"unit 1 3 {B}") + SEEN + AGAIN,
+        # A good one, which no recovery follows: nothing shows that the library survived it.
+        FIRST + WRITTEN + AGAIN + ONE_LOST + SEEN,
+        FIRST + WRITTEN + ONE_LOST + SEEN,
+        # And one from before the first recovery, whose files nothing had read yet.
+        FIRST + BEFORE_THE_FIRST + AGAIN,
+        # It was over before the recovery; only its files' lines came later.
+        FIRST + ACROSS_THE_FIRST + AGAIN,
+    ],
+    ids=[
+        "no-rewrite",
+        "not-seen-full",
+        "seen-full-too-late",
+        "no-whole-file",
+        "one-file-short",
+        "after-the-second",
+        "no-second",
+        "before-the-first",
+        "over-before-the-first",
+    ],
+)
+def test_an_epoch_that_rewrote_no_whole_files_onto_a_full_disk_is_vacuous(text):
+    assert vacuous(parse_events(text), "full", NEW) == [NO_REWRITE]
+
+
+@pytest.mark.parametrize(
+    ("free", "said"), [("0 0", "full"), ("0 4", "full-before"), ("4 0", ""), ("4 4", "")]
+)
+def test_the_script_says_whether_the_disk_was_full_from_the_start_of_a_dump(tmp_path, free, said):
+    ask = f"""
+set -- {free}
+free_blocks() {{ [ -e "$OUT/later" ] && echo {free[2]} || echo {free[0]}; }}
+watched_dump() {{ : > "$OUT/later"; }}
+E=1
+full_dump
+cat "$EVENTS" 2> /dev/null || :
+"""
+    line = _script_run(tmp_path, "full_dump", ask=ask).stdout.split()
+    assert line[:3] == (["witness", "1", said] if said else [])
+
+
+def test_every_epoch_of_the_full_disk_races_for_all_its_dumps_and_recovers_twice(tmp_path):
+    """However many files it lost: in the stand-in each dump onto the full disk loses one."""
+    ask = """
+small_disk() { :; }; load_everything() { :; }; exercise_both() { :; }; fill() { echo fill; }
+mkdir() { :; }; rm() { :; }; umount() { :; }; must() { :; }
+contend() { echo race; }; quiet() { echo over; }; settle() { echo settle; }
+full_dump() { dumped=ENOSPC; echo dump; }
+recovered() { echo "$*"; }
+F1=/v/1 F2=/v/2 F3=/v/3 COV=/v DEMO=demo
+epoch_full; epoch_full; epoch_full
+"""
+    # The disk is full again before anyone contends for it, so the first rewrite meets that.
+    first = ["fill", "dump", "copy recovered", "fill"]
+    epoch = [*first, "race", *["dump"] * 20, "over", "keep recovered-again"]
+    done = _script_run(tmp_path, "epoch_full", ask=ask)
+    assert done.stderr == ""
+    assert done.stdout.splitlines() == [*epoch, "settle"] * 3
 
 
 @pytest.mark.parametrize("result", ["EACCES", "status-1", "EBUSY"])
@@ -893,15 +1086,14 @@ def test_each_unload_that_raced_a_dump_owes_its_files():
     assert fault == "epoch 1: no counter files of demo at raced-dump-2"
 
 
-def test_the_second_recovery_is_owed_until_two_files_were_lost():
-    lossy = FIRST + WRITTEN + _lost("28") + SEEN + EPOCH["full"].partition("\n")[2]
-    text = lossy + "".join(
-        re.sub(r"^(\w+) 1 ", r"\1 2 ", line) + "\n" for line in lossy.splitlines()
-    )
-    third = EPOCH["read-only"].replace(" 1 ", " 3 ")
-    assert _missing(text + third, "full", 3) == []
-    early = "epoch 2: no counter files of demo at recovered-again"
-    assert early in _missing(lossy + third.replace(" 3 ", " 2 "), "full", 2)
+def test_both_recoveries_are_owed_however_many_files_were_lost():
+    lossy = FIRST + WRITTEN + _lost("28", "28", "28") + SEEN + EPOCH["full"].partition("\n")[2]
+    before = lossy + _numbered(lossy, 2)
+    assert _missing(before + _numbered(EPOCH["full"], 3), "full", 3) == []
+    for place in ("recovered", "recovered-again"):
+        without = re.sub(rf"^\w+ 1 demo {place}\n", "", EPOCH["full"], flags=re.MULTILINE)
+        owed = f"epoch 3: no counter files of demo at {place}"
+        assert _missing(before + _numbered(without, 3), "full", 3) == [owed]
 
 
 def test_a_copy_leaves_the_consumers_file_and_a_move_does_not():

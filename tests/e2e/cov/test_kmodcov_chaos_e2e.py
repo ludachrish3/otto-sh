@@ -26,6 +26,7 @@ from tests.e2e.cov._kmodcov_chaos_judge import (
     missing_work,
     parse_events,
     places_owed,
+    rare_cases,
     vacuous,
     wanted_lines,
 )
@@ -100,7 +101,7 @@ def test_the_library_survives_and_keeps_its_counts(
             faults += alloc_judge.allocation_faults(events, log, methods, sites, kept, release)
         else:
             faults += missing_work(events, places_owed(events, case.scenario, epochs))
-        note(request.node, rounds_run=len(events.epochs))
+        note(request.node, rounds_run=len(events.epochs), **rare_cases(events, case.scenario))
         faults += event_faults(events, case.scenario, release)
         faults += vacuous(events, case.scenario, release)
         faults += _count_faults(boot, events)

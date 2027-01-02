@@ -41,9 +41,6 @@ METHODS = ("sweep", "filter", "module", "override")
 
 _LIBRARY_OPERATIONS = ("load", "dump", "reset", "unload")
 
-LOSSES_WANTED = 2
-"""In how many epochs of ``full`` the script has a valid file destroyed before it stops trying."""
-
 RACED_DUMP = "raced-dump-"
 """How the places start whose unload ran beside dumps; its number follows."""
 
@@ -169,9 +166,9 @@ class Dump:
     witness: "Witness | None" = None
     """The one written right after it, over a time that holds the whole dump."""
 
-    def saw(self, what: str) -> bool:
-        """Whether the fault *what* was there from before this dump until after it."""
-        return self.witness is not None and self.witness.what == what
+    def saw(self, *what: str) -> bool:
+        """Whether its witness says one of *what*."""
+        return self.witness is not None and self.witness.what in what
 
 
 Event: TypeAlias = "Op | Unit | Witness | Kept | Log | SiteChosen | Begin | Swept"
@@ -214,11 +211,14 @@ class Events:
                 dumps[-1].witness = e if whole_dump else None
         return dumps
 
-    def before_recovery(self) -> "list[Event]":
-        """Return what came before the first recovery's files were set aside; all, if none was."""
-        for place, e in enumerate(self.items):
-            if isinstance(e, Kept) and e.place == "recovered":
-                return self.items[:place]
+    def before_recovery(self, place: str = "recovered") -> "list[Event]":
+        """Return what came before a recovery's files were set aside at *place*; all, if none was.
+
+        The first recovery's is ``recovered``, the second's ``recovered-again``.
+        """
+        for at, e in enumerate(self.items):
+            if isinstance(e, Kept) and e.place == place:
+                return self.items[:at]
         return self.items
 
     def whole_sizes(self) -> "dict[int, int]":
@@ -377,9 +377,13 @@ def _dump_faults(events: Events, scenario: str) -> "Iterator[str]":
         if dump.op.result != want:
             yield f"{where} ended with {dump.op.result}, where its first failed unit says {want}"
         for u in dump.units:
+            # Only the library touches the files of `full`, and it has no reason to delete one.
+            gone = scenario == "full" and u.before != "-" and u.size is None
+            if gone:
+                yield f"{where}: unit {u.number} had a file, and after the dump it has none"
             if u.errno is None:
                 removed = scenario == "removed" and u.size is None
-                if u.number in whole and u.size != whole[u.number] and not removed:
+                if u.number in whole and u.size != whole[u.number] and not (removed or gone):
                     yield (
                         f"{where}: unit {u.number} did not fail and left {u.size} bytes, "
                         f"not {whole[u.number]}"
@@ -497,50 +501,98 @@ def _met_its_fault(events: Events, scenario: str, release: str) -> "list[str]":
         races = {"a dump": _a_dump_raced(events, release), "a load": _a_load_raced(events)}
         return [f"there was not {what} during the unload" for what, met in races.items() if not met]
     errno = {"full": FULL_ERRNO, "read-only": READ_ONLY_ERRNO}[scenario]
-    met = any(
+    met = [
         d.saw(scenario) and len(d.units) == 3 and all(u.errno == errno for u in d.units)
         for d in events.watched()
-    )
-    return [] if met else [f"no dump failed for every unit while the disk was {scenario}"]
+    ]
+    if scenario == "full":
+        # The first one finds no files, so there is nothing it could free: it must fail. Whether
+        # a later one does is luck, so none can stand in for it. What a later one owes is the
+        # attempt: three whole files to rewrite, on a disk that was full when it began, and a
+        # recovery after it, whose counts say that the library came through.
+        faults = []
+        if met[:1] != [True]:
+            faults.append("the first dump onto the full disk did not fail for every unit")
+        contested = _between_the_recoveries(events)
+        if not any(len(had) == 3 and d.saw("full", "full-before") for d, had in contested):
+            faults.append(
+                "between the two recoveries no dump onto a disk full from its start had three "
+                "whole files to rewrite"
+            )
+        return faults
+    return [] if any(met) else [f"no dump failed for every unit while the disk was {scenario}"]
 
 
-def epochs_that_lost_a_file(events: Events) -> "list[int]":
-    """Return each epoch in which the full disk cost a valid counter file.
+def _rewrites(events: Events) -> "Iterator[tuple[Dump, list[Unit]]]":
+    """Give each watched dump with those of its units whose file was a whole one before it.
 
-    One and the same dump must show all of it: the disk was seen full around it, the unit
-    failed for want of space, the file it had was a whole one, and what it left is smaller. A
-    file is whole at the size the first recovery left (:meth:`Events.whole_sizes`). The script
-    asks the same (``a_file_was_lost``) to know when to stop trying.
+    A file is whole at the size the first recovery left (:meth:`Events.whole_sizes`), when a
+    dump of the report wrote it so.
     """
     whole = events.whole_sizes()
-    early = {id(e) for e in events.before_recovery()}
     written: "dict[tuple[int, str], int | None]" = {}
-    found: "list[int]" = []
     for dump in events.watched():
-        for u in dump.units:
-            if u.errno is None:
-                written[(u.number, u.after)] = u.size
-                continue
-            size = whole.get(u.number)
-            valid = size is not None and written.get((u.number, u.before)) == size
-            lost = valid and u.errno == FULL_ERRNO and u.size is not None and u.size < size
-            if lost and dump.saw("full") and id(dump.op) not in early:
-                found.append(dump.op.epoch)
-    return sorted(set(found))
+        had = [
+            u
+            for u in dump.units
+            if u.number in whole and written.get((u.number, u.before)) == whole[u.number]
+        ]
+        yield dump, had
+        written.update({(u.number, u.after): u.size for u in dump.units if u.errno is None})
+
+
+def _between_the_recoveries(events: Events) -> "list[tuple[Dump, list[Unit]]]":
+    """Return those of :func:`_rewrites` between an epoch's recoveries; none where one is missing.
+
+    What was whole before them is read from the epoch's start, where the files were written.
+    """
+    first, second = events.before_recovery(), events.before_recovery("recovered-again")
+    if not len(first) < len(second) < len(events.items):
+        return []
+    began_between = {id(e) for e in second[len(first) :]}
+    return [r for r in _rewrites(Events(second, None, [])) if id(r[0].op) in began_between]
+
+
+def files_lost(events: Events) -> int:
+    """Return how many valid counter files the full disk cost, over all epochs.
+
+    One and the same dump must show all of it: the unit failed for want of space, the file it
+    had was a whole one, and what it left is smaller. The error itself says that the disk was
+    full; whether ``df`` caught the moment does not matter. A file that a later dump wrote whole
+    again can be lost again, and counts again. One that is gone altogether is a fault
+    (:func:`event_faults`) and not counted here.
+    """
+    whole = events.whole_sizes()
+    return sum(
+        u.errno == FULL_ERRNO and u.size is not None and u.size < whole[u.number]
+        for _, had in _rewrites(events)
+        for u in had
+    )
+
+
+def rare_cases(events: Events, scenario: str) -> "dict[str, int]":
+    """Return how often *scenario* reached the case that only luck brings, by record field.
+
+    No run owes one. The counts go on record so that it stays visible how often they are
+    reached at all.
+    """
+    if scenario == "full":
+        return {"files_lost": files_lost(events)}
+    if scenario == "removed":
+        dumps = [o for o in events.ops if o.operation == "dump-demo"]
+        return {"dumps_enoent": sum(o.result == "ENOENT" for o in dumps)}
+    return {}
 
 
 def vacuous(events: Events, scenario: str, release: str) -> "list[str]":
     """Return what the run never put to the test: an epoch without its fault proves nothing."""
-    faults = [
+    return [
         f"epoch {n}: {why}"
         for n in events.epochs
         for why in _met_its_fault(
             Events([e for e in events.items if e.epoch == n], None, []), scenario, release
         )
     ]
-    if scenario == "full" and not epochs_that_lost_a_file(events):
-        faults.append("no dump lost a valid file to the full disk in any epoch")
-    return faults
 
 
 Place: TypeAlias = "tuple[str, str]"
@@ -552,11 +604,9 @@ _BOTH = [(c, p) for p in ("settled", "unloaded") for c in ("demo", "demo2")]
 def places_owed(events: Events, scenario: str, epochs: int) -> "dict[int, list[Place]]":
     """Return the places each epoch must have set counter files aside at, by scenario.
 
-    Two of them follow from what the epoch did: one per unload that ran beside dumps, and
-    the second recovery from a full disk, which is owed until enough files were lost.
-    ``allocation-failure`` has its own (``_kmodcov_alloc_judge.work_faults``).
+    Only those of ``unload-races`` follow from what the epoch did: one per unload that ran
+    beside dumps. ``allocation-failure`` has its own (``_kmodcov_alloc_judge.work_faults``).
     """
-    lost = epochs_that_lost_a_file(events)
     owed: "dict[int, list[Place]]" = {}
     for n in range(1, epochs + 1):
         if scenario == "unload-races":
@@ -574,7 +624,7 @@ def places_owed(events: Events, scenario: str, epochs: int) -> "dict[int, list[P
             own = [("demo", f"beside-{i}") for i in range(1, 6)]
         elif scenario in {"full", "read-only", "removed"}:
             own = [("demo", "recovered")]
-        if scenario == "full" and sum(e < n for e in lost) < LOSSES_WANTED:
+        if scenario == "full":
             own.append(("demo", "recovered-again"))
         owed[n] = [*own, *_BOTH]
     return owed

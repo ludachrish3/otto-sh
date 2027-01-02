@@ -41,6 +41,8 @@ LEARNED = (
     "slowest_round_s",
     "memory_growth_kb",
     "memory_control_kb",
+    "files_lost",
+    "dumps_enoent",
 )
 """The fields a test fills in while it runs; one it never reached stays null."""
 
@@ -71,6 +73,12 @@ class LaneRecord:
     as in a boot of fewer rounds than it needs."""
     memory_control_kb: "int | None"
     """The same in the control boot, whose modules have no coverage."""
+    files_lost: "int | None"
+    """How many valid counter files the full disk cost; None outside the ``full`` scenario, and
+    where its run stopped before its end."""
+    dumps_enoent: "int | None"
+    """How many dumps failed because their directory was being removed; None outside the
+    ``removed`` scenario, and where its run stopped before its end."""
     failure_summary: "str | None"
 
 

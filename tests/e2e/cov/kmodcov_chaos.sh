@@ -13,7 +13,8 @@
 #   begin <epoch> <actor> <operation>         right before it starts, where the order matters
 #   op <epoch> <actor> <operation> <start> <end> <result>
 #   unit <epoch> <n> <digest before> <digest after> <size after> <errno>   after a watched dump
-#   witness <epoch> <what> <start> <end>                         the fault, seen from outside
+#   witness <epoch> <what> <start> <end>                         the fault, seen from outside:
+#       `full` at both ends of a dump, or `full-before` when only its start is known
 #   kept <epoch> <consumer> <place>                              its files were moved away
 #   copied <epoch> <consumer> <place>                   the same, but its own were left there
 #   done <epochs> <checkpoints> | stopped <epoch> <why>
@@ -525,38 +526,15 @@ full_dump() {
     watched_dump
     after=$(free_blocks)
     now
-    [ "$before:$after" != 0:0 ] || echo "witness $E full $seen $NOW" >> "$EVENTS"
+    case $before:$after in
+        0:0) saw=full ;;
+        0:*) saw=full-before ;;
+        *) return 0 ;;
+    esac
+    echo "witness $E $saw $seen $NOW" >> "$EVENTS"
 }
 
 more_turn() { cat /dev/zero >> "$COV/filler" 2> /dev/null; }
-
-# a_file_was_lost: whether a dump of this epoch lost a valid file to the full disk. One dump
-# must show all of it: the disk was seen full around it, and a unit that had a whole file
-# failed for want of space and left a smaller one. A file is whole at the size it had when the
-# first recovery was set aside, whose counts the test decodes.
-a_file_was_lost() {
-    awk -v epoch="$E" '
-        $1 == "op" && $3 == "main" { lost = 0; from = $5; to = $6 }
-        $1 == "unit" {
-            now[$3] = $6
-            if ($7 == "-") size[$3 " " $5] = $6
-            else if ($7 == 28 && known && $6 != "-" && (($3 " " $4) in size)) {
-                if (size[$3 " " $4] == whole[$3] && $6 + 0 < whole[$3] + 0) lost = 1
-            }
-        }
-        $4 == "recovered" && ($1 == "copied" || $1 == "kept") && !known {
-            for (n in now) whole[n] = now[n]
-            known = 1
-        }
-        $1 == "witness" && $2 == epoch && $3 == "full" && lost {
-            if ($4 + 0 <= from + 0 && to + 0 <= $5 + 0) found = 1
-        }
-        END { exit !found }
-    ' "$EVENTS"
-}
-
-# In how many epochs a file was lost so far.
-LOST=0
 
 epoch_full() {
     small_disk 256k
@@ -568,30 +546,20 @@ epoch_full() {
     full_dump
     rm "$COV/filler"
     recovered copy recovered
-    # Valid files, and somebody who takes each block a dump gives back. That is a race, so
-    # it is run again and again until it has been lost twice.
-    [ "$LOST" -lt 2 ] || {
-        end_full
-        return
-    }
+    # Valid files on a disk that is full before the first rewrite, and two writers who take each
+    # block a dump gives back. A file is lost when one of them takes it just before the dump
+    # would. That is luck: the test counts the files lost, and owes none.
+    fill
     contend more_turn f1 f2
     turn=0
     while [ $turn -lt 20 ]; do
         turn=$((turn + 1))
         must main exercise-demo exercise_one $DEMO
         full_dump
-        [ "$dumped" = ok ] || ! a_file_was_lost || {
-            LOST=$((LOST + 1))
-            break
-        }
     done
     quiet
     rm "$COV/filler"
     recovered keep recovered-again
-    end_full
-}
-
-end_full() {
     settle
     umount "$COV" || die "unmounting the tmpfs"
 }

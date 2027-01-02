@@ -32,6 +32,8 @@ def _record(**over) -> LaneRecord:
         "slowest_round_s": 3.5,
         "memory_growth_kb": 12,
         "memory_control_kb": 8,
+        "files_lost": None,
+        "dumps_enoent": None,
         "failure_summary": None,
     }
     return LaneRecord(**{**fields, **over})
@@ -91,7 +93,7 @@ def test_rounds(case, bed, request):
     if case.boot == 5:
         pytest.skip("not today")
     assert case.boot != 4, "round 7 differs"
-    note(request.node, rounds_run=300)
+    note(request.node, rounds_run=300, files_lost=0, dumps_enoent=2)
 
 
 def test_of_no_lane():
@@ -135,4 +137,7 @@ def test_a_record_is_written_after_the_teardown_whatever_failed(pytester, monkey
     # What a test learned before it failed is kept; what it never reached is null.
     assert (found[4]["rounds_asked"], found[4]["rounds_run"]) == (300, None)
     assert found[2]["image_sha256"] is None
+    # None counted is a finding of its own, and not the same as not looked at.
+    assert (found[1]["files_lost"], found[1]["dumps_enoent"]) == (0, 2)
+    assert (found[4]["files_lost"], found[4]["dumps_enoent"]) == (None, None)
     assert found[1]["image_sha256"] == "ab" * 32
