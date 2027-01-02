@@ -34,19 +34,22 @@ if "STAND_IN_MASK" in os.environ:
     with open(os.environ["STAND_IN_MASK"], "w") as out:
         out.write(json.dumps(sorted(int(sig) for sig in blocked)))
 if "STAND_IN_TERM_HELD" in os.environ:
-    def held(*_):
-        with open(os.environ["STAND_IN_TERM_HELD"], "w") as out:
-            out.write("terming\\n")
-        with open(os.environ["STAND_IN_TERM_RELEASE"]) as release:
-            release.readline()
-        sys.exit(0)
-    signal.signal(signal.SIGTERM, held)
+    # Blocked before "started" and taken by sigwait, so one that comes early stays pending. A
+    # handler written in Python would lose one that comes just before pause().
+    signal.pthread_sigmask(signal.SIG_BLOCK, {{signal.SIGTERM}})
 if "STAND_IN_FIFO" in os.environ:
     with open(os.environ["STAND_IN_FIFO"], "w") as fifo:
         fifo.write("started\\n")
 if "STAND_IN_EXIT" in os.environ:
     sys.exit(int(os.environ["STAND_IN_EXIT"]))
 print(os.getpid(), flush=True)
+if "STAND_IN_TERM_HELD" in os.environ:
+    signal.sigwait({{signal.SIGTERM}})
+    with open(os.environ["STAND_IN_TERM_HELD"], "w") as out:
+        out.write("terming\\n")
+    with open(os.environ["STAND_IN_TERM_RELEASE"]) as release:
+        release.readline()
+    sys.exit(0)
 signal.pause()
 """
 
@@ -606,7 +609,7 @@ def test_a_second_sigterm_while_the_guest_is_being_stopped_does_not_cut_the_clea
     monkeypatch.setenv("STAND_IN_TERM_RELEASE", str(release))
     with subprocess.Popen(cli_command(env), stdout=subprocess.PIPE, text=True) as proc:
         try:
-            assert started() == "started\n", "the stand-in has its handler"
+            assert started() == "started\n", "the stand-in waits for its signal"
             proc.send_signal(signal.SIGTERM)
             with held.open() as reached:
                 assert reached.readline() == "terming\n"
