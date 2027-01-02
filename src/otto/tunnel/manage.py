@@ -677,19 +677,25 @@ async def _kill_tunnel_on(hosts: list[Any], *tunnel_ids: str) -> None:
 
     The kill settles as a remove's does (:func:`_kill_and_settle`), so the
     failed add returns only once its processes are gone; one still listed
-    past the settle is named in a warning, and never raises over the add's
-    own error.
+    past the settle is named in a warning, as is a host that did not answer,
+    and neither raises over the add's own error.
     """
-    observations, _unreachable = await _scan_hosts(hosts)
+    observations, unseen = await _scan_hosts(hosts)
     ids = set(tunnel_ids)
     by_host: dict[str, list[int]] = {}
     for origin, obs in observations:
         if obs.parsed.tunnel.id in ids:
             by_host.setdefault(origin, []).append(obs.pid)
-    _killed, _lost, survivors = await _kill_and_settle({h.id: h for h in hosts}, by_host, ids)
+    _killed, lost, survivors = await _kill_and_settle({h.id: h for h in hosts}, by_host, ids)
     if survivors:
         left = ", ".join(f"pid {pid} on {host}" for host, pid in survivors)
         logger.warning(f"otto tunnel: rollback of {', '.join(sorted(ids))} left {left}")
+    if silent := lost.union(unseen):
+        remove = ", ".join(f"'otto tunnel remove {tid}'" for tid in sorted(ids))
+        logger.warning(
+            f"otto tunnel: {', '.join(sorted(silent))} did not answer while otto undid the add, "
+            f"so a process may still run there; once it answers, run {remove}"
+        )
 
 
 async def _verify_chain(
@@ -965,8 +971,8 @@ _WOULD_LAUNCH_SHAPE = (
 from ``otto.link``, whose ``would`` lines are the exact command strings.
 
 A ``tc qdisc replace …`` line is 60 characters and copy-pastes. The tunnel
-equivalent is :func:`~otto.host.daemon.launch_command`'s output — a ~700
-character portability conditional carrying the sentinel twice — and it is
+equivalent is :func:`~otto.host.daemon.launch_command`'s output — several
+hundred characters of portability around the sentinel and the argv — and it is
 IDENTICAL in shape on all 2n lines. Printing it verbatim six times buries the
 part that differs (the host, the direction, the bind address, the two ports)
 and buries the ``not checked`` block under it entirely. So the wrapper is
@@ -1433,6 +1439,9 @@ async def _build(
     ports: Sequence[int],
 ) -> dict[str, AddedTunnel]:
     """Launch and verify *tunnels*, all on *resolved*; remove them all if any fails."""
+    # Not at module scope: that would load it for every CLI --help (import-budget guard).
+    from ..lifecycle import compensate, held_cancellation
+
     budget = await probe_port_budget(resolved)
     used = budget.used | set(ports)
     carriers: dict[str, tuple[int, int]] = {}
@@ -1463,11 +1472,18 @@ async def _build(
                 # below bounds the ack, not the send, so the command may have
                 # already reached the host even if we never see success.
                 launched = True
-                result = await exec_own(
-                    host,
-                    launch_command(sentinel, proc.argv),
-                    timeout=_TUNNEL_HOST_TIMEOUT,
-                    log=LogMode.QUIET,
+                # An interrupt waits for the line to end: until then it can still
+                # start the process, which the rollback's scan would miss. The
+                # expire timer's launch is shielded in the same way; its step also
+                # confirms the timer, so the two share no more than `compensate`.
+                result = await compensate(
+                    exec_own(
+                        host,
+                        launch_command(sentinel, proc.argv),
+                        timeout=_TUNNEL_HOST_TIMEOUT,
+                        log=LogMode.QUIET,
+                    ),
+                    what=f"tunnel {tunnel.id} launch on {host.id}",
                 )
                 if result.timed_out:
                     _raise_launch_timeout(resolved, proc)
@@ -1501,12 +1517,6 @@ async def _build(
             # teardown deadline) before the cancellation continues
             # (chaos spec: shielded compensating actions). The caught
             # cancellation is held, so a failing reap cannot replace it.
-            # Imported here, not at module scope: otto.lifecycle is only
-            # needed once a compensating action actually runs, and a
-            # top-level import drags it onto every CLI --help path
-            # (import-budget guard).
-            from ..lifecycle import compensate, held_cancellation
-
             ids = [t.id for t in tunnels]
             await compensate(
                 _kill_tunnel_on([r.host for r in resolved], *ids),

@@ -31,7 +31,7 @@ from typing import Any
 import pytest
 
 from otto.host import daemon
-from otto.host.daemon import short_launch_command
+from otto.host.daemon import launch_command
 from otto.host.factory import create_host_from_dict
 from otto.host.host import exec_own
 from otto.labs.loader import Lab
@@ -683,11 +683,11 @@ async def test_an_expire_timer_clears_its_own_impairment(
     old, new = _WAYS[way]
 
     def launch_line(sentinel: str, argv: list[str]) -> str:
-        line = short_launch_command(sentinel, argv)
+        line = launch_command(sentinel, argv)
         assert line.count(old) == 1, line
         return line.replace(old, new)
 
-    monkeypatch.setattr(manage, "short_launch_command", launch_line)
+    monkeypatch.setattr(manage, "launch_command", launch_line)
     async with contextlib.AsyncExitStack() as stack:
         lab, guest = await stack.enter_async_context(_data_link())
         if way == "systemd-run":

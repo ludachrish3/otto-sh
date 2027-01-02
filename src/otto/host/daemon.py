@@ -63,13 +63,15 @@ def launch_command(sentinel: str, argv: list[str]) -> str:
     the base image even though nothing runs an actual systemd/dbus user
     session inside the container, so invoking it fails fast with "Failed to
     create bus connection: Connection refused" rather than being absent. So
-    the line asks nothing first: it runs the real invocation, and ``||`` takes
-    any failure of it — missing binary or a present-but-unusable one — to the
-    ``setsid`` branch. The
+    being on ``PATH`` only decides about the linger: the line runs the real
+    invocation in any case, and ``||`` takes any failure of it — missing
+    binary or a present-but-unusable one — to the ``setsid`` branch. The
     real invocation is additionally bounded by ``_SYSTEMD_RUN_PROBE_TIMEOUT``
     so a hang-shaped breakage (not just a fast-failing one) still folds through.
 
-    The whole script is wrapped in an outer
+    The script takes the sentinel and *argv* as its own parameters, so that
+    they stand in the line once: the terminal it is typed on takes only so
+    much, and an expire timer's argv is long. It is wrapped in an outer
     ``bash -c '<body>'`` so the returned string is one opaque, quoted word —
     safe for a caller to compose into a larger command by naive textual
     prefixing (found via live-bed e2e: ``otto.host.privilege.PosixPrivilege
@@ -88,25 +90,6 @@ def launch_command(sentinel: str, argv: list[str]) -> str:
     (``systemd-run --user --collect`` or the backgrounded ``setsid`` subshell)
     and exits; the final ``exec -a``'d process is unaffected either way).
     """
-    return bash_script(_launch_body(bash_script(_TAG_SCRIPT, sentinel, *argv)))
-
-
-def short_launch_command(sentinel: str, argv: list[str]) -> str:
-    """Return the line that launches what :func:`launch_command` launches, with *argv* in it once.
-
-    For an argv that is long, or full of quotes: the terminal a line is typed
-    on takes only so much of it. The wrapper gets the sentinel and the argv as
-    its own parameters, and hands them to whichever way of launching it takes.
-    """
-    return bash_script(_launch_body(f'{bash_script(_TAG_SCRIPT)} _ "$@"'), sentinel, *argv)
-
-
-_TAG_SCRIPT = 'exec -a "$1" "${@:2}"'
-"""Becomes the program ``$2``, with ``$1`` as the name it has in the process list."""
-
-
-def _launch_body(tagged: str) -> str:
-    """Return the bash script that runs *tagged* so that it outlives the login session."""
     # Linger is what lets the daemon outlive the LOGIN SESSIONS on the host:
     # without it, systemd stops the user manager — collecting its transient
     # units, i.e. this daemon — the moment the user's last session ends, so a
@@ -116,17 +99,21 @@ def _launch_body(tagged: str) -> str:
     # deliberately best-effort: where it is denied the launch still proceeds,
     # degraded to session-bound lifetime. It persists on the host by design —
     # that is the fix — and is a no-op when already enabled.
-    systemd = user_unit_command(tagged)
+    linger = "command -v systemd-run && loginctl enable-linger"
+    systemd = user_unit_command('"$@"')
     # The fallback daemon would otherwise inherit the session mark of a shell
     # without a terminal, and a later timed-out command on that session would
     # stop it with everything else the session started. ``systemd-run`` needs
     # no such step: the user manager starts the unit with its own environment.
-    setsid = detached_command(tagged)
+    setsid = detached_command('"$@"')
     # After a Ctrl-C the script must end, not go on to its fallback: bash goes on when
     # the `timeout` it waited for caught the signal and exited with a status. A hang-up
     # needs no trap: it ends bash itself.
-    return (
-        f"trap exit INT; {{ loginctl enable-linger; {systemd}; }} >/dev/null 2>&1 || ( {setsid} )"
+    return bash_script(
+        """trap exit INT; set -- bash -c 'exec -a "$1" "${@:2}"' _ "$@"; """
+        f"{{ {linger}; {systemd}; }} >/dev/null 2>&1 || ( {setsid} )",
+        sentinel,
+        *argv,
     )
 
 

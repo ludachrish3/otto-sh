@@ -7,7 +7,7 @@ such a test arms this timer FIRST, through its own root shell: a detached
 process on the host that deletes the interface's root qdisc, or what otto put
 on its receiving side, after a delay, whatever otto does. It looks first, and
 deletes only what is otto's: anything else there is somebody's, and is no
-danger that the test brought. It is started with :func:`otto.host.daemon.short_launch_command`,
+danger that the test brought. It is started with :func:`otto.host.daemon.launch_command`,
 so it survives the test's session. The test cancels it once the interface is
 repaired.
 
@@ -27,7 +27,7 @@ import logging
 from collections.abc import AsyncIterator, Awaitable, Callable
 from typing import Any
 
-from otto.host.daemon import short_launch_command
+from otto.host.daemon import launch_command
 from otto.host.host import exec_own
 from otto.lifecycle import compensate, held_cancellation
 from otto.link.commands import timer_argv, whole_clear_script
@@ -99,7 +99,7 @@ def _arm_command(netdev: str, delay_s: int, *, device: str | None = None) -> str
     else:
         clear = whole_clear_script(NetEmImpairer(), device, source=netdev, any_root=True)
         hook = INGRESS
-    return short_launch_command(_sentinel(netdev, hook), timer_argv(clear, delay_s))
+    return launch_command(_sentinel(netdev, hook), timer_argv(clear, delay_s))
 
 
 async def _is_there(host: Any, netdev: str, hook: str) -> bool:
