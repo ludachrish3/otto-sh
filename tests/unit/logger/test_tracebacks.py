@@ -1,16 +1,17 @@
-"""Tracebacks in otto's sinks: a Rich traceback with locals, verbatim, once per file.
+"""Tracebacks in otto's sinks: a traceback with locals, verbatim, once per file.
 
-Every assertion reads the real ``console.log`` / ``verbose.log`` an
+The file tests read the real ``console.log`` / ``verbose.log`` an
 :func:`otto.logger.install` fan-out wrote, after :func:`management.reset`
 drained the listener -- the same queue, listener and formatters the CLI uses.
 
 The marker value lives in a module constant, never on a source line near a
-raise: Rich prints three lines of code around every frame, so a value spelled
+raise: a traceback prints three lines of code either side of every frame, so a value spelled
 on such a line would be found in the CODE context and prove nothing about the
 LOCALS panel.
 """
 
 import builtins
+import copy
 import logging
 import pickle
 import re
@@ -60,7 +61,7 @@ def _log_files(out: Path) -> dict[str, str]:
     return {name: (out / name).read_text() for name in ("console.log", "verbose.log")}
 
 
-def test_a_logged_exception_writes_a_rich_traceback_with_locals_to_both_files(tmp_path):
+def test_a_logged_exception_writes_a_traceback_with_locals_to_both_files(tmp_path):
     out = tmp_path / "out"
     install(log_level="INFO", output_dir=out)
 
@@ -459,6 +460,281 @@ def test_a_command_failure_keeps_its_colour_with_rich_log_files(tmp_path):
     for name, text in _log_files(out).items():
         assert "\x1b[" in text, f"{name} lost its colour under rich log files"
         assert "error: the command failed" in text, name
+
+
+# -- A plain log file's traceback: what it costs and what it shows --------------
+
+_PREFIX = re.compile(r"^\S+ \S+ \[\w+ *\] ")
+
+
+def _bodies(files: dict[str, str]) -> dict[str, str]:
+    """Each file's text without the timestamp and level prefix on every line."""
+    return {
+        name: "\n".join(_PREFIX.sub("", line) for line in text.splitlines())
+        for name, text in files.items()
+    }
+
+
+def _caught_any(fn, *args: object) -> BaseException:
+    try:
+        fn(*args)
+    except Exception as exc:  # noqa: BLE001 — the helper returns whatever the call raised
+        return exc
+    raise AssertionError("unreachable: the helper always raises")
+
+
+def _explode_from(marker_local: object) -> None:
+    try:
+        _explode(marker_local)
+    except ValueError as exc:
+        raise RuntimeError("the wrapping failure") from exc
+
+
+def _recurse(depth: int, marker_local: object) -> None:
+    if depth:
+        _recurse(depth - 1, marker_local)
+    raise ValueError("the deep failure")
+
+
+def test_a_plain_log_file_never_highlights_the_source(tmp_path, monkeypatch):
+    """A plain file's traceback reads its source lines; it never runs a lexer over them.
+
+    Rich's traceback highlights each frame's file with Pygments from its
+    first line to the frame's: seconds of CPU after a failed host verb, whose
+    frames sit thousands of lines deep in otto's long modules, for a colour a
+    plain file throws away. A command failure reaches the files alone, so
+    no console traceback is in the count.
+    """
+    from rich.syntax import Syntax
+
+    highlighted: list[object] = []
+    highlight = Syntax.highlight
+
+    def counting(self, *args, **kwargs):
+        highlighted.append(self)
+        return highlight(self, *args, **kwargs)
+
+    monkeypatch.setattr(Syntax, "highlight", counting)
+    out = tmp_path / "out"
+    install(log_level="INFO", output_dir=out)
+
+    management.record_command_failure(_caught(), "error: the command failed")
+
+    for name, text in _log_files(out).items():
+        assert re.search(r"marker_local\s*=\s*'distinctive local value'", text), name
+    assert highlighted == [], (
+        f"a plain log file ran the syntax highlighter {len(highlighted)} times"
+    )
+
+
+@pytest.mark.parametrize("rich", [False, True], ids=["plain", "rich"])
+def test_both_files_write_one_rendering_of_a_traceback(tmp_path, monkeypatch, rich):
+    """``console.log`` and ``verbose.log`` format one record; its traceback is rendered once."""
+    renderer = "_render_rich_trace" if rich else "render_plain_trace"
+    render = getattr(formatters, renderer)
+    renders: list[object] = []
+
+    def counting(trace):
+        renders.append(trace)
+        return render(trace)
+
+    monkeypatch.setattr(formatters, renderer, counting)
+    out = tmp_path / "out"
+    install(log_level="INFO", output_dir=out)
+    for handler in (management._state.console_log_handler, management._state.verbose_handler):
+        assert handler is not None
+        assert isinstance(handler.formatter, formatters.RichFormatter)
+        handler.formatter.rich = rich
+
+    management.record_command_failure(_caught(), "error: the command failed")
+
+    files = _log_files(out)
+    assert len(renders) == 1, f"the traceback was rendered {len(renders)} times"
+    for name, text in files.items():
+        assert "the logged failure" in text, name
+
+
+def test_recapturing_a_copy_without_locals_discards_the_first_rendering():
+    exc = _caught()
+    record = logging.LogRecord(
+        "acme.product", logging.ERROR, __file__, 0, "one", None, (type(exc), exc, exc.__traceback__)
+    )
+    formatters.capture_exception(record)
+    first = formatters.render_traceback(record, color=False)
+    assert _MARKER in first
+
+    other = copy.copy(record)
+    second = _caught(_explode_with_brackets)
+    other.exc_info = (type(second), second, second.__traceback__)
+    setattr(other, formatters.NO_LOCALS_ATTR, True)
+    formatters.capture_exception(other)
+
+    text = formatters.render_traceback(other, color=False)
+    assert _MARKER not in text
+    assert "ValueError: bad [red]input[/red] here" in text
+    assert formatters.render_traceback(record, color=False) == first
+
+
+def test_an_adapters_shared_extra_cannot_supply_the_traceback_cache(tmp_path):
+    out = tmp_path / "out"
+    install(log_level="INFO", output_dir=out)
+    shared = {}
+    log = logging.LoggerAdapter(
+        logging.getLogger("acme.product"), {formatters.RENDERED_ATTR: shared}
+    )
+    log.error("one", exc_info=ValueError("first"))
+    assert management.drain_log_queue()
+    log.error("two", exc_info=ValueError("second"))
+
+    for name, text in _log_files(out).items():
+        assert text.count("ValueError: first") == 1, name
+        assert text.count("ValueError: second") == 1, name
+    assert shared == {}
+
+
+def test_a_filter_replacing_the_trace_between_files_gets_a_fresh_rendering(tmp_path):
+    from rich.traceback import Traceback
+
+    out = tmp_path / "out"
+    install(log_level="INFO", output_dir=out)
+    replacement = Traceback.extract(ValueError, ValueError("second"), None)
+
+    def replace_trace(record):
+        setattr(record, formatters.TRACE_ATTR, replacement)
+        return True
+
+    handler = management._state.verbose_handler
+    assert handler is not None
+    handler.addFilter(replace_trace)
+    logging.getLogger("acme.product").error("one", exc_info=ValueError("first"))
+
+    files = _log_files(out)
+    assert "ValueError: first" in files["console.log"]
+    assert "ValueError: second" in files["verbose.log"]
+    assert "ValueError: first" not in files["verbose.log"]
+
+
+def test_a_plain_log_file_shows_each_frames_source_and_locals_and_the_chain(tmp_path):
+    """The plain layout keeps what Rich's showed: each frame's source and locals, and the chain."""
+    out = tmp_path / "out"
+    install(log_level="INFO", output_dir=out)
+
+    management.record_command_failure(_caught_any(_explode_from, _MARKER), "error: it failed")
+
+    for name, body in _bodies(_log_files(out)).items():
+        cause = "The above exception was the direct cause of the following exception:"
+        assert (
+            body.index("ValueError: the logged failure")
+            < body.index(cause)
+            < body.index("RuntimeError: the wrapping failure")
+        ), f"{name}: the chain is out of order:\n{body}"
+        assert body.count("Traceback (most recent call last)") == 2, name
+        # The frame's own line is marked, among the lines around it.
+        assert re.search(
+            r'^  ❱ +\d+ │ +raise ValueError\("the logged failure"\)$', body, re.MULTILINE
+        ), f"{name}: the raising line is not marked:\n{body}"
+        assert re.search(
+            r"^    +\d+ │ def _explode\(marker_local: object\) -> None:$", body, re.MULTILINE
+        ), f"{name}: the lines around the frame are missing:\n{body}"
+        assert re.search(
+            r"^ +locals:\n +marker_local = 'distinctive local value'$", body, re.MULTILINE
+        ), f"{name}: the frame's locals are missing:\n{body}"
+        assert "\x1b" not in body, name
+
+
+def test_a_plain_log_file_elides_the_middle_of_a_deep_stack(tmp_path):
+    """Past ``TRACEBACK_MAX_FRAMES`` the middle frames are counted, not written, as Rich does."""
+    out = tmp_path / "out"
+    install(log_level="INFO", output_dir=out)
+
+    # One frame of _caught_any, then 121 of _recurse.
+    management.record_command_failure(_caught_any(_recurse, 120, _MARKER), "error: too deep")
+
+    hidden = 122 - formatters.TRACEBACK_MAX_FRAMES
+    for name, body in _bodies(_log_files(out)).items():
+        assert f"... {hidden} frames hidden ..." in body, f"{name}:\n{body}"
+        assert body.count(" in _recurse\n") == formatters.TRACEBACK_MAX_FRAMES - 1, name
+        assert "ValueError: the deep failure" in body, name
+
+
+def test_rich_exposes_the_syntax_error_fields_used_by_the_plain_renderer():
+    """Check the private syntax detail fields before the fallback can hide a change."""
+    from rich.traceback import Traceback
+
+    with pytest.raises(SyntaxError) as caught:
+        compile("if True:\n    x = 1 + * 2\n", "example.py", "exec")
+    exc = caught.value
+    syntax = Traceback.extract(type(exc), exc, None).stacks[0].syntax_error
+    assert syntax is not None
+    assert syntax.filename == exc.filename
+    assert syntax.lineno == exc.lineno
+    assert syntax.line == exc.text
+    assert syntax.offset == exc.offset
+    assert syntax.msg == exc.msg
+
+
+@pytest.mark.parametrize(
+    ("source", "column"),
+    [
+        ("if True:\n\tvalue = 1 + * 2\n", 20),
+        ("变量 = 1 + * 2\n", 15),
+        ("界字\t= 1 + * 2\n", 22),
+    ],
+    ids=["tab", "wide", "wide-before-tab"],
+)
+def test_a_plain_syntax_error_marks_the_offending_display_column(tmp_path, source, column):
+    from rich.cells import cell_len
+
+    out = tmp_path / "out"
+    install(log_level="INFO", output_dir=out)
+    exc = _caught_any(compile, source, "example.py", "exec")
+    management.record_command_failure(exc, "error: bad source")
+
+    for name, body in _bodies(_log_files(out)).items():
+        lines = body.splitlines()
+        index = next(i for i, line in enumerate(lines) if line.strip() == "▲")
+        code, marker = lines[index - 1], lines[index]
+        assert marker == " " * column + "▲", name
+        assert "\t" not in code, name
+        assert cell_len(code[: code.index("*")]) == column, name
+
+
+def test_a_plain_log_file_shows_a_syntax_errors_line_and_offset(tmp_path):
+    out = tmp_path / "out"
+    install(log_level="INFO", output_dir=out)
+
+    management.record_command_failure(
+        _caught_any(compile, "x = (1 +\n", "<acme>", "exec"), "error: bad source"
+    )
+
+    for name, body in _bodies(_log_files(out)).items():
+        assert re.search(r"^    x = \(1 \+\n +▲$", body, re.MULTILINE), f"{name}:\n{body}"
+        assert re.search(r"^SyntaxError: ", body, re.MULTILINE), f"{name}:\n{body}"
+
+
+@pytest.mark.skipif(
+    sys.version_info < (3, 11), reason="add_note and ExceptionGroup are new in 3.11"
+)
+def test_a_plain_log_file_shows_notes_and_each_group_member(tmp_path):
+    out = tmp_path / "out"
+    install(log_level="INFO", output_dir=out)
+
+    member = _caught()
+    member.add_note("a note on the member")  # ty: ignore[unresolved-attribute]
+    group = _caught_any(_raise_as_group, member)
+
+    management.record_command_failure(group, "error: the group failed")
+
+    for name, body in _bodies(_log_files(out)).items():
+        assert "the task group failed (1 sub-exception)" in body, f"{name}:\n{body}"
+        assert "\nSub-exception #1:\n" in body, f"{name}:\n{body}"
+        assert re.search(r"^    ValueError: the logged failure$", body, re.MULTILINE), (
+            f"{name}:\n{body}"
+        )
+        assert re.search(r"^    \[NOTE\] a note on the member$", body, re.MULTILINE), (
+            f"{name}:\n{body}"
+        )
+        assert re.search(r"^ +marker_local = 'distinctive local value'$", body, re.MULTILINE), name
 
 
 # -- Bounds on what a traceback writes ------------------------------------------

@@ -47,6 +47,9 @@ it checks for a dumb terminal, which would otherwise render 80 wide under
 TRACEBACK_MAX_FRAMES = 100
 """Frames a log file's traceback shows before it elides the middle."""
 
+TRACEBACK_EXTRA_LINES = 3
+"""Source lines a log file's traceback shows either side of each frame's line (Rich's default)."""
+
 CONSOLE_TRACEBACK_MAX_FRAMES = 20
 """Frames the console's traceback shows before it elides the middle."""
 
@@ -75,6 +78,9 @@ Stamped on the exception the first time it is captured and copied onto every
 record that carries it, so a file can tell "this exception again" from "a
 different one" without the record keeping the exception alive."""
 
+RENDERED_ATTR = "otto_rendered_traceback"
+"""The record attribute holding the current trace's renderings, one per colour mode."""
+
 NO_LOCALS_ATTR = "otto_no_locals"
 """Record attribute a logger filter sets to keep the exception's locals out of every sink.
 
@@ -102,8 +108,8 @@ def _file_console(rich: bool) -> Console:
     ``COLUMNS``, ``TERM=dumb`` or ``NO_COLOR``. A string or markup record
     prints ``soft_wrap=True`` and is one line; a renderable (a ``Table``)
     renders at the file width. The one constructor for every log-file
-    console: :func:`render_traceback` and :func:`_capture_console` both build
-    theirs here.
+    console: ``_render_rich_trace`` and :func:`_capture_console` both
+    build theirs here.
     """
     return Console(
         file=io.StringIO(),
@@ -133,6 +139,20 @@ def _capture_console(rich: bool) -> Console:
 def format_log_time(dt: datetime) -> Text:
     """Format a datetime as a bracketed ``[ YYYY-MM-DD HH:MM:SS.mmm ]`` Rich Text."""
     return Text(f"[ {dt.strftime('%Y-%m-%d %H:%M:%S')}.{dt.microsecond // 1000:03d} ]")
+
+
+class _TracebackCache:
+    """Renderings of one captured trace, shared by the record's file sinks."""
+
+    def __init__(self, trace: Any) -> None:
+        self.trace = trace
+        self.text: dict[bool, str] = {}
+
+
+def _reset_traceback_cache(record: LogRecord, trace: Any) -> _TracebackCache:
+    cache = _TracebackCache(trace)
+    setattr(record, RENDERED_ATTR, cache)
+    return cache
 
 
 def capture_exception(record: LogRecord) -> None:
@@ -179,6 +199,9 @@ def capture_exception(record: LogRecord) -> None:
     except Exception:  # noqa: BLE001 — exc_text above stands in for a trace Rich could not take
         trace = None
     setattr(record, TRACE_ATTR, trace)
+    # A shallow copy can carry an earlier capture's locals, or a logger
+    # adapter's extra can supply a dictionary shared by unrelated records.
+    _reset_traceback_cache(record, trace)
 
 
 _STOP_CHAIN = BaseException("otto: stop Rich following the exception chain")
@@ -288,12 +311,13 @@ def _extract_stack(
 def suppressed_traceback_packages() -> list[str]:
     """Directories whose frames a traceback shows by file and line only, without code or locals.
 
-    The one list every Rich traceback otto renders passes as ``suppress=``:
-    the log files (:func:`render_traceback`), the console log handler, and
-    the CLI's crash (:func:`print_crash_traceback`). Traceback locals stay
-    on everywhere, and otto keeps a password a ``SecretStr`` in its own
-    frames (:mod:`otto.host.secret_wire`), so what is left to hide is the
-    frames of the libraries that receive the raw value:
+    The one list of hidden frames for every traceback otto renders: the log
+    files (:func:`render_traceback`, plain or Rich), the console log handler
+    and the CLI's crash (:func:`print_crash_traceback`), the last two as
+    Rich's ``suppress=``. Traceback locals stay on everywhere, and otto
+    keeps a password a ``SecretStr`` in its own frames
+    (:mod:`otto.host.secret_wire`), so what is left to hide is the frames of
+    the libraries that receive the raw value:
 
     - ``typer`` and ``click``: the command line's own machinery, suppressed
       as Typer's own excepthook does (Typer vendors its click under its own
@@ -396,32 +420,50 @@ class _SuppressedPackages:
 def render_traceback(record: LogRecord, *, color: bool) -> str:
     """Render the exception :func:`capture_exception` took off *record*, for a log file.
 
-    The one renderer for an exception in a file sink. It prints the Rich
-    traceback as a renderable, never as markup, so a ``[bold]`` in a source
-    line or a local's value comes out as written. The width is
-    :data:`LOG_FILE_WIDTH` whatever the terminal is; *color* keeps
-    Rich's ANSI styling, otherwise the text is plain. Frames inside the
-    packages :func:`suppressed_traceback_packages` names are shown by
-    location only.
+    The one renderer for an exception in a file sink, in two forms: with
+    *color* (``--rich-log-file``) it is Rich's traceback with its ANSI
+    styling (``_render_rich_trace``); without, it is plain text
+    (:func:`render_plain_trace`), which shows the same frames, source lines,
+    locals and chain without Rich's panels or its syntax highlighting. Both
+    show the frames inside the packages :func:`suppressed_traceback_packages`
+    names by location only, and neither is ever read as markup.
+
+    A record is rendered once per form, whatever number of sinks write it:
+    ``console.log`` and ``verbose.log`` format the one record the listener
+    hands them, and the second takes the text the first rendered (kept on the
+    record under :data:`RENDERED_ATTR`).
 
     Returns the record's plain ``exc_text`` when there is no trace to render,
-    and ``""`` when the record carries no exception. Raises if Rich fails, so
-    the caller can fall back to that same plain text.
-
-    The console is built per call by ``_file_console``, the constructor the
-    message renderer's capture console shares, so the two cannot drift.
+    and ``""`` when the record carries no exception. Raises if rendering
+    fails, so the caller can fall back to that same plain text.
     """
     trace = getattr(record, TRACE_ATTR, None)
     if trace is None:
         return record.exc_text or ""
+    cache = getattr(record, RENDERED_ATTR, None)
+    # A handler filter may have replaced the trace since the first sink.
+    if not isinstance(cache, _TracebackCache) or cache.trace is not trace:
+        cache = _reset_traceback_cache(record, trace)
+    if color not in cache.text:
+        cache.text[color] = _render_rich_trace(trace) if color else render_plain_trace(trace)
+    return cache.text[color]
+
+
+def _render_rich_trace(trace: Any) -> str:
+    """Render *trace* as Rich's traceback with ANSI colour, for a ``--rich-log-file`` file.
+
+    The console is built per call by ``_file_console``, the constructor the
+    message renderer's capture console shares, so the two cannot drift.
+    """
     from rich.traceback import Traceback
 
-    console = _file_console(color)
+    console = _file_console(True)
     console.print(
         Traceback(
             trace,
             width=LOG_FILE_WIDTH,
             code_width=None,
+            extra_lines=TRACEBACK_EXTRA_LINES,
             show_locals=True,
             locals_max_length=LOCALS_MAX_LENGTH,
             locals_max_string=LOCALS_MAX_STRING,
@@ -432,6 +474,139 @@ def render_traceback(record: LogRecord, *, color: bool) -> str:
     )
     file = console.file
     return file.getvalue() if isinstance(file, io.StringIO) else ""
+
+
+_CAUSE = "The above exception was the direct cause of the following exception:"
+_CONTEXT = "During handling of the above exception, another exception occurred:"
+
+
+def render_plain_trace(trace: Any) -> str:
+    """Render a Rich ``Trace`` as plain text, for a log file without colour.
+
+    What Rich's traceback shows, laid out as lines of text: per exception of
+    the chain (oldest first, joined by Python's own sentences), the
+    ``Traceback (most recent call last)`` heading, each frame's
+    ``path:line in name``, the :data:`TRACEBACK_EXTRA_LINES` source lines
+    either side of the frame's line (marked ``❱``) and its locals one per
+    line, sorted as Rich sorts them; then ``Type: message``, the
+    exception's notes and an exception group's members, indented. The frames
+    of :func:`suppressed_traceback_packages` show their location only, and
+    past :data:`TRACEBACK_MAX_FRAMES` the middle frames are elided, as in
+    Rich's.
+
+    It reads the source with :mod:`linecache` and never lexes it: Rich's
+    traceback runs Pygments over each frame's file from its first line to
+    the frame's, seconds for a deep stack in otto's long modules, for a
+    colour a plain file throws away. A line is never folded or cropped to
+    :data:`LOG_FILE_WIDTH`; a local's value is laid out to fit it, by Rich's
+    :func:`~rich.pretty.pretty_repr` over the bounded value the trace holds.
+    """
+    suppress = suppressed_traceback_packages()
+    return "\n".join(_plain_trace_lines(trace, suppress)) + "\n"
+
+
+def _plain_trace_lines(trace: Any, suppress: list[str]) -> list[str]:
+    stacks = list(reversed(trace.stacks))
+    lines: list[str] = []
+    for index, stack in enumerate(stacks):
+        lines += _plain_stack_lines(stack, suppress)
+        if index < len(stacks) - 1:
+            lines += ["", _CAUSE if stack.is_cause else _CONTEXT, ""]
+    return lines
+
+
+def _plain_stack_lines(stack: Any, suppress: list[str]) -> list[str]:
+    lines: list[str] = []
+    if stack.frames:
+        lines.append("Traceback (most recent call last)")
+        lines += _plain_frame_lines(stack.frames, suppress)
+    syntax_error = stack.syntax_error
+    if syntax_error is not None:
+        if syntax_error.filename != "<stdin>":
+            lines.append(f"  {syntax_error.filename}:{syntax_error.lineno}")
+        source = syntax_error.line.rstrip()
+        offset = max(0, min(syntax_error.offset - 1, len(source)))
+        # Python counts characters. Expand tabs from the same indented
+        # column on both lines, then count the cells before the error.
+        column = _syntax_line(source[:offset]).cell_len
+        lines += [_syntax_line(source).plain, " " * column + "▲"]
+        lines.append(f"{stack.exc_type}: {syntax_error.msg}")
+    elif stack.exc_value:
+        lines.append(f"{stack.exc_type}: {stack.exc_value}")
+    else:
+        lines.append(stack.exc_type)
+    lines += [f"[NOTE] {note}" for note in stack.notes]
+    if stack.is_group:
+        for number, member in enumerate(stack.exceptions, 1):
+            lines += ["", f"Sub-exception #{number}:"]
+            member_text = "\n".join(_plain_trace_lines(member, suppress))
+            lines += [f"    {line}" if line else line for line in member_text.split("\n")]
+    return lines
+
+
+def _syntax_line(source: str) -> Text:
+    """Lay out a syntax error's source or its prefix at the same tab stops."""
+    line = Text(f"    {source}")
+    line.expand_tabs()
+    return line
+
+
+def _plain_frame_lines(frames: list[Any], suppress: list[str]) -> list[str]:
+    hidden = range(TRACEBACK_MAX_FRAMES // 2, len(frames) - TRACEBACK_MAX_FRAMES // 2)
+    lines: list[str] = []
+    for index, frame in enumerate(frames):
+        if index in hidden:
+            if index == hidden.start:
+                lines += ["", f"  ... {len(hidden)} frames hidden ..."]
+            continue
+        if index:
+            lines.append("")
+        lines.append(f"  {frame.filename}:{frame.lineno} in {frame.name}")
+        if any(frame.filename.startswith(path) for path in suppress):
+            continue
+        lines += _plain_source_lines(frame.filename, frame.lineno)
+        lines += _plain_locals_lines(frame.locals)
+    return lines
+
+
+def _plain_source_lines(filename: str, lineno: int) -> list[str]:
+    import linecache
+
+    code = linecache.getlines(filename)
+    first = max(1, lineno - TRACEBACK_EXTRA_LINES)
+    last = min(len(code), lineno + TRACEBACK_EXTRA_LINES)
+    width = len(str(last))
+    return [
+        f"  {'❱' if number == lineno else ' '} {number:>{width}} │ {code[number - 1].rstrip()}"
+        for number in range(first, last + 1)
+    ]
+
+
+_LOCALS_INDENT = "      "
+
+
+def _plain_locals_lines(scope: "dict[str, Any] | None") -> list[str]:
+    if not scope:
+        return []
+    from rich.pretty import pretty_repr
+
+    # Rich's own order for a locals panel: dunder names first, then by name.
+    items = sorted(scope.items(), key=lambda item: (not item[0].startswith("__"), item[0].lower()))
+    key_width = max(len(key) for key, _ in items)
+    hang = _LOCALS_INDENT + " " * (key_width + 3)
+    lines = ["    locals:"]
+    for key, value in items:
+        text = pretty_repr(
+            value,
+            max_width=max(40, LOG_FILE_WIDTH - len(hang)),
+            max_length=LOCALS_MAX_LENGTH,
+            max_string=LOCALS_MAX_STRING,
+            max_depth=LOCALS_MAX_DEPTH,
+        )
+        first, *rest = text.split("\n")
+        lines.append(f"{_LOCALS_INDENT}{key:>{key_width}} = {first}")
+        lines += [f"{hang}{line}" for line in rest]
+    return lines
 
 
 def _segments(line: str) -> list[str]:
