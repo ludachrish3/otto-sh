@@ -2,9 +2,9 @@
 
 The records say what ran, on which image, and how it ended. They are the lanes' own: they
 go to :func:`records_dir` under ``reports/kmodcov-nightly/`` and the compatibility matrix
-never reads them. A record's file name holds the lane, the test, the guest, the scenario
-and the boot, so two boots of one guest keep two records, and writing one never removes
-another's.
+never reads them. A record's file name holds the lane, the test, the guest, the compiler asked
+for, the scenario or the boot's workload, and the boot, so two boots of one guest keep two
+records, and writing one never removes another's.
 
 A lane test tells what it learns through :func:`note`; the report hook in this directory's
 ``conftest.py`` writes the record after the teardown, whatever the outcome.
@@ -34,13 +34,17 @@ _FACTS = pytest.StashKey["dict[str, object]"]()
 LEARNED = (
     "rounds_asked",
     "rounds_run",
+    "compiler",
+    "route",
     "accelerator",
     "host_arch",
+    "processor",
     "image_sha256",
     "kernel_release",
     "slowest_round_s",
     "memory_growth_kb",
     "memory_control_kb",
+    "memory_judged",
     "files_lost",
     "dumps_enoent",
 )
@@ -56,15 +60,27 @@ class LaneRecord:
     guest: str
     scenario: "str | None"
     """The chaos scenario; None in the stability lane."""
+    workload: "str | None"
+    """What the stability lane's boot was for (``Workload`` in ``_kmodcov_lanes.py``); None in the
+    chaos lane."""
     boot: int
+    compiler_asked: str
+    """The compiler the run chose, by its name in ``ROUTES``."""
     outcome: str
     """``passed``, ``failed`` or ``skipped``, over setup, call and teardown together."""
     rounds_asked: "int | None"
     rounds_run: "int | None"
+    compiler: "str | None"
+    """The compiler and version the built modules name themselves, as ``clang 21.1.8``."""
+    route: "str | None"
+    """How they were built: ``kbuild`` or ``nokbuild``."""
     accelerator: "str | None"
     """How QEMU ran the guest: ``kvm`` or ``tcg``."""
     host_arch: "str | None"
     """The architecture of the machine that ran QEMU, not of the one that ran the test."""
+    processor: "str | None"
+    """That machine's processor model: times from two models do not compare. None where the
+    machine does not name it."""
     image_sha256: "str | None"
     kernel_release: "str | None"
     slowest_round_s: "float | None"
@@ -73,6 +89,9 @@ class LaneRecord:
     as in a boot of fewer rounds than it needs."""
     memory_control_kb: "int | None"
     """The same in the control boot, whose modules have no coverage."""
+    memory_judged: "bool | None"
+    """Whether the difference was held against the guest's limit. False for a boot too short for
+    that, or of a guest whose memory is judged in another boot; None in the chaos lane."""
     files_lost: "int | None"
     """How many valid counter files the full disk cost; None outside the ``full`` scenario, and
     where its run stopped before its end."""
@@ -92,10 +111,11 @@ def _slug(*parts: object) -> str:
 
 
 def record_filename(record: LaneRecord) -> str:
-    """Return the record's own file name: the lane, the test, the guest, the scenario, the boot."""
+    """Return the record's own file name, made of all that tells one test of a run from another."""
     test = record.nodeid.split("[", 1)[0].rsplit("::", 1)[-1]
-    scenario = record.scenario or "rounds"
-    return _slug(record.lane, test, record.guest, scenario, f"boot-{record.boot}") + ".json"
+    what = record.scenario or record.workload
+    boot = f"boot-{record.boot}"
+    return _slug(record.lane, test, record.guest, record.compiler_asked, what, boot) + ".json"
 
 
 def write_lane_record(directory: Path, record: LaneRecord) -> Path:
@@ -161,7 +181,9 @@ def record_lane_phase(
             nodeid=item.nodeid,
             guest=case.guest,
             scenario=getattr(case, "scenario", None),
+            workload=getattr(case, "workload", None),
             boot=getattr(case, "boot", 1),
+            compiler_asked=case.compiler,
             outcome=_outcome(reports),
             failure_summary=_summary(reports),
             **learned,  # type: ignore[arg-type]

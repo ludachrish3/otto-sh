@@ -63,6 +63,7 @@ from tests.e2e.cov._project5_build import (
     PROVISION,
     TOOLCHAINS_KEY,
     KernelColumn,
+    ModuleCompiler,
     Toolchain,
     assert_bracketed,
     column_compiler_version,
@@ -73,6 +74,7 @@ from tests.e2e.cov._project5_build import (
     isa_nm,
     kernel_column,
     kernel_release,
+    module_compiler,
     note_toolchain,
     rename_constructor_section,
     run_in_column,
@@ -252,9 +254,7 @@ def test_both_modules_are_objects_for_the_columns_isa(kernel_build):
 def test_the_columns_compiler_built_them(kernel_build, request):
     version = request.config.stash[TOOLCHAINS_KEY][kernel_build.column.id].compiler_version
     for ko in (kernel_build.lib_ko, kernel_build.demo_ko):
-        comment = _host(["readelf", "-p", ".comment", str(ko)])
-        assert "GCC" in comment, (ko, comment)
-        assert version in comment, (ko, version, comment)
+        assert module_compiler(ko) == ModuleCompiler("gcc", version), ko
 
 
 def test_the_demo_is_instrumented_and_bracketed(kernel_build):

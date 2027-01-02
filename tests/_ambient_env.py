@@ -176,6 +176,26 @@ AMBIENT_OPT_INS: "dict[str, str]" = {
         "refuse a kernel-gcov twin that OTTO_KMODCOV_GUESTS may name, and "
         "`make kmodcov` collects them all. Stripped or empty, they run on every guest"
     ),
+    "OTTO_KMODCOV_COMPILER": (
+        "which compiler builds the modules the kmodcov stability and chaos lanes load, a "
+        "name from tests/_fixtures/kmodcov_routes.py ROUTES "
+        "(tests/e2e/cov/_kmodcov_lanes.py, read at collection; an unknown name is "
+        "refused); set by `make kmodcov-nightly` from KMODCOV_COMPILER. Stripped or "
+        "empty, gcc"
+    ),
+    "OTTO_KMODCOV_BOOTS": (
+        "how often the kmodcov stability lane boots each guest, a positive number "
+        "(tests/e2e/cov/_kmodcov_lanes.py, read at collection); set by `make "
+        "kmodcov-nightly` from KMODCOV_BOOTS. Stripped or empty, twice"
+    ),
+    "OTTO_KMODCOV_MEMORY_BOOT": (
+        "=1 adds the long boot in which the kmodcov stability lane judges the memory of "
+        "a guest whose ordinary boots are too short for it "
+        "(tests/e2e/cov/_kmodcov_lanes.py MEMORY_BOOTS, read at collection; refused where "
+        "no chosen guest has one, and together with OTTO_KMODCOV_ROUNDS); set by "
+        "`make kmodcov-nightly` from KMODCOV_MEMORY_BOOT. Stripped, empty or 0, that "
+        "guest's memory is not judged"
+    ),
     "OTTO_KMODCOV_ROUNDS": (
         "how many rounds one boot of the kmodcov stability lane runs, a positive "
         "number (tests/e2e/cov/_kmodcov_lanes.py, read at collection); set by "

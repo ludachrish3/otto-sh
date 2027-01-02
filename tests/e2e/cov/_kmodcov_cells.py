@@ -96,6 +96,7 @@ from tests._fixtures.paths import CHECKOUT_ROOT
 from tests.e2e.cov._kmodcov_override import stage_override_library
 from tests.e2e.cov._project5_build import (
     BUILD,
+    CLANG_VERSION,
     DEFAULT_KERNELS_DIR,
     DEMO2_SRC,
     DEMO_SRC,
@@ -131,9 +132,6 @@ def compiler_version(c: "Cell") -> str:
     return guest_toolchain(c.guest).gcc_version if pinned is None else pinned
 
 
-_CLANG_VERSION = re.compile(r"clang version (\d+\.\d+\.\d+)")
-
-
 def check_compiler(c: "Cell", column: KernelColumn) -> None:
     """Fail unless the compiler *c* builds with reports the pinned version.
 
@@ -147,7 +145,7 @@ def check_compiler(c: "Cell", column: KernelColumn) -> None:
         banner = subprocess.run(
             [str(CLANG), "--version"], check=True, capture_output=True, text=True
         ).stdout
-        m = _CLANG_VERSION.search(banner)
+        m = CLANG_VERSION.search(banner)
         assert m, f"{c.id}: no version in {CLANG}'s banner {banner!r}"
         found = m.group(1)
     expected = compiler_version(c)

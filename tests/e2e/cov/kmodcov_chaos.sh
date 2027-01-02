@@ -3,8 +3,9 @@
 #
 #   kmodcov_chaos.sh <scenario> <epochs> <out> [<loads>]
 #
-# <loads> is how many module loads the boot may make, where the kernel's lock prover turns
-# itself off after too many; each epoch may use its share. Without it there is no limit.
+# <loads> is how many module loads the boot may make, on a guest that does not stand any
+# number: after too many, the lock prover turns itself off or no process can start. Each epoch
+# may use its share. Without it there is no limit.
 # <out> holds `files` (each counter file's path, one a line: three of the first consumer,
 # then the second's) and `commands` (one exercise, `<module> <command>` a line). It gains
 # `kernel.log`, `kept/<epoch>/<place>/<n>` (the counter files of each quiet place) and

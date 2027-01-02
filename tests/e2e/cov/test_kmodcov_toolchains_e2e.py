@@ -39,7 +39,6 @@ meanwhile or a stop that did not take is an error of this module.
 import asyncio
 import contextlib
 import re
-import subprocess
 import uuid
 from collections.abc import Iterator
 from typing import Any
@@ -81,6 +80,7 @@ from tests.e2e.cov._project5_build import (
     ensure_kmod_artifacts,
     foreign_toolchain,
     init_array_symbols,
+    module_compiler,
     note_toolchain,
     toolchain,
 )
@@ -275,12 +275,6 @@ def coverage_run(built_with, tmp_path_factory):
         yield store, layout.cov_dir(log_dir), log_dir
 
 
-def _comment(ko) -> str:
-    return subprocess.run(
-        ["readelf", "-p", ".comment", str(ko)], check=True, capture_output=True, text=True
-    ).stdout
-
-
 class TestBuild:
     def test_both_modules_name_the_requested_compiler(self, built_with):
         for ko in (
@@ -288,14 +282,12 @@ class TestBuild:
             DEMO_SRC / "otto_kmod_demo.ko",
             DEMO2_SRC / "otto_kmod_demo2.ko",
         ):
-            comment = _comment(ko)
+            named = module_compiler(ko)
             if built_with.name == "clang":
-                assert "clang version" in comment, comment
+                assert named.family == "clang", (ko, named)
             elif built_with.name.startswith("gcc-"):
                 major = built_with.name.split("-", 1)[1]
-                assert re.search(rf"GCC: \([^)]*\) {major}\.", comment), comment
-            else:
-                assert "GCC" in comment or "clang version" in comment, comment
+                assert str(named).startswith(f"gcc {major}."), (ko, named)
 
     def test_the_init_array_is_bracketed_by_the_sentinels(self, built_with):
         syms = init_array_symbols(DEMO_SRC / "otto_kmod_demo.ko")

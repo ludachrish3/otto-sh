@@ -15,7 +15,10 @@ from pathlib import Path
 from tests.e2e.cov._kmodcov_cells import build_module_in_column
 
 FIRST_SAMPLE = 50
-"""The kernel's own caches and tables have grown to their size by then."""
+"""Late enough to leave out what the first rounds alone cost, and early enough that most rounds
+lie between the two samples. The kernel's own memory has not settled by then: 6.17's plain guest
+goes on taking some until about round 1,200 (measured 2027-01-01), which is why a guest may run
+more rounds than the others, and why a control boot's loss is taken off."""
 
 MIN_ROUNDS = 100
 """Fewer rounds leave too few between the samples for a leak to stand out."""
@@ -25,6 +28,10 @@ IDLE_NAMES = ("kmodcov_idle_a", "kmodcov_idle_b", "kmodcov_idle_c", "kmodcov_idl
 """The coverage-free module under four names: in the control boot the first two take the
 consumers' places and the last one the library's, so that a loss of the library's own load is
 not taken off as the kernel's. The third is the one that leaks."""
+
+PLANTED_TEXT = b"otto_lost_block"
+"""What a block that ``kmodcov_idle.c`` loses on purpose begins with. No fill of one repeated byte
+would do: the kernel marks memory with such bytes itself."""
 
 ALLOWANCE_KB: "dict[str, int]" = {
     "kg2616-64": 256,
@@ -99,15 +106,29 @@ def memory_fault(guest: str, grown: int, control: int) -> "str | None":
     """Return why *guest* lost too much memory, or None.
 
     *grown* is the boot's own loss and *control* the control boot's, both in KiB.
+
+    Raises:
+        ValueError: *guest* has no allowance, so there is no verdict of either kind.
     """
     if guest not in ALLOWANCE_KB:
-        return f"{guest} has no measured memory allowance; the boot lost {grown - control} KiB"
+        raise ValueError(
+            f"{guest} has no measured memory allowance; the boot lost {grown - control} KiB"
+        )
     lost = grown - control
     if lost <= ALLOWANCE_KB[guest]:
         return None
     return (
         f"the kernel lost {lost} KiB more than in the control boot ({grown} against {control}), "
         f"where {guest} may lose {ALLOWANCE_KB[guest]}"
+    )
+
+
+def planted_loss_reported(report: str, size: int) -> bool:
+    """Return whether the kernel's leak *report* names a planted block of exactly *size* bytes."""
+    begins = re.compile(rf"hex dump [^\n]*\n\s*{PLANTED_TEXT.hex(' ')} ")
+    return any(
+        f"(size {size}):" in block and begins.search(block)
+        for block in report.split("unreferenced object")
     )
 
 

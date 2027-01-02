@@ -1,13 +1,19 @@
-"""One build per guest for all of a lane's boots, with nothing built and no bed."""
+"""One build per guest and compiler for all of a lane's boots, with nothing built and no bed."""
 
 import asyncio
+import contextlib
+import os
+import subprocess
 from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 
 from tests.e2e.cov import _kmodcov_lane_boot as boot
-from tests.e2e.cov._kmodcov_cells import CellBuild
+from tests.e2e.cov import _kmodcov_lane_records as records
+from tests.e2e.cov import _project5_build as build
+from tests.e2e.cov._kmodcov_cells import CellBuild, cell
+from tests.e2e.cov._kmodcov_lanes import ChaosCase, ControlKey, StabilityCase
 from tests.e2e.cov._kmodcov_session import COV, DEMO, Guest
 
 # It tests the kernel-coverage lanes' helpers, which run on one Python only.
@@ -21,7 +27,7 @@ def built(monkeypatch, tmp_path):
     tree = tmp_path / "tree" / "demo"
 
     def build_cell(c, scratch):
-        calls.append(c.guest)
+        calls.append(c.guest if c.compiler == "gcc" else f"{c.guest}/{c.compiler}")
         tree.mkdir(parents=True, exist_ok=True)
 
         def file(name: str) -> Path:
@@ -57,8 +63,8 @@ def built(monkeypatch, tmp_path):
     monkeypatch.setattr(boot, "build_idle_modules", lambda guest, scratch: [Path(guest)])
     monkeypatch.setattr(boot, "_BUILDS", {})
 
-    def get(guest: str, scratch: str, *, idle: bool = False):
-        c = SimpleNamespace(guest=guest, kernel_id=guest)
+    def get(guest: str, scratch: str, *, idle: bool = False, compiler: str = "gcc"):
+        c = SimpleNamespace(guest=guest, kernel_id=guest, compiler=compiler)
         stager = SimpleNamespace(hold=lambda ids: None)
         return boot._guest_build(c, tmp_path / scratch, stager, idle=idle, override=False)
 
@@ -72,6 +78,162 @@ def test_a_guest_is_built_once_for_all_its_boots(built):
     assert built.calls == ["kg54-64", "kg44-64"]
     # A build without the extra modules does not serve a lane that needs them.
     assert built.get("kg54-64", "four", idle=True).idle == [Path("kg54-64")]
+
+
+def test_two_compilers_never_share_a_build(built):
+    with_gcc = built.get("kg54-64", "one")
+    with_clang = built.get("kg54-64", "two", compiler="clang21")
+    assert with_clang is not with_gcc
+    assert built.get("kg54-64", "three", compiler="clang21") is with_clang
+    assert built.calls == ["kg54-64", "kg54-64/clang21"]
+
+
+GCC_4_7_3 = Path(__file__).parent / "fixtures" / "kmodcov_2616_i386"
+"""Modules the gcc of the 2.6.16 i386 tree built."""
+
+
+@pytest.fixture
+def node() -> SimpleNamespace:
+    """A stand-in for the test whose record the lane writes."""
+    return SimpleNamespace(stash=pytest.Stash())
+
+
+def _judge(node: SimpleNamespace, compiler: str, resolved: str) -> None:
+    """Judge the gcc-built modules for a case of *compiler* whose cell is *resolved*."""
+    lib, demo = GCC_4_7_3 / "otto_kmodcov.ko", GCC_4_7_3 / "otto_kmod_demo.ko"
+    modules = SimpleNamespace(lib_ko=lib, demo_ko=demo, demo2_ko=demo)
+    case = StabilityCase("kg2616-32", 1, 300, compiler, "ordinary")
+    boot._note_the_compiler(node, case, cell(resolved), modules)  # type: ignore[arg-type]
+
+
+def test_the_record_names_the_compiler_the_modules_were_built_with(node):
+    _judge(node, "gcc", "kg2616-32/gcc")
+    assert node.stash[records._FACTS] == {"compiler": "gcc 4.7.3", "route": "kbuild"}
+
+
+@pytest.mark.parametrize("resolved", ["kg2616-32/clang21", "kg2616-32/gcc"])
+def test_modules_of_another_compiler_than_the_case_names_fail(node, resolved):
+    """Also where the cell was resolved to that other compiler, as the modules then agree with."""
+    with pytest.raises(AssertionError, match=r"built by gcc 4\.7\.3, not by clang 21\.1\.8"):
+        _judge(node, "clang21", resolved)
+    assert node.stash[records._FACTS]["compiler"] == "gcc 4.7.3"
+
+
+@pytest.fixture
+def lane(monkeypatch, tmp_path, built, node):
+    """``lane_boot`` itself, with stand-ins for the build and the guest."""
+    said = SimpleNamespace(built=built.calls, booted=[], named={})
+
+    def readelf(ko: Path, *flags: str) -> str:
+        return said.named.get(ko.name, said.names)
+
+    @contextlib.contextmanager
+    def guest_session(guest, *, results_dir):
+        said.booted.append(guest)
+        yield SimpleNamespace(image_sha256="0" * 64)
+
+    async def prepare(session, kos) -> str:
+        return "5.4.302"
+
+    monkeypatch.setattr(build, "_readelf", readelf)
+    monkeypatch.setattr(boot, "NIGHTLY_DIR", tmp_path / "nightly")
+    monkeypatch.setattr(boot.guests, "hop_context", contextlib.nullcontext)
+    monkeypatch.setattr(boot.guests, "guest_session", guest_session)
+    monkeypatch.setattr(boot, "_how_it_runs", lambda guest: {})
+    monkeypatch.setattr(boot, "prepare", prepare)
+
+    def run(case) -> "dict[str, object]":
+        request = SimpleNamespace(node=node)
+        stager = SimpleNamespace(hold=lambda ids: None)
+        with boot.lane_boot(request, case, tmp_path / "s", stager, report="progress"):  # type: ignore[arg-type]
+            return node.stash[records._FACTS]
+
+    said.run = run
+    return said
+
+
+GCC_9_5_0 = "GCC: (GNU) 9.5.0"
+CLANG_21 = "Ubuntu clang version 21.1.8 (++20251221032922)"
+
+
+@pytest.mark.parametrize(
+    "case",
+    [
+        StabilityCase("kg54-64", 1, 300, "clang21", "ordinary"),
+        ControlKey("kg54-64", "clang21", 300, "ordinary"),
+        ChaosCase("kg54-64", "writers", "clang21"),
+    ],
+    ids=lambda case: type(case).__name__,
+)
+def test_a_lane_builds_and_boots_what_its_case_names(lane, case):
+    lane.names = CLANG_21
+    noted = lane.run(case)
+    assert lane.built == ["kg54-64/clang21"]
+    assert lane.booted == ["kg54-64"]
+    assert (noted["compiler"], noted["route"]) == ("clang 21.1.8", "nokbuild")
+
+
+@pytest.mark.parametrize(
+    "others",
+    [
+        pytest.param(["otto_kmodcov.ko", "otto_kmod_demo.ko", "otto_kmod_demo2.ko"], id="all"),
+        pytest.param(["otto_kmodcov.ko"], id="the-library"),
+        pytest.param(["otto_kmod_demo.ko"], id="the-first-consumer"),
+        pytest.param(["otto_kmod_demo2.ko"], id="the-second-consumer"),
+    ],
+)
+def test_no_guest_is_booted_for_modules_of_another_compiler(lane, others):
+    lane.names = CLANG_21
+    lane.named = dict.fromkeys(others, GCC_9_5_0)
+    with pytest.raises(AssertionError, match=r"gcc 9\.5\.0"):
+        lane.run(StabilityCase("kg54-64", 1, 300, "clang21", "ordinary"))
+    assert lane.built == ["kg54-64/clang21"]
+    assert lane.booted == []
+
+
+EPYC = "AMD EPYC 7763 64-Core Processor"
+
+
+@pytest.mark.parametrize(
+    ("lscpu", "processor"),
+    [
+        (f"Vendor ID: X\nModel name:            {EPYC}\nModel: 1\n", EPYC),
+        # One line for each kind of core; the record has room for one.
+        (f"Model name:   {EPYC}\nModel: 1\nModel name:   Cortex-A55\nModel: 2\n", EPYC),
+        ("Model name:   -\n", None),
+        ("Architecture: aarch64\n", None),
+    ],
+)
+@pytest.mark.parametrize("accelerator", ["kvm", "tcg"])
+def test_how_a_guest_runs_is_asked_of_the_machine_that_runs_it(
+    monkeypatch, tmp_path, lscpu, processor, accelerator
+):
+    """The real command, with stand-ins for what it asks; a shell stands in for QEMU."""
+    argv = "qemu -enable-kvm" if accelerator == "kvm" else "qemu -accel tcg"
+    for name, body in {
+        "uname": "echo x86_64",
+        "lscpu": f"cat <<'EOF'\n{lscpu}EOF",
+        "systemctl": "echo self",
+        "tr": f"echo '{argv}'",
+    }.items():
+        (tmp_path / name).write_text(f"#!/bin/sh\n{body}\n")
+        (tmp_path / name).chmod(0o755)
+
+    def hop(command: str) -> "tuple[int, str]":
+        done = subprocess.run(
+            ["sh", "-c", command],
+            env={"PATH": f"{tmp_path}:{os.environ['PATH']}"},
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        return done.returncode, done.stdout
+
+    monkeypatch.setattr(boot.guests, "_hop", hop)
+    found = boot._how_it_runs("kg54-64")
+    assert found["accelerator"] == accelerator
+    assert found["host_arch"] == "x86_64"
+    assert found["processor"] == processor
 
 
 def test_the_kept_build_outlives_the_tree_it_was_made_in(built):

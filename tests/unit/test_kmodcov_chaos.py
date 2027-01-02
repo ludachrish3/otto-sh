@@ -8,7 +8,7 @@ from collections import Counter
 import pytest
 
 from tests._fixtures.kmodcov_kernel_log import checkpoint_faults
-from tests._fixtures.kmodcov_routes import INJECTION_METHODS, SCENARIOS
+from tests._fixtures.kmodcov_routes import INJECTION_METHODS, SCENARIOS, chaos_guests
 from tests.e2e.cov import _kmodcov_alloc_judge as alloc_judge
 from tests.e2e.cov import _kmodcov_chaos_judge as judge
 from tests.e2e.cov._kmodcov_chaos_judge import event_faults, parse_events, vacuous
@@ -306,15 +306,16 @@ script asks for two before it makes one, since a failed one counts twice."""
 @pytest.mark.parametrize("guest_id", CEILINGS)
 def test_every_scenario_can_do_its_work_within_the_loads_the_script_enforces(guest_id):
     budget = load_budget(guest_id)
-    assert budget == 3 * CEILINGS[guest_id] - 1
+    assert budget == 3 * CEILINGS[guest_id].rounds - 1
     assert set(EPOCHS) == set(SCENARIOS)
     for scenario, epochs in EPOCHS.items():
         if scenario != "allocation-failure":
             assert LOADS_NEEDED.get(scenario, 3) + 1 <= budget // epochs, scenario
-    assert alloc_judge.loads_at_most(INJECTION_METHODS[guest_id]) + 1 <= budget
+    if guest_id in chaos_guests("allocation-failure"):
+        assert alloc_judge.loads_at_most(INJECTION_METHODS[guest_id]) + 1 <= budget
 
 
-def test_a_guest_without_a_lock_prover_has_no_budget():
+def test_a_guest_without_a_ceiling_has_no_budget():
     assert load_budget("kg2616-32") is None
 
 

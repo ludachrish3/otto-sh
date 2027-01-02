@@ -84,13 +84,7 @@ def test_the_library_survives_and_keeps_its_counts(
     own = INJECTION_METHODS.get(case.guest)
     override = own is not None and "override" in {*own.load, *own.dump}
     with lane_boot(
-        request,
-        case.guest,
-        case.id,
-        scratch,
-        kmodcov_tree_stager,
-        report="events",
-        override=override,
+        request, case, scratch, kmodcov_tree_stager, report="events", override=override
     ) as boot:
         sites = site_lines(KMODCOV)
         extra = {} if methods is None else alloc_judge.script_inputs(methods, sites)

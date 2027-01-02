@@ -10,7 +10,7 @@
     "clang21": {
       "status": "supported",
       "reason": "built and loaded clean on the guest's versioned tree",
-      "evidence": "measured on the development machine against the kg2616-64-plain build tree; its guest column is not measured yet"
+      "evidence": "schemas/kmodcov_matrix.json: the kg2616-64-plain-clang column, measured-ok on the guest"
     }
   },
   "2.6.16-i386": {
@@ -24,7 +24,7 @@
     "clang21": {
       "status": "supported",
       "reason": "built and loaded clean on the guest's versioned tree",
-      "evidence": "measured on the development machine against the kg2616-32-plain build tree; its guest column is not measured yet"
+      "evidence": "schemas/kmodcov_matrix.json: the kg2616-32-plain-clang column, measured-ok on the guest"
     }
   },
   "2.6.25-x86_64": {
@@ -38,7 +38,7 @@
     "clang21": {
       "status": "supported",
       "reason": "built and loaded clean on the guest's versioned tree",
-      "evidence": "measured on the development machine against the kg2625-64-plain build tree; its guest column is not measured yet"
+      "evidence": "schemas/kmodcov_matrix.json: the kg2625-64-plain-clang column, measured-ok on the guest"
     }
   },
   "2.6.25-i386": {
@@ -52,7 +52,7 @@
     "clang21": {
       "status": "supported",
       "reason": "built and loaded clean on the guest's versioned tree",
-      "evidence": "measured on the development machine against the kg2625-32-plain build tree; its guest column is not measured yet"
+      "evidence": "schemas/kmodcov_matrix.json: the kg2625-32-plain-clang column, measured-ok on the guest"
     }
   },
   "2.6.32-guest": {
@@ -66,7 +66,7 @@
     "clang21": {
       "status": "supported",
       "reason": "built and loaded clean on the guest's versioned tree",
-      "evidence": "measured on the development machine against the kg2632-64-plain build tree; its guest column is not measured yet"
+      "evidence": "schemas/kmodcov_matrix.json: the kg2632-64-plain-clang column, measured-ok on the guest"
     }
   },
   "3.13-x86_64": {
@@ -80,7 +80,7 @@
     "clang21": {
       "status": "supported",
       "reason": "built and loaded clean on the guest's versioned tree",
-      "evidence": "measured on the development machine against the kg313-64-plain build tree; its guest column is not measured yet"
+      "evidence": "schemas/kmodcov_matrix.json: the kg313-64-plain-clang column, measured-ok on the guest"
     }
   },
   "4.4-x86_64": {
@@ -94,7 +94,7 @@
     "clang21": {
       "status": "supported",
       "reason": "built and loaded clean on the guest's versioned tree",
-      "evidence": "measured on the development machine against the kg44-64-plain build tree; its guest column is not measured yet"
+      "evidence": "schemas/kmodcov_matrix.json: the kg44-64-plain-clang column, measured-ok on the guest"
     }
   },
   "5.4-x86_64": {
@@ -108,7 +108,7 @@
     "clang21": {
       "status": "supported",
       "reason": "built and loaded clean on the guest's versioned tree",
-      "evidence": "measured on the development machine against the kg54-64-plain build tree; its guest column is not measured yet"
+      "evidence": "schemas/kmodcov_matrix.json: the kg54-64-plain-clang column, measured-ok on the guest"
     }
   },
   "5.15-x86_64": {
@@ -122,7 +122,7 @@
     "clang21": {
       "status": "supported",
       "reason": "built and loaded clean on the guest's versioned tree",
-      "evidence": "measured on the development machine against the kg515-64-plain build tree; its guest column is not measured yet"
+      "evidence": "schemas/kmodcov_matrix.json: the kg515-64-plain-clang column, measured-ok on the guest"
     }
   },
   "5.15-i386": {
@@ -136,7 +136,7 @@
     "clang21": {
       "status": "supported",
       "reason": "built and loaded clean on the guest's versioned tree",
-      "evidence": "measured on the development machine against the kg515-32-plain build tree; its guest column is not measured yet"
+      "evidence": "schemas/kmodcov_matrix.json: the kg515-32-plain-clang column, measured-ok on the guest"
     }
   },
   "6.17-x86_64": {
@@ -150,7 +150,7 @@
     "clang21": {
       "status": "supported",
       "reason": "built and loaded clean on the guest's versioned tree",
-      "evidence": "measured on the development machine against the kg617-64-plain build tree; its guest column is not measured yet"
+      "evidence": "schemas/kmodcov_matrix.json: the kg617-64-plain-clang column, measured-ok on the guest"
     }
   }
 }

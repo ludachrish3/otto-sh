@@ -30,6 +30,7 @@ from tests.e2e.cov._project5_build import (
     SHT_INIT_ARRAY,
     SHT_PROGBITS,
     KernelColumn,
+    ModuleCompiler,
     assert_bracketed,
     column_compiler_version,
     column_docker_argv,
@@ -41,6 +42,7 @@ from tests.e2e.cov._project5_build import (
     kernel_column,
     kernel_columns,
     kernel_release,
+    module_compiler,
     set_section_type,
     snapshot_tree,
     tree_mount,
@@ -157,6 +159,13 @@ def test_a_column_without_a_grep_shim_runs_its_image_exactly_as_built(tmp_path: 
     argv = _argv(column)
     assert not any(a.endswith(":ro") and "grep-shim" in a for a in argv)
     assert argv[-2:] == [column.image, "make"]
+
+
+def test_a_build_never_pulls_its_image(tmp_path: Path):
+    """Provisioning makes the image on this machine: a missing one is an error, not a download."""
+    argv = _argv(kernel_column("5.15-x86_64-plain", kernels_dir=tmp_path, cross_kdir=CROSS))
+    assert argv[:2] == ["docker", "run"]
+    assert argv[argv.index("--pull") + 1] == "never"
 
 
 def test_a_column_with_a_grep_shim_mounts_each_file_read_only_at_its_path(tmp_path: Path):
@@ -294,6 +303,45 @@ _REAL_BANNERS = {
 def test_compiler_version_from_banner_reads_the_six_images_own_banners(kernel_id):
     first_line, version = _REAL_BANNERS[kernel_id]
     assert compiler_version_from_banner(first_line) == version
+
+
+CLANG_BUILT = "Ubuntu clang version 21.1.8 (++20251221032922+2078da43e25a-1~exp1~20251221153059.70)"
+"""What a module of the pinned clang holds in its ``.comment`` (read 2027-01-01)."""
+
+
+def _named_by(monkeypatch, comments: "dict[str, list[str]]") -> ModuleCompiler:
+    import tests.e2e.cov._project5_build as build
+
+    def readelf(ko: Path, *flags: str) -> str:
+        assert flags == ("-p", ".comment")
+        said = "".join(f"  [{n:6x}]  {text}\n" for n, text in enumerate(comments[ko.name]))
+        return f"\nString dump of section '.comment':\n{said}\n"
+
+    monkeypatch.setattr(build, "_readelf", readelf)
+    return build.module_compiler(*map(Path, comments))
+
+
+def test_a_module_names_the_compiler_that_built_it():
+    built = Path(__file__).parent / "fixtures" / "kmodcov_2616_i386"
+    found = module_compiler(built / "otto_kmodcov.ko", built / "otto_kmod_demo.ko")
+    assert (found.family, found.version, str(found)) == ("gcc", "4.7.3", "gcc 4.7.3")
+
+
+def test_a_clang_built_module_names_clang(monkeypatch):
+    assert str(_named_by(monkeypatch, {"a.ko": [CLANG_BUILT]})) == "clang 21.1.8"
+
+
+@pytest.mark.parametrize(
+    ("comments", "why"),
+    [
+        ({"a.ko": [CLANG_BUILT, "GCC: (GNU) 4.7.3"]}, "clang 21.1.8, gcc 4.7.3"),
+        ({"a.ko": [CLANG_BUILT], "b.ko": ["GCC: (GNU) 4.7.3"]}, "clang 21.1.8, gcc 4.7.3"),
+        ({"a.ko": ["GCC: (GNU) 4.7.3"], "b.ko": []}, "b.ko names no compiler"),
+    ],
+)
+def test_modules_of_no_one_compiler_are_refused(monkeypatch, comments, why):
+    with pytest.raises(AssertionError, match=why):
+        _named_by(monkeypatch, comments)
 
 
 def test_compiler_version_from_banner_the_4_4_date_never_wins():

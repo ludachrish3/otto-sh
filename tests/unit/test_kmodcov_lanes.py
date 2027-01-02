@@ -9,6 +9,7 @@ from tests._fixtures import kmodcov_guests, kmodcov_matrix
 from tests._fixtures.kmodcov_routes import (
     FAULT_INJECTION_GUESTS,
     INJECTION_METHODS,
+    ROUTES,
     SCENARIOS,
     chaos_guests,
     conformance_guests,
@@ -18,11 +19,14 @@ from tests._fixtures.kmodcov_routes import (
 )
 from tests._fixtures.paths import CHECKOUT_ROOT
 from tests.e2e.cov import _kmodcov_lanes as lanes
+from tests.e2e.cov._kmodcov_cells import cell
 
 # It tests the kernel-coverage lanes' helpers, which run on one Python only.
 pytestmark = pytest.mark.interpreter_agnostic
 
 GUESTS, ROUNDS, CHOSEN = "OTTO_KMODCOV_LANE_GUESTS", "OTTO_KMODCOV_ROUNDS", "OTTO_KMODCOV_SCENARIOS"
+COMPILER, BOOTS = "OTTO_KMODCOV_COMPILER", "OTTO_KMODCOV_BOOTS"
+MEMORY_BOOT, LEAK = "OTTO_KMODCOV_MEMORY_BOOT", "OTTO_KMODCOV_LEAK"
 MODULES = {
     "kmodcov_stability": "tests/e2e/cov/test_kmodcov_stability_e2e.py",
     "kmodcov_chaos": "tests/e2e/cov/test_kmodcov_chaos_e2e.py",
@@ -31,7 +35,7 @@ MODULES = {
 
 @pytest.fixture(autouse=True)
 def nothing_chosen(monkeypatch):
-    for variable in (GUESTS, ROUNDS, CHOSEN):
+    for variable in (GUESTS, ROUNDS, CHOSEN, COMPILER, BOOTS, MEMORY_BOOT, LEAK):
         monkeypatch.delenv(variable, raising=False)
 
 
@@ -183,11 +187,10 @@ def test_a_lane_module_carries_its_own_marks_and_measures_no_matrix_column(marke
 
 
 def test_a_loss_on_purpose_is_a_positive_number_of_bytes(monkeypatch):
-    monkeypatch.delenv("OTTO_KMODCOV_LEAK", raising=False)
     assert lanes.leak_asked() is None
-    monkeypatch.setenv("OTTO_KMODCOV_LEAK", "4096")
+    monkeypatch.setenv(LEAK, "4096")
     assert lanes.leak_asked() == 4096
-    monkeypatch.setenv("OTTO_KMODCOV_LEAK", "0")
+    monkeypatch.setenv(LEAK, "0")
     with pytest.raises(
         ValueError, match="OTTO_KMODCOV_LEAK is '0', not a positive number of bytes"
     ):
@@ -196,12 +199,207 @@ def test_a_loss_on_purpose_is_a_positive_number_of_bytes(monkeypatch):
 
 def test_a_loss_on_purpose_is_refused_where_nothing_would_see_it(monkeypatch):
     monkeypatch.setenv(GUESTS, "kg54-64")
-    monkeypatch.setenv("OTTO_KMODCOV_LEAK", "4096")
+    monkeypatch.setenv(LEAK, "4096")
     assert {c.rounds for c in lanes.stability_cases()} == {300}
     monkeypatch.setenv(ROUNDS, "20")
     with pytest.raises(ValueError, match="no memory check to fail"):
         lanes.stability_cases()
     monkeypatch.setenv(ROUNDS, "")
-    monkeypatch.setenv("OTTO_KMODCOV_LEAK", "4k")
+    monkeypatch.setenv(LEAK, "4k")
     with pytest.raises(ValueError, match="OTTO_KMODCOV_LEAK is '4k'"):
         lanes.stability_cases()
+
+
+def test_the_lanes_build_with_gcc_unless_told_otherwise(monkeypatch):
+    assert lanes.compiler_asked() == "gcc"
+    for name in ROUTES:
+        monkeypatch.setenv(COMPILER, name)
+        assert lanes.compiler_asked() == name
+        assert {c.compiler for c in lanes.stability_cases()} == {name}
+        assert {c.compiler for c in lanes.chaos_cases()} == {name}
+
+
+@pytest.mark.parametrize("wrong", ["clang", "gcc,clang21"])
+@pytest.mark.parametrize("cases", ["stability_cases", "chaos_cases", "planted_leak_cases"])
+def test_an_unknown_compiler_is_refused_at_collection(monkeypatch, wrong, cases):
+    monkeypatch.setenv(COMPILER, wrong)
+    with pytest.raises(ValueError, match=f"{COMPILER} is '{wrong}'; known are gcc, clang21"):
+        getattr(lanes, cases)()
+
+
+def test_clang_runs_all_that_gcc_runs(monkeypatch):
+    with_gcc = lanes.stability_cases(), lanes.chaos_cases()
+    monkeypatch.setenv(COMPILER, "clang21")
+    with_clang = lanes.stability_cases(), lanes.chaos_cases()
+    assert [(c.guest, c.boot, c.rounds) for c in with_clang[0]] == [
+        (c.guest, c.boot, c.rounds) for c in with_gcc[0]
+    ]
+    assert [(c.guest, c.scenario) for c in with_clang[1]] == [
+        (c.guest, c.scenario) for c in with_gcc[1]
+    ]
+    assert {c.guest for c in with_clang[0]} == set(stability_guests())
+    for guest in stability_guests():
+        built = cell(f"{guest}/clang21")
+        assert not built.needs_attribution or kmodcov_matrix.cleared(built.column), guest
+
+
+def test_the_boots_are_a_positive_number_and_two_when_unsaid(monkeypatch):
+    assert lanes.boots_asked() == 2
+    monkeypatch.setenv(BOOTS, "1")
+    assert lanes.boots_asked() == 1
+    assert {c.boot for c in lanes.stability_cases()} == {1}
+    monkeypatch.setenv(BOOTS, "0")
+    with pytest.raises(ValueError, match=f"{BOOTS} is '0', not a positive number of boots"):
+        lanes.stability_cases()
+
+
+def test_each_guest_runs_as_many_rounds_as_it_takes_to_judge_it():
+    rounds = {c.guest: c.rounds for c in lanes.stability_cases()}
+    assert rounds.pop("kg617-64-plain") == 1200
+    short = {"kg2625-32", "kg2625-64", "kg2632-64", "kg313-64"}
+    assert {g for g, n in rounds.items() if n == 150} == short
+    assert {n for g, n in rounds.items() if g not in short} == {300}
+
+
+@pytest.mark.parametrize("guest", ["kg2616-64", "kg2616-64-plain"])
+def test_the_guest_that_keeps_kernel_threads_has_a_ceiling_and_names_its_reason(monkeypatch, guest):
+    assert lanes.CEILINGS[guest].rounds == 300
+    monkeypatch.setenv(ROUNDS, "301")
+    with pytest.raises(ValueError, match=f"{guest} runs at most 300: .*kernel threads"):
+        lanes.rounds_for(guest)
+    with pytest.raises(ValueError, match=r"kg54-64 runs at most 300: .*lock prover"):
+        lanes.rounds_for("kg54-64")
+
+
+def test_the_chaos_lanes_loads_come_from_the_same_ceilings():
+    assert lanes.load_budget("kg313-64") == 449
+    assert lanes.load_budget("kg2616-64") == lanes.load_budget("kg2616-64-plain") == 899
+    assert lanes.load_budget("kg2616-32") is None
+    assert lanes.load_budget("kg617-64-plain") is None
+
+
+def _of(guest: str) -> "dict[str, lanes.StabilityCase]":
+    return {c.id.split("/", 1)[1]: c for c in lanes.stability_cases() if c.guest == guest}
+
+
+def test_one_guests_memory_is_judged_in_a_boot_of_its_own(monkeypatch):
+    assert list(_of("kg313-64")) == ["boot-1", "boot-2"]
+    monkeypatch.setenv(MEMORY_BOOT, "1")
+    cases = _of("kg313-64")
+    assert list(cases) == ["boot-1", "boot-2", "memory-1"]
+    ordinary, memory = cases["boot-1"], cases["memory-1"]
+    assert (ordinary.rounds, ordinary.proves_locking, ordinary.memory_judged) == (150, True, False)
+    assert (memory.rounds, memory.proves_locking, memory.memory_judged) == (700, False, True)
+    assert {c.guest for c in lanes.stability_cases() if c.workload == "memory"} == {"kg313-64"}
+    # Everywhere else the ordinary boots prove the locking and are judged.
+    others = [c for c in lanes.stability_cases() if c.guest != "kg313-64"]
+    assert all(c.proves_locking and c.memory_judged for c in others)
+
+
+def test_a_memory_boot_has_more_time_than_an_ordinary_one():
+    assert lanes.timeout_s("kg313-64") == lanes.DEFAULT_TIMEOUT_S
+    assert lanes.timeout_s("kg313-64", "memory") == 2 * lanes.DEFAULT_TIMEOUT_S
+    assert lanes.timeout_s("kg617-64", "leaking") == lanes.timeout_s("kg617-64")
+
+
+@pytest.mark.parametrize(("rounds", "long_enough"), [(99, False), (100, True)])
+def test_a_boot_too_short_for_the_memory_check_is_not_judged(monkeypatch, rounds, long_enough):
+    monkeypatch.setenv(ROUNDS, str(rounds))
+    cases = lanes.stability_cases()
+    assert {c.memory_measured for c in cases} == {long_enough}
+    judged = {c.guest for c in cases if c.memory_judged}
+    assert judged == ({c.guest for c in cases} - {"kg313-64"} if long_enough else set())
+
+
+def test_a_memory_boot_is_refused_where_none_would_run(monkeypatch):
+    monkeypatch.setenv(MEMORY_BOOT, "1")
+    monkeypatch.setenv(GUESTS, "kg54-64")
+    with pytest.raises(ValueError, match="none of kg54-64 has one; kg313-64 has"):
+        lanes.stability_cases()
+    monkeypatch.setenv(GUESTS, "kg313-64")
+    for off in ("", "0"):
+        monkeypatch.setenv(MEMORY_BOOT, off)
+        assert {c.workload for c in lanes.stability_cases()} == {"ordinary"}
+    monkeypatch.setenv(MEMORY_BOOT, "yes")
+    with pytest.raises(ValueError, match=f"{MEMORY_BOOT} is 'yes', neither 1 nor 0"):
+        lanes.stability_cases()
+
+
+@pytest.mark.parametrize("rounds", ["20", "150", "700"])
+def test_a_memory_boot_and_a_number_of_rounds_are_refused_together(monkeypatch, rounds):
+    """No number fits both: the guest's other boots stop at 150 rounds, and this one runs 700."""
+    monkeypatch.setenv(MEMORY_BOOT, "1")
+    monkeypatch.setenv(ROUNDS, rounds)
+    with pytest.raises(ValueError, match=f"{MEMORY_BOOT} and {ROUNDS} cannot be used together"):
+        lanes.stability_cases()
+
+
+def test_a_leak_by_hand_where_memory_has_its_own_boot_takes_that_boots_rounds(monkeypatch):
+    monkeypatch.setenv(GUESTS, "kg313-64")
+    monkeypatch.setenv(LEAK, "4096")
+    monkeypatch.setenv(ROUNDS, "150")
+    with pytest.raises(ValueError, match=r"asks for 150 rounds, .*kg313-64.* after 700"):
+        lanes.stability_cases()
+    monkeypatch.setenv(ROUNDS, "700")
+    assert {c.rounds for c in lanes.stability_cases()} == {700}
+
+
+def test_a_control_boot_serves_boots_of_the_same_kind_only(monkeypatch):
+    first, second = list(_of("kg54-64").values())
+    assert first.control == second.control == lanes.ControlKey("kg54-64", "gcc", 300, "ordinary")
+    others = [
+        lanes.StabilityCase("kg54-64-plain", 1, 300, "gcc", "ordinary"),
+        lanes.StabilityCase("kg54-64", 1, 300, "clang21", "ordinary"),
+        lanes.StabilityCase("kg54-64", 1, 200, "gcc", "ordinary"),
+        lanes.StabilityCase("kg54-64", 1, 300, "gcc", "leaking", 4096),
+        lanes.StabilityCase("kg54-64", 1, 300, "gcc", "memory"),
+    ]
+    assert len({first.control, *(c.control for c in others)}) == 6
+    monkeypatch.setenv(MEMORY_BOOT, "1")
+    cases = _of("kg313-64")
+    # Its control boot proves the locking, or does not, as the boots it is compared with.
+    for name, proves in (("boot-1", True), ("memory-1", False)):
+        assert cases[name].control.proves_locking is cases[name].proves_locking is proves
+
+
+def test_no_two_boots_share_an_evidence_directory(monkeypatch):
+    monkeypatch.setenv(MEMORY_BOOT, "1")
+    names = []
+    for compiler in ROUTES:
+        monkeypatch.setenv(COMPILER, compiler)
+        cases = [*lanes.stability_cases(), *lanes.planted_leak_cases()]
+        names += [c.id for c in (*cases, *lanes.chaos_cases())]
+        names += sorted({c.control.id for c in cases})
+    assert len(set(names)) == len(names)
+    assert {"kg313-64/boot-1", "kg313-64/memory-1", "kg54-64-plain/leaking-1"} <= set(names)
+    assert {"kg313-64/control", "kg313-64/memory-control"} <= set(names)
+    assert {"kg313-64/clang21/boot-1", "kg54-64/clang21/full"} <= set(names)
+
+
+def test_the_memory_check_is_proved_on_two_plain_guests_with_gcc(monkeypatch):
+    assert lanes.planted_leak_cases() == [
+        lanes.StabilityCase("kg54-64-plain", 1, 300, "gcc", "leaking", 4096),
+        lanes.StabilityCase("kg617-64-plain", 1, 1200, "gcc", "leaking", 512),
+    ]
+    assert all(c.memory_judged for c in lanes.planted_leak_cases())
+    assert {c.leak for c in lanes.stability_cases()} == {0}
+    monkeypatch.setenv(GUESTS, "kg54-64,kg54-64-plain")
+    assert [c.guest for c in lanes.planted_leak_cases()] == ["kg54-64-plain"]
+
+
+@pytest.mark.parametrize(
+    ("variable", "value"), [(COMPILER, "clang21"), (ROUNDS, "20"), (LEAK, "4096")]
+)
+def test_a_run_of_another_kind_leaves_the_proof_out(monkeypatch, variable, value):
+    monkeypatch.setenv(variable, value)
+    assert lanes.planted_leak_cases() == []
+
+
+def test_a_leak_by_hand_is_looked_for_where_the_guests_memory_is_judged(monkeypatch):
+    monkeypatch.setenv(LEAK, "4096")
+    cases = lanes.stability_cases()
+    assert {(c.workload, c.leak) for c in cases} == {("leaking", 4096)}
+    assert all(c.memory_judged for c in cases)
+    (long, _), (short, _) = _of("kg313-64").values(), _of("kg2632-64").values()
+    assert (long.rounds, long.proves_locking) == (700, False)
+    assert (short.rounds, short.proves_locking) == (150, True)

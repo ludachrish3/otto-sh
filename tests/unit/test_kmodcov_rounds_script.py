@@ -19,6 +19,7 @@ from tests._fixtures.kmodcov_kernel_log import checkpoint_faults
 from tests._fixtures.kmodcov_routes import stability_guests
 from tests.e2e.cov import _kmodcov_memory as memory
 from tests.e2e.cov import _kmodcov_rounds as rounds
+from tests.e2e.cov._kmodcov_lanes import StabilityCase
 from tests.e2e.cov._kmodcov_rounds import (
     judge_progress,
     parse_progress,
@@ -68,6 +69,10 @@ case $2 in */now/dump) write-counters dump ;; */now/reset-dump) write-counters r
 exec /bin/mkdir "$@"
 """,
     "sync": "",
+    "cat": """
+[ "$1" = "$STUCK_SWITCH" ] && echo 1 && exit 0
+exec /bin/cat "$@"
+""",
     "write-counters": """
 [ -z "$NO_COVERAGE" ] || exit 0
 n=$(wc -l < "$KMODCOV_ROOT/loads" | tr -d ' ')
@@ -117,6 +122,7 @@ def guest(tmp_path):
                 "PATH": f"{bin_dir}:{os.environ['PATH']}",
                 "KMODCOV_ROOT": str(root),
                 **dict.fromkeys(("FAIL_LOAD", "STUCK", "DIFFER_AT", "LOST_AT", "NO_COVERAGE"), ""),
+                "STUCK_SWITCH": "",
                 **env,
             },
             capture_output=True,
@@ -292,24 +298,36 @@ def test_the_lane_keeps_the_caches_only_where_the_image_has_no_switch(
 
     checks = checks_of(config, version)
     boot = SimpleNamespace(checks=checks, session=SimpleNamespace(scratch=tmp_path))
-    assert ("keep-caches" in lane.Rounds(boot, "kg2625-64", 300).options) is kept
+    case = StabilityCase("kg2625-64", 1, 150, "gcc", "ordinary")
+    assert ("keep-caches" in lane.Rounds(boot, case).options) is kept
 
 
-@pytest.mark.parametrize(("idle", "said"), [(True, ["leak=0"]), (False, ["leak=4096"])])
-def test_a_run_that_loses_memory_has_a_control_with_the_same_loads(
-    monkeypatch, tmp_path, idle, said
-):
+def _options(tmp_path: Path, case: StabilityCase, *, idle: bool) -> "list[str]":
     from tests.e2e.cov import test_kmodcov_stability_e2e as lane
 
     boot = SimpleNamespace(
         checks=checks_of("CONFIG_PROC_SYSCTL=y\n", "5.4.302"),
         session=SimpleNamespace(scratch=tmp_path),
     )
-    monkeypatch.delenv("OTTO_KMODCOV_LEAK", raising=False)
-    run = lane.Rounds(boot, "kg54-64", 300, idle=idle)
-    assert not [o for o in run.options if o.startswith("leak=")]
-    monkeypatch.setenv("OTTO_KMODCOV_LEAK", "4096")
-    assert [o for o in run.options if o.startswith("leak=")] == said
+    return lane.Rounds(boot, case, idle=idle).options
+
+
+@pytest.mark.parametrize(("idle", "said"), [(True, ["leak=0"]), (False, ["leak=4096"])])
+def test_a_run_that_loses_memory_has_a_control_with_the_same_loads(tmp_path, idle, said):
+    ordinary = StabilityCase("kg54-64", 1, 300, "gcc", "ordinary")
+    leaking = StabilityCase("kg54-64", 1, 300, "gcc", "leaking", 4096)
+    assert not [o for o in _options(tmp_path, ordinary, idle=idle) if o.startswith("leak=")]
+    assert [o for o in _options(tmp_path, leaking, idle=idle) if o.startswith("leak=")] == said
+
+
+@pytest.mark.parametrize("idle", [True, False])
+def test_the_memory_boot_and_its_control_run_with_the_lock_prover_off(tmp_path, idle):
+    ordinary = StabilityCase("kg313-64", 1, 150, "gcc", "ordinary")
+    memory = StabilityCase("kg313-64", 1, 700, "gcc", "memory")
+    assert "prove-locking=off" not in _options(tmp_path, ordinary, idle=idle)
+    assert "prove-locking=off" in _options(tmp_path, memory, idle=idle)
+    for case in (ordinary, memory):
+        assert "sample=50" in _options(tmp_path, case, idle=idle)
 
 
 def test_the_control_boot_makes_the_same_loads_and_the_same_files(guest):
@@ -338,6 +356,32 @@ def test_a_round_can_lose_memory_on_purpose(guest):
     assert parse_progress((out / "progress").read_text()).end == "done 2"
 
 
+def test_the_lock_prover_is_turned_off_before_the_first_round(guest):
+    switch = guest.root / "proc/sys/kernel/prove_locking"
+    switch.parent.mkdir()
+    switch.write_text("1\n")
+    assert guest(1)[0] == 0
+    assert switch.read_text() == "1\n"
+    (guest.root.parent / "out/progress").unlink()
+    rc, out = guest(1, "prove-locking=off")
+    assert rc == 0
+    assert switch.read_text() == "0\n"
+    assert parse_progress((out / "progress").read_text()).end == "done 1"
+
+
+@pytest.mark.parametrize("stuck", [False, True], ids=["no-switch", "reads-back-1"])
+def test_a_lock_prover_that_cannot_be_turned_off_ends_the_run(guest, stuck):
+    switch = guest.root / "proc/sys/kernel/prove_locking"
+    if stuck:
+        switch.parent.mkdir()
+    rc, out = guest(2, "prove-locking=off", STUCK_SWITCH=str(switch) if stuck else "")
+    assert rc == 1
+    text = (out / "progress").read_text()
+    assert text == "stopped 0 prove-locking\n"
+    assert "after 0 rounds" in (judge_progress(text, 0, 1, 2) or "")
+    assert not (guest.root / "loads").read_text()
+
+
 def test_an_option_the_script_does_not_know_fails_the_run(guest):
     rc, out = guest(2, "sampel=2")
     assert rc == 2
@@ -357,7 +401,50 @@ def test_a_boot_is_held_against_its_control_and_its_own_allowance(monkeypatch):
     monkeypatch.setattr(memory, "ALLOWANCE_KB", {"kg54-64": 40})
     assert memory.memory_fault("kg54-64", 100, 60) is None
     assert "lost 41 KiB more" in (memory.memory_fault("kg54-64", 101, 60) or "")
-    assert "no measured memory allowance" in (memory.memory_fault("kg44-64", 0, 0) or "")
+    # An error and no verdict: the proof with the planted leak must not take it for a loss.
+    with pytest.raises(ValueError, match="kg44-64 has no measured memory allowance"):
+        memory.memory_fault("kg44-64", 9999, 0)
+
+
+def _lost(size: int, first: bytes, comm: str = "insmod") -> str:
+    """One block of the kernel's leak report, as 5.4 and 2.6.32 print it."""
+    rows = [f"    {first.ljust(32, b'k')[i : i + 16].hex(' ')}  ................" for i in (0, 16)]
+    return "\n".join(
+        [
+            f"unreferenced object 0xffff8880195bc000 (size {size}):",
+            f'  comm "{comm}", pid 1150, jiffies 4294951407 (age 7.200s)',
+            "  hex dump (first 32 bytes):",
+            *rows,
+            "  backtrace:",
+            "    [<(____ptrval____)>] do_one_initcall+0xba/0x320",
+        ]
+    )
+
+
+PLANTED = memory.PLANTED_TEXT + b"\0"
+
+
+def test_the_leak_detector_is_proved_by_the_planted_block_and_no_other():
+    other, mine = _lost(4096, b"\x5a" * 32), _lost(4096, PLANTED)
+    assert memory.planted_loss_reported(mine, 4096)
+    assert memory.planted_loss_reported(f"{other}\n{mine}\n{other}", 4096)
+    for report in (
+        "",
+        other,
+        # Ten times the size, whose text begins with the same digits.
+        _lost(40960, PLANTED),
+        # Two blocks, each with one half of what the planted one has.
+        f"{other}\n{_lost(64, PLANTED)}",
+        f"{_lost(64, PLANTED)}\n{other}",
+        # The text is in the block, but it is not what the block begins with.
+        _lost(4096, b"k" * 16 + PLANTED),
+    ):
+        assert not memory.planted_loss_reported(report, 4096), report
+
+
+def test_the_leaking_module_writes_the_text_that_is_looked_for():
+    source = (memory.IDLE_SRC / "kmodcov_idle.c").read_text()
+    assert f'snprintf(lost, leak, "{memory.PLANTED_TEXT.decode()}");' in source
 
 
 def test_every_guest_of_the_lane_has_a_measured_allowance():
@@ -530,9 +617,129 @@ def test_the_guests_log_is_taken_away_once_in_a_pause(monkeypatch, tmp_path):
     for name in ("forget_earlier_losses", "lock_prover_starts_on", "_start", "end_of_boot_faults"):
         monkeypatch.setattr(lane, name, nothing)
     boot = SimpleNamespace(session=None, out_dir=tmp_path)
-    run = SimpleNamespace(guest_id="kg54-64", rounds=2, report="", kernel_log="", boot=boot)
+    case = StabilityCase("kg54-64", 1, 2, "gcc", "ordinary")
+    run = SimpleNamespace(case=case, report="", kernel_log="", boot=boot)
     assert asyncio.run(lane._run_and_check(run)) == []
     assert did == ["taken", "go-1", "taken", "go-2", "taken"]
+
+
+@pytest.fixture
+def booted(monkeypatch, tmp_path):
+    """The stability lane without its guest: a boot has the faults and the loss a test sets."""
+    from tests.e2e.cov import test_kmodcov_stability_e2e as lane
+
+    said = SimpleNamespace(faults=[], lost=0, boots=[], options=[])
+
+    @contextlib.contextmanager
+    def lane_boot(request, case, scratch, stager, *, report, idle):
+        said.boots.append(case.id)
+        yield SimpleNamespace(
+            checks=checks_of("CONFIG_PROC_SYSCTL=y\n", "5.4.302"),
+            session=SimpleNamespace(scratch=scratch),
+        )
+
+    async def run_and_check(run):
+        said.options.append(run.options)
+        run.report = f"mem 50 {said.lost} 0 0 0\nmem {run.case.rounds} 0 0 0 0\n"
+        return list(said.faults)
+
+    async def detector_works(_boot):
+        return []
+
+    monkeypatch.setattr(lane, "lane_boot", lane_boot)
+    monkeypatch.setattr(lane, "_run_and_check", run_and_check)
+    monkeypatch.setattr(lane, "_leak_detector_faults", detector_works)
+    monkeypatch.setattr(lane, "_count_faults", lambda run: [])
+    said.lane = lane
+    said.node = SimpleNamespace(stash=pytest.Stash())
+    said.request = SimpleNamespace(node=said.node)
+    said.scratch = SimpleNamespace(mktemp=lambda name: tmp_path / name)
+    return said
+
+
+def _run(booted, test: str, case: StabilityCase, *, control: int = 0) -> "dict[str, object]":
+    """Run the lane's *test* on *case*, whose control boot lost *control*; return its record."""
+    from tests.e2e.cov import _kmodcov_lane_records as records
+
+    controls = {case.control: control}
+    getattr(booted.lane, test)(case, booted.request, booted.scratch, None, controls)
+    return booted.node.stash[records._FACTS]
+
+
+ROUNDS_TEST = "test_every_round_counts_the_same_and_leaves_nothing_behind"
+LEAK_TEST = "test_the_memory_check_finds_a_planted_leak"
+
+
+def test_a_loss_over_the_limit_fails_the_boot_that_is_judged_for_it(booted):
+    booted.lost = 300
+    with pytest.raises(AssertionError, match="lost 300 KiB more"):
+        _run(booted, ROUNDS_TEST, StabilityCase("kg313-64", 1, 700, "gcc", "memory"))
+    with pytest.raises(AssertionError, match="lost 300 KiB more"):
+        _run(booted, ROUNDS_TEST, StabilityCase("kg313-64-plain", 1, 300, "gcc", "ordinary"))
+    # The ordinary boot of that guest measures it all the same, and keeps every other check.
+    ordinary = StabilityCase("kg313-64", 1, 150, "gcc", "ordinary")
+    noted = _run(booted, ROUNDS_TEST, ordinary, control=7)
+    assert noted["memory_judged"] is False
+    assert (noted["memory_growth_kb"], noted["memory_control_kb"]) == (300, 7)
+    booted.faults = ["the lock prover turned itself off"]
+    with pytest.raises(AssertionError, match=r"1 fault.*\n.*lock prover"):
+        _run(booted, ROUNDS_TEST, ordinary)
+
+
+def test_the_planted_leak_is_found_by_the_memory_check_and_by_nothing_else(booted):
+    case = StabilityCase("kg54-64-plain", 1, 300, "gcc", "leaking", 4096)
+    booted.lost = 1000
+    assert _run(booted, LEAK_TEST, case)["memory_judged"] is True
+    booted.faults = ["round 7 dump: demo_main.c:1 counts 2, not 1"]
+    with pytest.raises(AssertionError, match="round 7"):
+        _run(booted, LEAK_TEST, case)
+    booted.faults, booted.lost = [], 256
+    with pytest.raises(AssertionError, match="lost 4096 bytes, and the memory check is content"):
+        _run(booted, LEAK_TEST, case)
+
+
+@pytest.mark.parametrize(
+    ("test", "case"),
+    [
+        (ROUNDS_TEST, StabilityCase("kg54-64", 1, 300, "gcc", "ordinary")),
+        (LEAK_TEST, StabilityCase("kg54-64-plain", 1, 300, "gcc", "leaking", 4096)),
+    ],
+    ids=["rounds", "leak"],
+)
+def test_the_control_boot_is_under_the_limit_of_the_test_that_needs_it(booted, test, case):
+    """pytest's limit here leaves out what fixtures do, so the test itself must boot it."""
+    booted.faults = ["round 7 dump: demo_main.c:1 counts 2, not 1"]
+    with pytest.raises(AssertionError, match=f"^{case.control.id}"):
+        getattr(booted.lane, test)(case, booted.request, booted.scratch, None, {})
+    assert booted.boots == [case.control.id]
+
+
+def test_a_control_boot_runs_once_for_equal_boots_and_as_they_do(booted):
+    kept: dict = {}
+
+    def loss(case: StabilityCase) -> "int | None":
+        return booted.lane._control_loss(case, booted.request, booted.scratch, None, kept)
+
+    booted.lost = 11
+    first = StabilityCase("kg313-64", 1, 150, "gcc", "ordinary")
+    assert loss(first) == loss(StabilityCase("kg313-64", 2, 150, "gcc", "ordinary")) == 11
+    booted.lost = 22
+    memory = StabilityCase("kg313-64", 1, 700, "gcc", "memory")
+    assert (loss(memory), loss(first)) == (22, 11)
+    assert booted.boots == ["kg313-64/control", "kg313-64/memory-control"]
+    assert ["prove-locking=off" in o for o in booted.options] == [False, True]
+    assert all("idle" in o for o in booted.options)
+    assert loss(StabilityCase("kg313-64", 1, 20, "gcc", "ordinary")) is None
+
+
+def test_a_control_boot_that_failed_serves_no_later_boot(booted):
+    kept: dict = {}
+    case = StabilityCase("kg54-64", 1, 300, "gcc", "ordinary")
+    booted.faults = ["the kernel carries the forced-module taint"]
+    for why in ("forced-module", "did not finish"):
+        with pytest.raises(AssertionError, match=why):
+            booted.lane._control_loss(case, booted.request, booted.scratch, None, kept)
+    assert booted.boots == ["kg54-64/control"]
 
 
 def _in_the_library(command: str, root: Path) -> str:

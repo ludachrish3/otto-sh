@@ -14,6 +14,7 @@ import pytest
 from tests._fixtures.kmodcov_image_config import ImageChecks, image_checks
 from tests._fixtures.kmodcov_kernel_log import checkpoint_faults, forced_taint
 from tests._fixtures.kmodcov_matrix import CLEARANCE, cleared
+from tests._fixtures.kmodcov_routes import ROUTES
 from tests.e2e.cov import _kmodcov_guests as guests
 from tests.e2e.cov._kmodcov_cells import (
     IN_PLACE_TREES,
@@ -24,10 +25,12 @@ from tests.e2e.cov._kmodcov_cells import (
     build_cell,
     build_override_library,
     cell,
+    compiler_version,
     trees_kept_as_found,
 )
 from tests.e2e.cov._kmodcov_evidence import collect_evidence
 from tests.e2e.cov._kmodcov_lane_records import NIGHTLY_DIR, note
+from tests.e2e.cov._kmodcov_lanes import ChaosCase, ControlKey, StabilityCase
 from tests.e2e.cov._kmodcov_memory import IDLE_NAMES, build_idle_modules
 from tests.e2e.cov._kmodcov_session import (
     DEMO,
@@ -39,6 +42,7 @@ from tests.e2e.cov._kmodcov_session import (
     host_for,
     prepare,
 )
+from tests.e2e.cov._project5_build import ModuleCompiler, module_compiler
 
 OUT = f"{REMOTE}/out"
 """Where the lane's guest script writes, on the guest."""
@@ -65,8 +69,9 @@ class GuestBuild:
     override: "Path | None"
 
 
-_BUILDS: "dict[tuple[str, bool, bool], GuestBuild]" = {}
-"""The session's builds: a lane boots each guest several times on the same modules."""
+_BUILDS: "dict[tuple[str, str, bool, bool], GuestBuild]" = {}
+"""The session's builds, by guest, compiler and what was built beside the modules: a lane boots
+each guest several times on the same modules, whatever a boot is for and however long it is."""
 
 
 @dataclass(frozen=True)
@@ -79,22 +84,47 @@ class LaneBoot:
     """This test's directory under ``reports/kmodcov-nightly/``."""
 
 
-def _how_it_runs(guest_id: str) -> "tuple[str, str]":
-    """Return QEMU's accelerator for *guest_id* and the architecture of the machine it is on."""
+def _how_it_runs(guest_id: str) -> "dict[str, str | None]":
+    """Return what the record says of the machine *guest_id* runs on, and of how QEMU runs it."""
     unit = f"kmodcov-guest@{guest_id}.service"
+    # One line each, the model's an empty one where the machine does not say.
+    model = "LC_ALL=C lscpu | sed -n '/^Model name: */{s///p;q;}'"
     rc, said = guests._hop(
-        f"uname -m; tr '\\0' ' ' < /proc/$(systemctl show -p MainPID --value {unit})/cmdline"
+        f'uname -m; echo "$({model})"; '
+        f"tr '\\0' ' ' < /proc/$(systemctl show -p MainPID --value {unit})/cmdline"
     )
     assert rc == 0, f"reading {guest_id}'s QEMU command line: {said!r}"
-    arch, _, argv = said.strip().partition("\n")
-    return ("kvm" if re.search(r"-enable-kvm|accel[= ]kvm", argv) else "tcg"), arch.strip()
+    arch, processor, argv = said.lstrip().split("\n", 2)
+    processor = processor.strip()
+    return {
+        "accelerator": "kvm" if re.search(r"-enable-kvm|accel[= ]kvm", argv) else "tcg",
+        "host_arch": arch.strip(),
+        # lscpu prints a dash for a processor it has no name for.
+        "processor": None if processor in ("", "-") else processor,
+    }
+
+
+def _note_the_compiler(
+    node: pytest.Item, case: "StabilityCase | ChaosCase | ControlKey", c: Cell, build: CellBuild
+) -> None:
+    """Put the compiler *build*'s modules name in the record; fail if it is not the one of *case*.
+
+    What was asked for is no evidence: a build that fell back to another compiler would pass
+    every round. Nor is the compiler of *c*, the cell that was built: the modules agree with a
+    wrongly chosen one.
+    """
+    named = module_compiler(build.lib_ko, build.demo_ko, build.demo2_ko)
+    note(node, compiler=str(named), route=c.route)
+    wanted = cell(f"{case.guest}/{case.compiler}")
+    asked = ModuleCompiler(ROUTES[case.compiler].suffix, compiler_version(wanted))
+    assert named == asked, f"{case.id}: the modules were built by {named}, not by {asked}"
 
 
 def _guest_build(
     c: Cell, scratch: Path, stager: TreeStager, *, idle: bool, override: bool
 ) -> GuestBuild:
-    """Return the build for *c*'s guest, made at the guest's first boot of the session."""
-    key = (c.guest, idle, override)
+    """Return the build for *c*, made at its guest's first boot of the session."""
+    key = (c.guest, c.compiler, idle, override)
     if key in _BUILDS:
         return _BUILDS[key]
     stager.hold([c.kernel_id])
@@ -130,8 +160,7 @@ def _guest_build(
 @contextlib.contextmanager
 def lane_boot(
     request: pytest.FixtureRequest,
-    guest_id: str,
-    case_id: str,
+    case: "StabilityCase | ChaosCase | ControlKey",
     scratch: Path,
     stager: TreeStager,
     *,
@@ -139,32 +168,28 @@ def lane_boot(
     idle: bool = False,
     override: bool = False,
 ) -> Iterator[LaneBoot]:
-    """Build for *guest_id*, boot it and push the modules; keep the evidence of a failure.
+    """Build for *case*'s guest, boot it and push the modules; keep the evidence of a failure.
 
     Every fact the lane's record holds is noted as soon as it is known. The guest is
     stopped on the way out, after its evidence was taken, the lane's *report* file among it. *idle*
     also builds and pushes the modules with no coverage, and *override* the library whose
     allocations fail on request.
     """
-    c = cell(f"{guest_id}/gcc")
+    guest_id = case.guest
+    c = cell(f"{guest_id}/{case.compiler}")
     if c.needs_attribution:
         assert cleared(c.column), f"{c.id}: {CLEARANCE[c.column]} does not clear the guest"
     checks = image_checks(guest_id)
-    out_dir = NIGHTLY_DIR / case_id.replace("/", "--")
+    out_dir = NIGHTLY_DIR / case.id.replace("/", "--")
     shutil.rmtree(out_dir, ignore_errors=True)
     out_dir.mkdir(parents=True)
     made = _guest_build(c, scratch, stager, idle=idle, override=override)
     (out_dir / "build.log").write_text(made.cell.output)
+    _note_the_compiler(request.node, case, c, made.cell)
     session = CellSession(c, made.cell, out_dir, scratch)
     with guests.hop_context(), guests.guest_session(guest_id, results_dir=out_dir) as booted:
         try:
-            accelerator, arch = _how_it_runs(guest_id)
-            note(
-                request.node,
-                image_sha256=booted.image_sha256,
-                accelerator=accelerator,
-                host_arch=arch,
-            )
+            note(request.node, image_sha256=booted.image_sha256, **_how_it_runs(guest_id))
             kos = [made.cell.lib_ko, made.cell.demo_ko, made.cell.demo2_ko, *made.idle]
             release = asyncio.run(prepare(session, kos))
             note(request.node, kernel_release=release)

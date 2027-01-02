@@ -528,9 +528,9 @@ def kmod_artifacts_are_stale(
     return any(module_vermagic_release(ko) != hosts.kernel_release for ko in artifacts)
 
 
-def _readelf(ko: Path, flag: str) -> str:
+def _readelf(ko: Path, *flags: str) -> str:
     return subprocess.run(
-        ["readelf", flag, str(ko)], check=True, capture_output=True, text=True
+        ["readelf", *flags, str(ko)], check=True, capture_output=True, text=True
     ).stdout
 
 
@@ -1032,7 +1032,8 @@ def column_docker_argv(
 ) -> list[str]:
     """The ``docker run`` command that runs *argv* in *column*'s image (see :func:`run_in_column`).
 
-    The column's grep shim, when provisioning installed one, is mounted over the
+    The image is never pulled: provisioning makes it on this machine, before anything builds in
+    it. The column's grep shim, when provisioning installed one, is mounted over the
     image's own grep: a workaround for an emulator crash on a non-x86 machine
     (:func:`grep_shim_dir`), absent everywhere else.
     """
@@ -1042,6 +1043,8 @@ def column_docker_argv(
         "docker",
         "run",
         "--rm",
+        "--pull",
+        "never",
         "--platform",
         column.platform,
         "--user",
@@ -1108,6 +1111,46 @@ def column_compiler_version(column: KernelColumn) -> str:
     # A CC that carries flags ("gcc-4.7 -m32") is a command, asked word by word.
     out = run_in_column(column, [*cc.split(), "--version"], cwd=Path("/"), env={}, mounts=[]).stdout
     return compiler_version_from_banner(out.splitlines()[0])
+
+
+CLANG_VERSION = re.compile(r"clang version (\d+\.\d+\.\d+)")
+"""How clang names itself, in its ``--version`` banner and in what it builds."""
+
+
+@dataclass(frozen=True)
+class ModuleCompiler:
+    """The compiler a built module says it was built with."""
+
+    family: str
+    """``gcc`` or ``clang``."""
+    version: str
+
+    def __str__(self) -> str:
+        return f"{self.family} {self.version}"
+
+
+def module_compiler(*modules: Path) -> ModuleCompiler:
+    """Return the one compiler that built *modules*, read from their ``.comment`` sections.
+
+    Every object a compiler writes names it there, and the linker keeps each object's line. A
+    module that names none, or two compilers among the modules' objects, is an error.
+    """
+    found: "set[ModuleCompiler]" = set()
+    for ko in modules:
+        comment = _readelf(ko, "-p", ".comment")
+        named = {ModuleCompiler("clang", v) for v in CLANG_VERSION.findall(comment)}
+        named |= {
+            ModuleCompiler("gcc", compiler_version_from_banner(line))
+            for line in comment.splitlines()
+            if "GCC: (" in line
+        }
+        assert named, f"{ko} names no compiler: {comment!r}"
+        found |= named
+    assert len(found) == 1, (
+        f"{', '.join(ko.name for ko in modules)} were built by more than one compiler: "
+        + ", ".join(sorted(map(str, found)))
+    )
+    return found.pop()
 
 
 _WARNING_LINE = re.compile(r"^(?P<path>[^:\s]+):\d+(?::\d+)?: warning:")

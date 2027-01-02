@@ -2,7 +2,7 @@
 # Load, exercise, dump, reset, exercise, dump and unload otto_kmodcov and two consumers,
 # <rounds> times, inside the guest.
 #
-#   kmodcov_rounds.sh <rounds> <out> [keep-all] [sample=<round>] [keep-caches] [idle] [leak=<bytes>]
+#   kmodcov_rounds.sh <rounds> <out> [keep-all] [sample=<round>] [keep-caches] [idle] [leak=<bytes>] [prove-locking=off]
 #
 # <out> holds `files` (each counter file's path, one a line) and `commands` (one round's
 # exercise). It gains `progress`, one line a round and a last line `done <rounds>` or
@@ -19,6 +19,8 @@
 # idle: a control boot. Modules with no coverage take the library's and the consumers' places, and this script
 # writes the files a dump or an unload would.
 # leak=<bytes>: every round also loads and unloads a module that loses that much.
+# prove-locking=off: the kernel's lock prover is turned off before the first round, for a boot
+# longer than its tables last. A kernel that keeps it on runs no round.
 
 ROUNDS=$1
 OUT=$2
@@ -28,6 +30,7 @@ KEEP_ALL=''
 SAMPLE=''
 IDLE=''
 LEAK=''
+PROVER_OFF=''
 shift 2
 for option; do
     case $option in
@@ -41,6 +44,7 @@ for option; do
             LIB=kmodcov_idle_lib
             ;;
         leak=*) LEAK=${option#*=} ;;
+        prove-locking=off) PROVER_OFF=1 ;;
         *)
             echo "unknown option $option" >> "$OUT/progress"
             exit 2
@@ -131,6 +135,20 @@ one_round() {
     D3=$(take "$OUT/now/unload") || return 1
     step unload-log checkpoint || return 1
 }
+
+# The switch is read back: a write that was accepted is no proof. In one read, for the reason
+# read_uptime gives.
+stop_proving_locks() {
+    echo 0 > "$ROOT/proc/sys/kernel/prove_locking" || return 1
+    [ "$(cat "$ROOT/proc/sys/kernel/prove_locking")" = 0 ]
+}
+
+if [ -n "$PROVER_OFF" ]; then
+    stop_proving_locks || {
+        echo "stopped 0 prove-locking" >> "$OUT/progress"
+        exit 1
+    }
+fi
 
 # An empty digest is a failure too: the status of `take` is that of its last command.
 FIRST=''

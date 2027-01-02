@@ -12,7 +12,6 @@
 #include <linux/module.h>
 #include <linux/moduleparam.h>
 #include <linux/slab.h>
-#include <linux/string.h>
 #include <linux/version.h>
 #include <linux/vmalloc.h>
 
@@ -51,8 +50,12 @@ static int __init idle_init(void)
 	lost = kmalloc(leak, GFP_KERNEL);
 	if (!lost)
 		return -ENOMEM;
-	/* Written, so no kernel can share or defer it; the address is not kept. */
-	memset(lost, 0x5a, leak);
+	/*
+	 * The leak detector shows a block's first bytes, and these tell this one from any other.
+	 * The address is not kept, so without the barrier a compiler leaves the write out.
+	 */
+	snprintf(lost, leak, "otto_lost_block");
+	asm volatile("" : : "r" (lost) : "memory");
 	return 0;
 }
 
