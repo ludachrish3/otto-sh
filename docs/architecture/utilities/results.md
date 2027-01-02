@@ -568,6 +568,14 @@ ran on:
 | a local named session with a terminal (the default of `open_session`) | a `run` that times out is interrupted with `^C`, as on ssh. When the session is closed, every process in the shell's session gets `TERM`, so a command can run its trap; whatever but the shell is still running 5 seconds later (the stop ends sooner once nothing but the shell is left), and the shell, then get the terminal's hang-up and `KILL`: the command and every job the shell started, a `nohup` child, a disowned job and a process that ignores `TERM` included. If otto has to kill the session outright (a forced run, a host moved to another event loop) the shell's session gets `KILL` at once | a process that moved into a session of its own (`setsid`) |
 | a docker container | the `docker exec` client on the parent | the command inside the container, which keeps running ({ref}`docker-exec-stop` has the workaround) |
 
+On a session with a terminal, a command with a `timeout` or `trap` of its own
+can go on after otto has stopped it. GNU `timeout` can take its command out of
+the terminal's foreground, where `^C` does not reach it: write
+`timeout --foreground 60 CMD` instead. A command under `trap '' INT` ignores
+`^C`. GNU `timeout` has `--foreground` from version 8.13 on. With an older
+one, the same can happen to a command of otto's own that has a time limit,
+such as `probe`'s check of a port from a hop.
+
 When a local `exec` ends normally, otto ends its shell's input and waits up
 to 2 seconds for the shell to exit; a shell that does exit gets no signal, so
 a background process the command left keeps running, and one that did not is
