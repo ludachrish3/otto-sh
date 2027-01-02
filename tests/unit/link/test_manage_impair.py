@@ -733,7 +733,7 @@ class TestExpireTimers:
         # Whole conditional wrapped in an outer `bash -c` so the launch string
         # is one opaque word, safe for `_root_run`'s sudo-prefixing to compose
         # with (see otto.host.daemon.launch_command's docstring).
-        assert launch.startswith("bash -c 'if command -v systemd-run")
+        assert launch.startswith("bash -c 'trap exit INT; ")
 
     @pytest.mark.asyncio
     async def test_impair_cancels_stale_timers_first(self) -> None:
@@ -1082,7 +1082,7 @@ class TestScopedTimers:
         assert "tc qdisc del dev eth1.100 parent 1:4 handle 40:" in launch
         assert "parent 1:" in launch.rpartition("handle 40:")[2], "it looks for another leaf"
         assert " && tc qdisc del dev eth1.100 root" in launch
-        assert launch.startswith("bash -c 'if command -v systemd-run")
+        assert launch.startswith("bash -c 'trap exit INT; ")
 
     @pytest.mark.asyncio
     async def test_scoped_impair_cancels_only_its_selectors_v2_timer(self) -> None:

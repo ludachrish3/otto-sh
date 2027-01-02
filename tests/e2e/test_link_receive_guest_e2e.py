@@ -634,8 +634,11 @@ async def test_a_block_that_adds_a_rate_gives_back_the_delay(port: Selector | No
 
 
 _WAYS = {
-    "systemd-run": ("timeout 5 systemd-run", "XDG_RUNTIME_DIR=/run/user/0 timeout 5 systemd-run"),
-    "setsid": ("command -v systemd-run", "command -v no-systemd-run"),
+    "systemd-run": (
+        daemon.user_unit_command(""),
+        f"XDG_RUNTIME_DIR=/run/user/0 {daemon.user_unit_command('')}",
+    ),
+    "setsid": ("systemd-run --user", "no-systemd-run --user"),
 }
 """What to replace in a launch line, so that only this way of launching can work.
 

@@ -499,7 +499,7 @@ def _ps(tunnel: Tunnel, host_id: str) -> str:
 
 
 def _is_launch(cmd: str) -> bool:
-    return cmd.startswith("bash -c 'if command -v systemd-run")
+    return cmd.startswith("bash -c 'trap exit INT; ")
 
 
 class TestAddOverSsh:

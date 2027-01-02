@@ -437,7 +437,9 @@ def bounded_command(command: str, seconds: float, *, timeout_style: "str | None"
     on the host for ``--foreground``: GNU's moves the command to a process
     group of its own without it, where neither a Ctrl-C nor the end of the
     terminal reaches the command. BusyBox's has no such option and needs none.
-    GNU's has it from 8.13 on; with an older one the command goes on.
+    GNU's has it from 8.13 on; with an older one the command goes on. There
+    are others, such as the Rust one of Ubuntu 26.04, so a line must not rely
+    on how one ends after a Ctrl-C: GNU's dies of it, that one exits with 130.
 
     Any other style is a host without ``timeout``: *command* comes back as it
     is, without a bound. ``None``, where nobody measured the host, is such a

@@ -14,6 +14,7 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from typing import Any
 
+from ..host.daemon import user_unit_command
 from ..host.errors import (
     UnsupportedOnUserlandError,
     exec_or_raise,
@@ -41,8 +42,8 @@ TUNNEL_VERSIONS = {
     "bash": "bash -c 'echo $BASH_VERSION' 2>/dev/null",
     "epochrealtime": "bash -c 'echo ${EPOCHREALTIME:+yes}' 2>/dev/null",
     "launcher": (
-        "if command -v systemd-run >/dev/null 2>&1 && timeout 5 systemd-run --user --collect"
-        " --quiet -- true >/dev/null 2>&1; then echo systemd-run; else echo setsid; fi"
+        f"if command -v systemd-run >/dev/null 2>&1 && {user_unit_command('true')}"
+        " >/dev/null 2>&1; then echo systemd-run; else echo setsid; fi"
     ),
 }
 """One single-line fact each. ``launcher`` asks the same question as

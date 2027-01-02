@@ -30,7 +30,13 @@ from otto.host.daemon import (
     split_token,
 )
 from otto.host.process_stop import SESSION_MARK
+from otto.host.userland import bounded_command
 from otto.utils import wait_for
+
+_IN_FIVE_SECONDS = bounded_command(
+    "systemd-run --user --collect -- bash -c", 5, timeout_style="coreutils"
+)
+"""Well inside the timeout of a launch's caller, so a ``systemd-run`` that hangs falls through."""
 
 
 class TestLaunchCommand:
@@ -38,15 +44,14 @@ class TestLaunchCommand:
         cmd = launch_command(
             "otto-impair:v1:lnk:eth1", ["bash", "-c", "sleep 5 && tc qdisc del dev eth1 root"]
         )
-        # Whole if/then/else/fi conditional wrapped in an outer `bash -c` so the
+        # The whole script is wrapped in an outer `bash -c` so the
         # returned string is one opaque word — safe for a caller to splice into
         # a larger command by naive textual prefixing (e.g. sudo). The real
-        # systemd-run invocation is folded INTO the if condition (falls through
-        # to setsid when systemd-run is present but unusable — no dbus session)
-        # and bounded by `timeout 5` so a hang-shaped failure also folds through.
+        # systemd-run invocation is its own question (falls through to setsid
+        # when systemd-run is missing, or present but unusable — no dbus session)
+        # and bounded so a hang-shaped failure also folds through.
         assert cmd.startswith("bash -c ")
-        assert "if command -v systemd-run >/dev/null 2>&1 && " in cmd
-        assert "timeout 5 systemd-run --user" in cmd
+        assert _IN_FIVE_SECONDS in cmd
         assert "setsid bash -c" in cmd
         assert "otto-impair:v1:lnk:eth1" in cmd
 
@@ -65,7 +70,7 @@ class TestLaunchCommand:
         assert linger != -1, "systemd branch must best-effort enable linger"
         assert systemd_run != -1
         assert linger < systemd_run, "linger must be enabled BEFORE the unit launches"
-        assert "loginctl enable-linger >/dev/null 2>&1 || true" in cmd
+        assert "loginctl enable-linger; " in cmd
 
     def test_fallback_starts_the_daemon_without_the_session_mark(self) -> None:
         # A shell session without a terminal exports the session mark, and a
@@ -75,9 +80,9 @@ class TestLaunchCommand:
         # branch's unit gets the user manager's environment and is unchanged.
         cmd = launch_command("otto-impair:v1:lnk:eth1", ["sleep", "5"])
         assert f"( unset {SESSION_MARK}; setsid bash -c" in cmd
-        systemd_branch = cmd[: cmd.index("then :; else")]
+        systemd_branch = cmd[: cmd.index("|| (")]
         assert "unset" not in systemd_branch
-        assert "timeout 5 systemd-run --user --collect --quiet -- bash -c" in systemd_branch
+        assert _IN_FIVE_SECONDS in systemd_branch
 
 
 _LAUNCHERS = pytest.mark.parametrize("build", [launch_command, short_launch_command])
