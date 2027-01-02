@@ -376,10 +376,9 @@ def replay(writes, *, user: str = "admin", **model_kw) -> ShellModel:
 class ModelIO:
     """ProxyIO backed by :class:`ShellModel` -- an honest shell, not a script.
 
-    ``expect`` honours its timeout for real (``asyncio.wait_for`` over an
-    event that never fires when the shell has nothing to say), so the engine's
-    own settle and probe budgets are exercised rather than waved through by a
-    fake that returns instantly no matter what it was asked for.
+    ``expect`` times out whenever the shell has nothing to say, so the engine's own
+    settle and probe budgets do run out. It does so at once: the model says nothing
+    later, so no test has to sit the time out.
     """
 
     def __init__(self, shell: ShellModel) -> None:
@@ -400,6 +399,8 @@ class ModelIO:
     ) -> str:
         reply = self.shell.reply()
         if reply is None or not re.search(pattern, reply):
-            await asyncio.wait_for(asyncio.Event().wait(), timeout)
-            raise AssertionError("unreachable")
+            # The model answers what was sent and says nothing later, so the wait can
+            # only run out: it does so at once.
+            await asyncio.sleep(0)
+            raise asyncio.TimeoutError(f"nothing matched {pattern!r} in {timeout} s")
         return reply

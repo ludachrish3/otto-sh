@@ -34,8 +34,14 @@ from otto.result import CommandResult
 from otto.utils import wait_for, wait_for_async
 from scripts.process_group import process_state, session_members
 from tests.unit.host._nc_listener_helpers import userland
-from tests.unit.host._pty_session import PTY_SHELLS, PtySession, pty_session
-from tests.unit.host.test_exec_frame import ARMED, _cancel_once_armed
+from tests.unit.host._pty_session import (
+    ARMED,
+    PTY_SHELLS,
+    PtySession,
+    owned_run_expired,
+    pty_session,
+)
+from tests.unit.host.test_exec_frame import _cancel_once_armed
 from tests.unit.host.test_exec_stdin import _FD3_SHELLS
 from tests.unit.host.test_frame_shell_portability import FRAME_EDGE_CASES
 
@@ -238,12 +244,12 @@ async def test_the_identity_mark_survives_an_owned_exec(name):
 @pytest.mark.parametrize("name", PTY_SHELLS)
 async def test_a_timed_out_owned_run_leaves_the_session_usable(name):
     async with pty_session(name, rc=_rc(name)) as s:
-        stopped = await _go(s, 'echo arm""ed; sleep 30', "run", True, timeout=1.0)
+        stopped = await owned_run_expired(s)
         owned = await _go(s, "echo ok", "run", True)
         unowned = await _go(s, "echo ok", "run", False)
         alias = await s.run_cmd(cmd="alias rm", timeout=5)
     assert stopped.timed_out
-    assert "armed" in stopped.output
+    assert ARMED in stopped.output
     assert (owned.output, unowned.output, alias.retcode) == ("ok", "ok", 0)
 
 
