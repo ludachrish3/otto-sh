@@ -7,15 +7,18 @@ stop that could not confirm the shell leaves it.
 
 import asyncio
 import contextlib
+import contextvars
 from collections.abc import Awaitable, Callable, Iterator
 from typing import Any
 
 import pytest
+from pydantic import SecretStr
 
 from otto.host.element import Element
 from otto.host.elevated_transfer import transfer_elevation
 from otto.host.errors import SwitchedSessionEndedError
 from otto.host.local_host import LocalHost
+from otto.host.login_proxy import LOGIN_PROXIES, register_login_proxy, run_undo
 from otto.host.options import ConsoleOptions
 from otto.host.session_setup import SESSION_SETUPS, SessionSetup, register_session_setup
 from otto.host.unix_host import UnixHost
@@ -23,7 +26,7 @@ from otto.lifecycle import compensate, undone_after
 from otto.logger.mode import LogMode
 from otto.models.base import Cred
 from otto.result import CommandResult
-from otto.utils import Status
+from otto.utils import Status, wait_for_async
 from tests._fixtures.elevation_shell import ElevationSession, ElevationShell, attach, attach_next
 from tests.unit.host._sessions import host_session
 
@@ -279,6 +282,79 @@ async def test_an_exec_of_an_undo_runs_as_the_login(monkeypatch) -> None:
     async with host.as_user(user="alice"), undone_after(lambda: host.exec("true"), what="undo"):
         ended._alive = False
     assert asked == [None]
+
+
+class _EndsWithExit(ElevationSession):
+    """A session whose connection is lost as the inner ``exit`` of a switch back is typed."""
+
+    async def write_transport(self, data: "str | SecretStr") -> None:
+        await super().write_transport(data)
+        if data == "exit\n":
+            self._alive = False
+
+
+@pytest.mark.parametrize("lost", ["with the exit", "after its proof"])
+@pytest.mark.asyncio
+async def test_a_switch_back_types_nothing_into_the_next_session(lost: str, monkeypatch) -> None:
+    """Two hops, two ``exit`` lines: the second one would end the login's new shell."""
+    host = _host()
+    host.creds = [*CREDS[:2], Cred(login="root", password="r", proxy="su", via="alice")]
+    kind = _EndsWithExit if lost == "with the exit" else ElevationSession
+    ended, fresh = _sessions(host, kind(ElevationShell(accounts=ACCOUNTS)))
+
+    async def undone(*args: Any) -> None:
+        await run_undo(*args)
+        ended._alive = False
+
+    monkeypatch.setattr("otto.host.login_proxy.run_undo", undone)
+    async with host.as_user(user="root"):
+        pass
+    assert ended.shell.writes_of("exit") == 1
+    assert fresh.shell.writes == []
+    assert (await host.run("id -un")).only.output == "admin"
+
+
+@pytest.mark.asyncio
+async def test_the_later_lines_of_a_proxy_s_own_undo_reach_no_other_session() -> None:
+    async def undo(io: Any, _ctx: object) -> None:
+        await io.send("exit\n")
+        await io.send("rm -r work\n")
+
+    register_login_proxy("two-lines", LOGIN_PROXIES.get("su").fn, undo=undo, prompt="[Pp]assword")
+    try:
+        host = _host()
+        host.creds = [CREDS[0], Cred(login="root", password="r", proxy="two-lines")]
+        ended, fresh = _sessions(host, _EndsWithExit(ElevationShell(accounts=ACCOUNTS)))
+        async with host.as_user(user="root"):
+            pass
+    finally:
+        LOGIN_PROXIES.unregister(name="two-lines")
+    assert ended.shell.writes_of("exit") == 1
+    assert fresh.shell.writes == []
+
+
+@pytest.mark.asyncio
+async def test_a_switch_back_that_waited_for_the_line_sees_the_new_manager() -> None:
+    """The connections were rebuilt while another task held the line."""
+    host = _host()
+    ended, fresh = _sessions(host)
+    block = host.as_user(user="root")
+    await block.__aenter__()
+    async with host._default_line_turn():
+        # A context without the turn, or the task would count as its holder's.
+        leaves = contextvars.Context().run(asyncio.create_task, block.__aexit__(None, None, None))
+        await wait_for_async(
+            lambda: bool(host._line_lock._lock._waiters),
+            5,
+            interval=0,
+            on_timeout="no waiter",
+        )
+        host.rebuild_connections()
+        attach_next(host, fresh)
+    await leaves
+    assert ended.shell.writes_of("exit") == 0
+    assert fresh.shell.writes == []
+    assert (await host.run("id -un")).only.output == "admin"
 
 
 @pytest.mark.asyncio

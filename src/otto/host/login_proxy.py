@@ -959,24 +959,89 @@ async def perform_switch(
     return hops
 
 
-async def undo_hops(
+class _SwitchedSessionGoneError(LoginProxyError):
+    """The switched session ended, and the switch with it: an undo has nothing more to type."""
+
+
+@final
+class _BoundIO:
+    """*io* while *switched* is the session it types into; refused from then on.
+
+    The caller holds the turn of that line, so between the check and the typing *io* waits
+    for nothing, and *io* never opens a session in place of *switched*.
+    """
+
+    __slots__ = ("_io", "_live", "_switched")
+
+    def __init__(
+        self, io: ProxyIO, switched: "ShellSession", live: Callable[[], "ShellSession | None"]
+    ) -> None:
+        self._io = io
+        self._switched = switched
+        self._live = live
+
+    def require(self) -> None:
+        """Raise once the session is gone."""
+        if self._live() is not self._switched:
+            raise _SwitchedSessionGoneError("the switched session has ended")
+
+    async def send(self, text: str | SecretStr, *, log: LogMode = LogMode.NORMAL) -> None:
+        self.require()
+        await self._io.send(text, log=log)
+
+    async def expect(
+        self,
+        pattern: str | re.Pattern[str],
+        *,
+        timeout: float = DEFAULT_COMMAND_TIMEOUT,
+        log: LogMode = LogMode.NORMAL,
+    ) -> str:
+        self.require()
+        return await self._io.expect(pattern, timeout=timeout, log=log)
+
+
+async def undo_switch(
+    *,
     io: ProxyIO,
-    creds: list[Cred],
+    creds: Callable[[], list[Cred]],
     applied: list[Cred],
     prev: str,
     host_id: str,
-    shell_prefix: str,
-    protocol: str | None,
+    shell_prefix: Callable[[], str],
+    term: str | None,
+    switched: "ShellSession",
+    live: Callable[[], "ShellSession | None"],
+    turn: Callable[[], contextlib.AbstractAsyncContextManager[None]],
 ) -> None:
-    """Undo *applied*, the hops of a switch from *prev*, innermost first (:func:`run_undo`).
+    """Undo *applied*, the hops of a switch of *switched* from *prev*, and record *prev* there.
 
-    Each via account is looked up under *protocol*, as :func:`perform_switch`
-    looked it up: a custom undo that needs its password gets the one the switch used.
+    The one undo of a scoped switch (the host's and a named session's ``as_user``),
+    innermost hop first (:func:`run_undo`), in *turn*. Once *switched* is no longer the
+    session that *live* returns, the switch died with it: nothing more is typed, and that is
+    no error. An undo that fails or is cut short ends the session, whose shell may still be
+    another user's; what the caller looks up for it is callables, so that failing counts. Each via
+    account is looked up under *term*, as :func:`perform_switch` looked it up: a custom undo
+    that needs its password gets the one the switch used.
+
+    Raises:
+        LoginProxyError: a hop was not undone.
     """
-    for i, hop in enumerate(reversed(applied)):
-        via_login = applied[-i - 2].login if i + 1 < len(applied) else prev
-        via = cred_for(creds, via_login, protocol) or Cred(login=via_login)
-        await run_undo(io, hop, via, host_id, shell_prefix)
+    undone = False
+    try:
+        async with turn():
+            bound = _BoundIO(io, switched, live)
+            for i, hop in enumerate(reversed(applied)):
+                bound.require()
+                via_login = applied[-i - 2].login if i + 1 < len(applied) else prev
+                via = cred_for(creds(), via_login, term) or Cred(login=via_login)
+                await run_undo(bound, hop, via, host_id, shell_prefix())
+        undone = True
+    except _SwitchedSessionGoneError:
+        undone = True
+    finally:
+        if not undone:
+            switched._alive = False  # noqa: SLF001 — the session this module switches
+        switched.current_user = prev
 
 
 async def switch_and_stamp(
@@ -1014,7 +1079,8 @@ async def switch_and_stamp(
             (:func:`~otto.host.command_frame.shell_prefix`).
         term: the session's term, which picks among same-login creds.
         session: the session the switch was typed into, asked for only after
-            a refusal: it may be at a password prompt then. It is kept where
+            a refusal or a cancel: it may be at a password prompt then, or
+            past it. A cancel goes on once the session is dealt with. It is kept where
             its shell names *current_user* afterwards, and ended otherwise; a
             hop already made is not undone, and its shell names another user.
             ``None`` where the caller closes the session of a refused switch.
@@ -1028,11 +1094,17 @@ async def switch_and_stamp(
         applied = await perform_switch(
             io, creds, user, password, current_user, host_id, shell_prefix, protocol=term
         )
-    except LoginProxyError:
+    except (LoginProxyError, asyncio.CancelledError) as exc:
         typed_into = session() if session is not None else None
         if typed_into is not None:
-            await typed_into._leave_refused_switch(  # noqa: SLF001 — the session this module switches
-                lambda: prove_identity(io, host_id=host_id, user=current_user, marking="")
+            from ..lifecycle import compensate, held_cancellation  # only a failed switch needs it
+
+            await compensate(
+                typed_into._leave_refused_switch(  # noqa: SLF001 — the session this module switches
+                    lambda: prove_identity(io, host_id=host_id, user=current_user, marking="")
+                ),
+                what=f"{host_id}: leave a switch to {user or ROOT_LOGIN!r} that did not finish",
+                held=held_cancellation(exc),
             )
         raise
     stamp(applied[-1].login or ROOT_LOGIN)

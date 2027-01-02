@@ -82,7 +82,7 @@ from .login_proxy import (
     prove_identity,
     run_proxy,
     switch_and_stamp,
-    undo_hops,
+    undo_switch,
 )
 from .output_codec import (
     _OTTO_GROUP,
@@ -3809,9 +3809,9 @@ class ShellSession(ABC, _ReadHookGuard):
                 self._alive = False
 
     async def _leave_refused_switch(self, proven: Callable[[], Awaitable[bool]]) -> None:
-        """Get the shell back after a refused user switch, or end the session.
+        """Get the shell back after a refused or cancelled user switch, or end the session.
 
-        The refusal can leave ``su`` waiting for a password. The stop is a timed-out
+        Either can leave ``su`` waiting for a password. The stop is a timed-out
         command's (:meth:`_stop_under_bound`), and what it waits for is the shell's answer to
         the recovery probe. The session is kept only where that answer came and *proven* then
         says, within the stop's bound again, that the shell named the user it was before: a
@@ -6388,18 +6388,21 @@ class HostSession:
         # `is None` check above still narrows it.
         creds = self._creds
 
-        async def _undo() -> None:
-            async with held_turn(_handle_turn(self)):
-                await _undo_in_turn()
+        session = self._session
 
-        async def _undo_in_turn() -> None:
-            # A session that is no longer alive has no shell to leave: typing
-            # the undo would only replace the block's error with a refusal.
-            if not self.alive:
-                return
-            prefix = self._session._new_shell_prefix()  # noqa: SLF001 — the session this handle wraps
-            await undo_hops(self, creds, applied, prev, self._host_id, prefix, protocol=self._term)
-            self._session.current_user = prev
+        async def _undo() -> None:
+            await undo_switch(
+                io=self,
+                creds=lambda: creds,
+                applied=applied,
+                prev=prev,
+                host_id=self._host_id,
+                shell_prefix=session._new_shell_prefix,  # noqa: SLF001 — the session this handle wraps
+                term=self._term,
+                switched=session,
+                live=lambda: session if self.alive else None,
+                turn=lambda: held_turn(_handle_turn(self)),
+            )
 
         # Same contract as PosixPrivilege.as_user's shielded undo: hold a
         # cancellation until every hop is unwound, then re-raise; the body's

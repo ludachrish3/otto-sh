@@ -70,7 +70,7 @@ from .login_proxy import (
     _may_challenge,
     cred_for,
     switch_and_stamp,
-    undo_hops,
+    undo_switch,
 )
 from .userland import SUDO_FORM_ADVICE, SUDO_FORM_SHELL, UserlandHost
 
@@ -947,36 +947,21 @@ class PosixPrivilege(UserlandHost):
     async def _undo_switch(
         self, applied: "list[Cred]", prev: str, switched: "ShellSession | None"
     ) -> None:
-        """Unwind *applied* innermost-first in *switched*, restoring ``current_user`` to *prev*.
-
-        Only the session that was switched is typed into. When it is no
-        longer the live default session (a stop that could not confirm the
-        shell left it dead), the switch died with it: there is nothing to
-        undo, nothing is typed and no session is opened to type into. Its
-        stamp is still put back. The undo is one turn of the default session,
-        as the switch is.
-        """
-        async with self._default_line_turn():  # ty: ignore[missing-attribute]
-            await self._undo_switch_in_turn(applied, prev, switched)
-
-    async def _undo_switch_in_turn(
-        self, applied: "list[Cred]", prev: str, switched: "ShellSession | None"
-    ) -> None:
-        """:meth:`_undo_switch`'s body, inside the default session's turn."""
-        mgr = self._live_session_mgr()  # ty: ignore[missing-attribute]
-        if switched is None or mgr._live_default_session() is not switched:  # noqa: SLF001 — intra-package read of the switched session
-            if switched is not None:
-                switched.current_user = prev
+        """Undo the switch in *switched*, the session it was typed into, and in no other."""
+        if switched is None:
             return
-        await undo_hops(
-            _HostProxyIO(self),
-            self._switch_creds(),
-            applied,
-            prev,
-            getattr(self, "name", ""),
-            self._shell_prefix(),
+        await undo_switch(
+            io=_HostProxyIO(self),
+            creds=self._switch_creds,
+            applied=applied,
+            prev=prev,
+            host_id=getattr(self, "name", ""),
+            shell_prefix=self._shell_prefix,
             # getattr, not self.term: see _su_cred's note above — this
             # mixin also backs term-less hosts (LocalHost, DockerContainerHost).
-            protocol=getattr(self, "term", None),
+            term=getattr(self, "term", None),
+            switched=switched,
+            # The manager too is asked for each time: the connections may have been rebuilt.
+            live=lambda: self._live_session_mgr()._live_default_session(),  # noqa: SLF001 — intra-package read of the switched session  # ty: ignore[missing-attribute]
+            turn=self._default_line_turn,  # ty: ignore[missing-attribute]
         )
-        mgr._set_current_user(prev)  # noqa: SLF001 — intra-package access to SessionManager._set_current_user to restore prior user
