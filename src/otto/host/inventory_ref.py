@@ -46,7 +46,8 @@ def recording_fields() -> bool:
     """Return whether a recording of where each host value comes from is live.
 
     The question every recording site asks before it imports
-    :mod:`otto.host.provenance` or builds anything for it.
+    :mod:`otto.host.provenance` or makes an entry, winner or note for it. (The
+    overlay of a host's values names their layers without asking.)
     """
     return FIELD_RECORDING.get() is not None
 

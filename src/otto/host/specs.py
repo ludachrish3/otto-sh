@@ -69,7 +69,6 @@ from .construction import (
     Omit,
     Resolve,
     RuntimeOnly,
-    _effective_default,
     _issue_readiness,
     _open_record,
     _required_params,
@@ -96,6 +95,7 @@ from .options import DEFAULT_RELEASE_QUIET, validate_release_quiet
 from .os_profile import constructing_with
 from .power import POWER_CONTROLLERS, PowerConstructionError, PowerEnv
 from .remote_host import RemoteHost, make_host_id
+from .resolution import effective_default
 from .toolchain import Toolchain, ToolchainTool
 from .transfer import TRANSFER_BACKENDS
 
@@ -992,7 +992,7 @@ class HostSpec(OttoModel):
         own static checks can skip it. The value is the one the host gets: the
         entry's or its profile's, else the host class's declared default.
         """
-        if not _effective_default(self, ctx.entry.cls, "netem_capable"):
+        if not effective_default(self, ctx.entry.cls, "netem_capable"):
             return
         if any(c.pin_field == "impairer" for c in menu_capabilities(self._host_family)):
             return
@@ -1201,7 +1201,7 @@ class UnixHostSpec(HostSpec):
                 )
         # The key is the mistake, whatever its value: ranking a host that can
         # never be a parent is a lab.json error worth naming at load.
-        if "docker_priority" in self.model_fields_set and not _effective_default(
+        if "docker_priority" in self.model_fields_set and not effective_default(
             self, ctx.entry.cls, "docker_capable"
         ):
             raise ValueError(

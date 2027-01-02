@@ -104,8 +104,9 @@ class ProfileFields:
     Held exactly as a ``lab.json`` entry would hold them (strings for
     ``command_frame`` / ``filesystem``, tables for the ``*_options``, plain
     scalars otherwise), frozen with :meth:`~otto.registry.FrozenMap.freeze_json`.
-    The host factory thaws and merges them, then runs its usual
-    string-to-instance coercion, so a profile never builds typed objects."""
+    :func:`otto.host.resolution.overlay` thaws and merges them, and the host's
+    spec then runs its usual string-to-instance coercion, so a profile never
+    builds typed objects."""
 
     login_prompt: str | None = None
     """Regex the ``console`` term matches against the end of the line to

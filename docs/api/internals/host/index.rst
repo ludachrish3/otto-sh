@@ -30,6 +30,7 @@ host internals
    construction
    specs
    option_specs
+   resolution
    factory
    lab_info
    element

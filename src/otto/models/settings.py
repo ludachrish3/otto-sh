@@ -899,7 +899,7 @@ class ReservationFile(OttoModel):
 # ---------------------------------------------------------------------------
 
 # The option tables accepted under [host_preferences."<selector>"], each mapped
-# to the spec that validates it. Keys mirror host.factory.OPTIONS_KEYS (a drift
+# to the spec that validates it. Keys mirror host.resolution.OPTIONS_KEYS (a drift
 # test keeps them in lockstep). All but the last two are per-protocol;
 # userland_options describes the device itself, and is settable here so a
 # product can answer for a whole class of hosts at once; reboot_options bounds

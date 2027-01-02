@@ -26,8 +26,9 @@ reaches them.
 Outside :func:`recording` this module is not even imported: every site asks
 :func:`otto.host.inventory_ref.recording_fields` first, which reads the
 context variable :func:`recording` sets, in a module every lab build has
-loaded already. A build that explains nothing loads, builds and notes
-nothing for it.
+loaded already. A build that explains nothing loads nothing for it and
+makes no entry, winner or note; the overlay of a host's values names their
+layers in every build (:attr:`otto.host.resolution.Overlay.ranks`).
 """
 
 import contextlib
@@ -41,6 +42,7 @@ from typing import Any
 from typing_extensions import final
 
 from .inventory_ref import FIELD_RECORDING
+from .resolution import CLASS_RANK, HOST_RANK, PROFILE_RANK
 
 
 class FieldLayer(enum.Enum):
@@ -290,16 +292,6 @@ def note(
     )
 
 
-PROFILE_RANK = 0
-"""A merged value's source in :func:`note_merge`: the ``os_type`` profile's defaults."""
-
-HOST_RANK = 1
-"""A merged value's source in :func:`note_merge`: the host dict."""
-
-PREFERENCE_RANK = 2
-"""A merged value's source in :func:`note_merge`: a ``[host_preferences]`` option default."""
-
-
 def note_merge(
     *,
     sources: "Mapping[str, int]",
@@ -308,12 +300,13 @@ def note_merge(
     profile: str,
     selectors: "Mapping[str, Mapping[str, str]]",
 ) -> None:
-    """Note the winner of each value the host factory's merge reports in *sources*.
+    """Note the winner of each value of a host entry's overlay, from the layers in *sources*.
 
     *sources* maps each merged value (``ip``, ``ssh_options.port``) to the
     layer it came from, as the merge overlaid them
-    (:data:`PROFILE_RANK`, :data:`HOST_RANK`, :data:`PREFERENCE_RANK`), so
-    the precedence is the merge's own. A host dict field is the record's
+    (:attr:`otto.host.resolution.Overlay.ranks`), so the precedence is the
+    merge's own. A list that only the host class states has no winner: no
+    layer supplied it. A host dict field is the record's
     when the inventory join supplied it (:func:`joined`), else the lab
     data's; a profile default names *profile*; an option default names its
     *selectors* entry. The creds the join decided were attributed by its
@@ -326,7 +319,7 @@ def note_merge(
     supplied = entry.supplied
     for name, rank in sources.items():
         top, _, option = name.partition(".")
-        if top == "creds":
+        if top == "creds" or rank == CLASS_RANK:
             continue
         if rank == PROFILE_RANK:
             note(field=name, layer=FieldLayer.OS_PROFILE, detail=profile)
