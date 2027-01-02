@@ -24,6 +24,7 @@ from otto.models.settings import DeclaredEntrySpec, DevToolEntrySpec
 from tests.e2e.cov import _kmodcov_cells as cells
 from tests.e2e.cov import _kmodcov_methods as methods
 from tests.e2e.cov._project5_build import (
+    DEMO2_SRC,
     DEMO_SRC,
     KERNEL_PRODUCT,
     PROJECT5,
@@ -94,6 +95,47 @@ def test_a_kernel_with_the_fault_injector_registers_through_demo_fail(tmp_path):
             "|-DSTUB_CONSUMER|-DSTUB_CONSUMER"
         ),
     }
+
+
+def _configured(tree: Path, text: str) -> Path:
+    tree.mkdir(exist_ok=True)
+    (tree / ".config").write_text(text)
+    return tree
+
+
+def test_the_build_without_kbuild_adds_what_the_kbuild_file_adds(tmp_path):
+    """The same source, uncovered, and the same flag on the same unit: read from that file."""
+    plain, faulty = _kbuild(tmp_path), _kbuild(tmp_path, "CONFIG_FAULT_INJECTION=y")
+    (added,) = set(faulty["objs"].split()) - set(plain["objs"].split())
+    flag = faulty["cflags"].split("|")[0].removeprefix(plain["cflags"].split("|")[0]).strip()
+    tree = _configured(tmp_path / "linux", "CONFIG_FAULT_INJECTION=y\n")
+    assert cells.fault_injection_options(tree, DEMO_SRC) == [
+        "--no-coverage",
+        str(DEMO_SRC / added.replace(".o", ".c")),
+        "--cflag",
+        f"demo_main.c:{flag}",
+    ]
+    assert cells.fault_injection_options(tree, DEMO2_SRC) == []
+    _configured(tree, "# CONFIG_FAULT_INJECTION is not set\n")
+    assert cells.fault_injection_options(tree, DEMO_SRC) == []
+
+
+@pytest.mark.parametrize(
+    "kbuild",
+    [
+        # Another spelling of the condition, no object from elsewhere, and no flag.
+        "ifdef CONFIG_FAULT_INJECTION\nx-y := a.o aside/fail.o\nCFLAGS_a.o += -DX\nendif\n",
+        "ifeq ($(CONFIG_FAULT_INJECTION),y)\nCFLAGS_a.o += -DX\nendif\n",
+        "ifeq ($(CONFIG_FAULT_INJECTION),y)\nx-y := a.o aside/fail.o\nendif\n",
+    ],
+)
+@pytest.mark.parametrize("config", ["CONFIG_FAULT_INJECTION=y\n", ""])
+def test_a_kbuild_file_whose_fault_injection_cannot_be_read_is_refused(tmp_path, kbuild, config):
+    """A demo built without it would be found out only on a guest, or not at all."""
+    (tmp_path / "Kbuild").write_text(kbuild)
+    tree = _configured(tmp_path / "linux", config)
+    with pytest.raises(ValueError, match="CONFIG_FAULT_INJECTION"):
+        cells.fault_injection_options(tree, tmp_path)
 
 
 def test_every_source_beside_the_units_is_built_on_every_kernel(tmp_path):

@@ -161,7 +161,7 @@ def build_controls(
     """
     lib = _kept(build.lib_ko, scratch / "cell")
     demo = _kept(build.demo_ko, scratch / "cell")
-    if c.compiler == "gcc":
+    if c.route == "kbuild":
         no_table = without_version_tables(demo, scratch / "no-table" / demo.name)
         missing = without_version_entry(demo, SYMBOL, scratch / "missing" / demo.name)
         wrong = with_wrong_version(demo, SYMBOL, scratch / "wrong" / demo.name)

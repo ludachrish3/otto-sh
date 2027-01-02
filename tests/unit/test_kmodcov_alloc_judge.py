@@ -5,7 +5,7 @@ from pathlib import Path
 import pytest
 
 from tests._fixtures.kmodcov_kernel_log import checkpoint_faults, injected_reports
-from tests._fixtures.kmodcov_routes import INJECTION_METHODS, InjectionMethods
+from tests._fixtures.kmodcov_routes import INJECTION_METHODS, ROUTES, InjectionMethods
 from tests._fixtures.paths import CHECKOUT_ROOT
 from tests.e2e.cov import _kmodcov_alloc_judge as judge
 from tests.e2e.cov._kmodcov_chaos_judge import (
@@ -15,12 +15,17 @@ from tests.e2e.cov._kmodcov_chaos_judge import (
     parse_events,
     vacuous,
 )
-from tests.e2e.cov._kmodcov_override import DUMP_SITES, SEED_BUFFER, site_lines
+from tests.e2e.cov._kmodcov_override import site_lines, sites
 
 # It tests the kernel-coverage lanes' helpers, which run on one Python only.
 pytestmark = pytest.mark.interpreter_agnostic
 
-LINES = site_lines(CHECKOUT_ROOT / "tests/project5/third_party/otto_kmodcov")
+SITES = {compiler: sites(compiler) for compiler in ROUTES}
+LINES = {
+    compiler: site_lines(CHECKOUT_ROOT / "tests/project5/third_party/otto_kmodcov", own)
+    for compiler, own in SITES.items()
+}
+every_compiler = pytest.mark.parametrize("compiler", ROUTES)
 FILTER = InjectionMethods(load=(), dump=("filter",))
 OLD, NEW = "2.6.25.20", "5.4.302"
 A, B = "a" * 32, "b" * 32
@@ -54,10 +59,15 @@ def _units(errno="-", before=A, after=A, size="900") -> str:
 
 
 def _faults(
-    events: str, log: str, methods: InjectionMethods = FILTER, release: str = NEW
+    events: str,
+    log: str,
+    methods: InjectionMethods = FILTER,
+    release: str = NEW,
+    compiler: str = "gcc",
 ) -> "list[str]":
     log = _mark(1) + log + _mark(2)
-    return judge.attempt_faults(parse_events(events), log, methods, LINES, WHOLE, release)
+    own = SITES[compiler], LINES[compiler]
+    return judge.attempt_faults(parse_events(events), log, methods, *own, WHOLE, release)
 
 
 def test_a_dump_that_failed_inside_the_library_is_what_the_method_owes():
@@ -276,8 +286,10 @@ def test_a_units_whole_size_is_that_of_the_first_files_set_aside(tmp_path):
     assert len(_faults(short, IN_DUMP)) == 3
 
 
-def _override(site: int, line: int, *, result="ENOMEM", units="", operation="dump-demo"):
-    _, where = judge.SITES[site]
+def _override(
+    site: int, line: int, *, result="ENOMEM", units="", operation="dump-demo", compiler="gcc"
+):
+    _, where = SITES[compiler].numbered[site]
     log = f"kmodcov-override: failed {where.operation} at {where.file}:{line} for 812\n"
     event = _event(
         result, method="override", operation=operation, units=units, site=f"site 1 {site}\n"
@@ -286,8 +298,9 @@ def _override(site: int, line: int, *, result="ENOMEM", units="", operation="dum
 
 
 def test_the_override_must_reach_the_site_it_was_given_and_leave_the_files_alone():
-    seed = judge.SITES.index(("dump", SEED_BUFFER))
-    line = LINES[SEED_BUFFER][0]
+    buffer = SITES["gcc"].seed_buffer
+    seed = SITES["gcc"].numbered.index(("dump", buffer))
+    line = LINES["gcc"][buffer][0]
     methods = InjectionMethods(load=(), dump=("override",))
 
     def own(faults):
@@ -296,12 +309,42 @@ def test_the_override_must_reach_the_site_it_was_given_and_leave_the_files_alone
     good = _faults(*_override(seed, line, units=_units()), methods)
     assert own(good) == []
     # The other three sites of a dump are still owed.
-    assert len(good) == len(DUMP_SITES) - 1
+    assert len(good) == len(SITES["gcc"].dump) - 1
     assert own(_faults(*_override(seed, line + 500, units=_units()), methods))
     assert own(_faults(*_override(seed, line, units=_units(after=B)), methods))
     assert own(_faults(*_override(seed, line, units=_units(), result="ok"), methods))
     event, _ = _override(seed, line, units=_units())
     assert any("was never reached" in f for f in _faults(event, "", methods))
+
+
+LOADS = InjectionMethods(load=("override",), dump=())
+
+
+@every_compiler
+def test_a_load_owes_a_failure_at_every_call_site_of_its_own_library(compiler):
+    """And each ends in ENOMEM: a Clang-built module once loaded with a unit or function missing."""
+    own = SITES[compiler]
+    for number, site in enumerate(own.registration):
+        first, last = LINES[compiler][site]
+        for line in {first, last}:
+            at = {"operation": "load-demo", "compiler": compiler}
+            owed = _faults(*_override(number, line, **at), LOADS, compiler=compiler)
+            others = [s for s in own.registration if s != site]
+            assert owed == [f"the override never failed {s}" for s in others]
+            taken = _faults(*_override(number, line, result="ok", **at), LOADS, compiler=compiler)
+            assert any("load-demo ended with ok, not ENOMEM" in f for f in taken)
+
+
+def test_a_clang_site_is_no_site_of_the_gcc_library():
+    """The two libraries number their sites alike, so the files tell them apart."""
+    number = next(
+        n
+        for n, (_, s) in enumerate(SITES["clang21"].numbered)
+        if s.file == "kmodcov_clang.c" and s.operation == "ALLOC"
+    )
+    line = LINES["clang21"][SITES["clang21"].numbered[number][1]][0]
+    event, log = _override(number, line, operation="load-demo", compiler="clang21")
+    assert any("where Site(" in f for f in _faults(event, log, LOADS, compiler="gcc"))
 
 
 def test_one_method_never_stands_in_for_another():
@@ -317,8 +360,9 @@ def _digest(place: str, n: int) -> str:
 class _Report:
     """The events a script that does all its work writes, two operations a sweep."""
 
-    def __init__(self, methods: InjectionMethods) -> None:
+    def __init__(self, methods: InjectionMethods, compiler: str = "gcc") -> None:
         self.text, self.files, self.last = "", "-", ""
+        self.sites = SITES[compiler]
         for method in methods.load:
             self.override("load") if method == "override" else self.loads(method)
         for method in methods.dump:
@@ -400,7 +444,7 @@ class _Report:
 
     def override(self, kind: str) -> None:
         self.main("load-lib")
-        for n in (n for n, (k, _) in enumerate(judge.SITES) if k == kind):
+        for n in (n for n, (k, _) in enumerate(self.sites.numbered) if k == kind):
             if kind == "load":
                 self.text += f"site 1 {n}\n"
                 self.attempt("override", "load-demo", ok=False)
@@ -417,23 +461,41 @@ class _Report:
         self.main("unload-lib")
 
 
-def _work_faults(text: str, methods: InjectionMethods) -> "list[str]":
+def _work_faults(text: str, methods: InjectionMethods, compiler: str = "gcc") -> "list[str]":
     events = parse_events(text)
     assert events.stray == []
     copies = [e.place for e in events.items if isinstance(e, Kept)]
     kept = {(p, n): (_digest(p, n), 900) for p in copies for n in (1, 2, 3)}
-    return judge.work_faults(events, methods, kept)[0]
+    return judge.work_faults(events, methods, SITES[compiler], kept)[0]
 
 
-@pytest.mark.parametrize("guest", ["kg2616-32", "kg2625-32", "kg54-64"])
-def test_a_line_left_out_or_written_twice_is_a_fault(guest):
+@pytest.mark.parametrize(
+    ("guest", "compiler"),
+    [
+        ("kg2616-32", "gcc"),
+        ("kg2616-32", "clang21"),
+        ("kg2625-32", "gcc"),
+        ("kg54-64", "gcc"),
+    ],
+)
+def test_a_line_left_out_or_written_twice_is_a_fault(guest, compiler):
     """An attempt, a file's line, a recovery, its files, a sweep's end: any of them."""
     methods = INJECTION_METHODS[guest]
-    lines = _Report(methods).text.splitlines(keepends=True)
-    assert _work_faults("".join(lines), methods) == []
+    lines = _Report(methods, compiler).text.splitlines(keepends=True)
+
+    def faults(lines):
+        return _work_faults("".join(lines), methods, compiler)
+
+    assert faults(lines) == []
     for i, line in enumerate(lines):
-        assert _work_faults("".join(lines[:i] + lines[i + 1 :]), methods), f"without {i}: {line}"
-        assert _work_faults("".join(lines[: i + 1] + lines[i:]), methods), f"twice {i}: {line}"
+        assert faults(lines[:i] + lines[i + 1 :]), f"without {i}: {line}"
+        assert faults(lines[: i + 1] + lines[i:]), f"twice {i}: {line}"
+
+
+def test_the_work_at_one_librarys_sites_is_not_the_others():
+    methods = INJECTION_METHODS["kg2616-32"]
+    assert _work_faults(_Report(methods, "gcc").text, methods, "clang21")
+    assert _work_faults(_Report(methods, "clang21").text, methods, "gcc")
 
 
 def test_a_whole_attempt_left_out_is_a_fault_though_its_recovery_is_there():
@@ -492,7 +554,8 @@ def test_each_sweep_owes_a_failure_of_its_own():
     }
 
     def faults(log):
-        return judge.allocation_faults(parse_events(text), log, SWEEPS, LINES, kept, NEW)
+        own = SITES["gcc"], LINES["gcc"]
+        return judge.allocation_faults(parse_events(text), log, SWEEPS, *own, kept, NEW)
 
     assert faults(log) == []
     owed = "the seeded sweep never failed an allocation of the library"
@@ -508,7 +571,8 @@ def test_the_spared_leak_detector_must_stay_silent():
     boot = "kmemleak: Kernel memory leak detector initialized\n"
     events = parse_events(_event("ok", units=_units(after=B)))
     log = boot + _mark(1) + IN_DUMP + _mark(2)
-    assert judge.attempt_faults(events, log, methods, LINES, WHOLE, NEW) == []
+    own = SITES["gcc"], LINES["gcc"]
+    assert judge.attempt_faults(events, log, methods, *own, WHOLE, NEW) == []
 
 
 def test_injected_operations_are_left_to_this_judge_and_still_counted():
@@ -567,13 +631,41 @@ def test_reports_are_told_apart():
     ]
 
 
+@every_compiler
 @pytest.mark.parametrize("guest", INJECTION_METHODS)
-def test_the_script_gets_the_guests_methods_and_every_site(guest):
-    files = judge.script_inputs(INJECTION_METHODS[guest], LINES)
+def test_the_script_gets_the_guests_methods_and_every_site(guest, compiler):
+    own, lines = SITES[compiler], LINES[compiler]
+    files = judge.script_inputs(INJECTION_METHODS[guest], own, lines)
     methods = INJECTION_METHODS[guest]
     assert f"LOAD_METHODS='{' '.join(methods.load)}'" in files["alloc"]
     assert f"DUMP_SWEEP_MAX='{judge.DUMP_SWEEP_MAX}'" in files["alloc"]
     assert f"SLAB_ONLY='{'1' if methods.slab_only else ''}'" in files["alloc"]
-    sites = [line.split() for line in files["sites"].splitlines()]
-    assert [int(n) for _, n, _ in sites] == list(range(len(judge.SITES)))
-    assert [kind for kind, _, _ in sites].count("dump") == len(DUMP_SITES)
+    assert [line.split() for line in files["sites"].splitlines()] == [
+        [kind, str(n), f"{lines[site][0]}-{lines[site][1]}:{site.file}"]
+        for n, (kind, site) in enumerate(
+            [*(("load", s) for s in own.registration), *(("dump", s) for s in own.dump)]
+        )
+    ]
+
+
+SCRIPT = CHECKOUT_ROOT / "tests/e2e/cov/kmodcov_alloc.sh"
+
+
+@pytest.mark.parametrize("guest", INJECTION_METHODS)
+def test_the_test_module_must_have_the_parameters_its_guests_methods_set(guest):
+    """Where the demo marks the registration itself; the override needs nothing of it."""
+    wanted = {
+        "kg2616-32": set(),
+        "kg2616-64": set(),
+        "kg2632-64": set(),
+        "kg2625-32": {"fail_register"},
+        "kg2625-64": {"fail_register"},
+        "kg313-64": {"fail_register"},
+        "kg44-64": {"fail_register"},
+    }.get(guest, {"fail_register", "fail_nth"})
+    parameters = INJECTION_METHODS[guest].demo_parameters
+    assert set(parameters) == wanted
+    demo = (CHECKOUT_ROOT / "tests/project5/kmod/demo/fault_injection/demo_fail.c").read_text()
+    for name in parameters:
+        assert f"{name}=" in SCRIPT.read_text()
+        assert f"module_param({name}, " in demo

@@ -6,6 +6,7 @@ builds in project5's own trees; whatever it changed there, files and directories
 alike, reads back as it was once the cell is over, on a failure too.
 """
 
+import dataclasses
 import json
 import os
 import re
@@ -19,6 +20,7 @@ import pytest
 
 import tests.e2e.cov._kmodcov_cells as cells
 import tests.e2e.cov._project5_build as build
+from tests.e2e.cov import _kmodcov_override as override
 from tests.e2e.cov._kmodcov_cells import cell, check_compiler, trees_kept_as_found
 from tests.e2e.cov._project5_build import snapshot_tree
 
@@ -655,3 +657,129 @@ def test_a_lane_told_to_end_still_cleans_up():
         lane()
     assert cleaned == ["the guest"]
     assert signal.getsignal(signal.SIGTERM) is before
+
+
+@pytest.fixture
+def scripted(monkeypatch, tmp_path):
+    """A kernel tree with the fault injector, and every command a build would have run."""
+    tree = tmp_path / "linux"
+    (tree / "include" / "linux").mkdir(parents=True)
+    (tree / "include" / "linux" / "vermagic.h").write_text('#define VERMAGIC_STRING "gcc-"\n')
+    (tree / ".config").write_text("CONFIG_FAULT_INJECTION=y\n")
+    column = dataclasses.replace(_column("2.6.16-i386"), tree=tree)
+    ran: "list[list[str]]" = []
+
+    def run(argv, **kwargs):
+        ran.append(argv)
+        said = "2.6.16.62 SMP\n" if argv[0] == "modinfo" else ""
+        return subprocess.CompletedProcess(argv, 0, said, "")
+
+    monkeypatch.setattr(cells, "_column", lambda c: column)
+    monkeypatch.setattr(cells, "kernel_release", lambda tree: "2.6.16.62")
+    monkeypatch.setattr(cells.subprocess, "run", run)
+    monkeypatch.setattr(cells, "_run", lambda column, argv, **kwargs: ran.append(argv) or "")
+    return ran
+
+
+LOADED = cells.ResidentLibrary(Path("/cell/otto_kmodcov.ko"), None, "2.6.16.62 SMP gcc-4.7")
+
+
+def _value(argv: "list[str]", option: str) -> str:
+    return argv[argv.index(option) + 1]
+
+
+def test_the_override_library_of_a_clang_cell_is_built_by_the_script(scripted, tmp_path):
+    """The gcc-built one has none of the symbols a Clang-built module needs."""
+    ko = cells.build_override_library(cell("kg2616-32/clang21"), LOADED, tmp_path)
+    script, asked = scripted
+    staged = tmp_path / "override"
+    assert script[0] == str(cells.NOKBUILD)
+    assert _value(script, "--lib") == str(staged)
+    assert _value(script, "--vermagic") == LOADED.vermagic
+    at = script.index("--local")
+    assert script[at : at + 4] == override.nokbuild_options(staged)
+    assert ko == Path(_value(script, "--out")) / "otto_kmodcov.ko"
+    assert ko.is_relative_to(tmp_path)
+    assert asked == ["modinfo", "-F", "vermagic", str(ko)]
+
+
+def test_the_override_library_of_a_gcc_cell_is_built_by_kbuild_as_ever(scripted, tmp_path):
+    ko = cells.build_override_library(cell("kg2616-32/gcc"), LOADED, tmp_path)
+    script, _ = scripted
+    out = tmp_path / "override_build"
+    assert script == [str(tmp_path / "override" / "build.sh"), str(out), "2.6.16.62"]
+    assert ko == out / "lib" / "otto_kmodcov.ko"
+
+
+def test_a_clang_cells_demo_can_fail_its_registration_where_the_kernel_can(scripted, tmp_path):
+    c = cell("kg2616-32/clang21")
+    cells.build_consumer(c, LOADED, build.DEMO_SRC, out=tmp_path)
+    cells.build_consumer(c, LOADED, build.DEMO2_SRC, out=tmp_path)
+    demo, demo2 = scripted
+    assert _value(demo, "--lib") == str(cells.KMODCOV)
+    assert _value(demo, "--no-coverage").endswith("/fault_injection/demo_fail.c")
+    assert _value(demo, "--cflag").startswith("demo_main.c:-D")
+    assert not {"--no-coverage", "--cflag", "--local"} & set(demo2)
+
+
+@pytest.mark.parametrize(
+    ("has", "missing"),
+    [
+        ("cov_dir:charp\nfail_register:int\nfail_nth:uint\n", None),
+        ("cov_dir:charp\nfail_register:int\n", "fail_nth"),
+        ("cov_dir:charp\n", "fail_register, fail_nth"),
+    ],
+)
+def test_a_module_without_a_parameter_the_scenario_sets_is_refused(monkeypatch, has, missing):
+    """From 3.13 on, such a load passes with nothing made to fail."""
+    monkeypatch.setattr(cells, "_modinfo", lambda field, ko: {"parmtype": has}[field])
+    wanted = ("fail_register", "fail_nth")
+    if missing is None:
+        cells.check_parameters(Path("demo.ko"), wanted)
+        return
+    with pytest.raises(AssertionError, match=rf"demo\.ko has no parameter {missing}$"):
+        cells.check_parameters(Path("demo.ko"), wanted)
+    cells.check_parameters(Path("demo.ko"), ())
+
+
+@pytest.mark.parametrize("compiler", ["gcc", "clang21"])
+@pytest.mark.parametrize("route", ["kbuild", "nokbuild"])
+def test_every_build_goes_the_way_the_routes_table_names(monkeypatch, tmp_path, route, compiler):
+    """Whatever the compiler is: another one through kbuild would need no other change."""
+
+    class Took(Exception):  # noqa: N818 -- no error, the way a build went
+        pass
+
+    def took(name: str):
+        def stand_in(*args, **kwargs):
+            raise Took(name)
+
+        return stand_in
+
+    monkeypatch.setattr(cells, "_column", lambda c: _column(c.kernel_id))
+    monkeypatch.setattr(cells, "_vermagic_to_give", lambda column, library: library.vermagic)
+    monkeypatch.setattr(cells, "kernel_release", lambda tree: "5.4.302")
+    monkeypatch.setattr(cells, "check_compiler", lambda c, column: None)
+    monkeypatch.setattr(cells, "NOKBUILD_OUT", tmp_path / "nokbuild")
+    monkeypatch.setattr(cells, "BUILD", tmp_path / "build")
+    monkeypatch.setattr(cells, "stage_override_library", lambda library, to: to)
+    for name, way in {
+        "_build_clang_cell": "nokbuild",
+        "_nokbuild": "nokbuild",
+        "_nokbuild_control": "nokbuild",
+        "_gcc_demo": "kbuild",
+        "_run": "kbuild",
+    }.items():
+        monkeypatch.setattr(cells, name, took(way))
+    c = dataclasses.replace(cell(f"kg54-64/{compiler}"), route=route)
+    library = cells.ResidentLibrary(tmp_path / "otto_kmodcov.ko", None, "5.4.302 SMP")
+    other = {"kbuild": "nokbuild", "nokbuild": "kbuild"}[route]
+    for build_it, way in (
+        (lambda: cells.build_cell(c, tmp_path), route),
+        (lambda: cells.build_override_library(c, library, tmp_path), route),
+        (lambda: cells.build_consumer(c, library, build.DEMO_SRC, out=tmp_path / "o"), route),
+        # A cell's control is the demo built the other way.
+        (lambda: cells.control_demo(c, _column(c.kernel_id), tmp_path, vermagic="v"), other),
+    ):
+        with pytest.raises(Took, match=f"^{way}$"):
+            build_it()

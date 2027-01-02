@@ -17,6 +17,7 @@
 #            [--name <consumer module name>] [--vermagic "<the target kernel's exact string>"]
 #            [--local <kmodcov_local.h>] [--keep-plt32]
 #            [--library-symvers <the loaded library's Module.symvers>]
+#            [--cflag <file>.c:<flag>] [--no-coverage <file.c>]
 #   test aids only (see below): [--no-versions] [--drop-version <symbol>] [--break-version <symbol>] [--no-export-crcs]
 #
 # The consumer directory holds kmodcov_begin.c, kmodcov_end.c and the
@@ -26,6 +27,11 @@
 # kernel before 4.16, and for every i386 kernel, each .ko's PLT32 relocations
 # (R_X86_64_PLT32, R_386_PLT32) are rewritten to PC32 after its last link (the library's plt32_to_pc32.py, run by
 # $PYTHON, default python3); --keep-plt32 leaves them as built.
+#
+# Most modules need neither of these, and each may be given more than once:
+# --cflag adds a compiler flag for one source file, named without its
+# directory, as kbuild's CFLAGS_<file>.o does, and --no-coverage a source file
+# from elsewhere that belongs to the consumer but is not to be measured.
 #
 # Symbol versions: on a tree configured with CONFIG_MODVERSIONS (its .config
 # says so, or its autoconf.h where it has no .config; a tree whose two
@@ -68,12 +74,13 @@ set -euo pipefail
 
 usage() {
   echo "$1" >&2
-  echo "usage: build.sh --clang <clang> --ld <ld> --kdir <kernel tree> --lib <otto_kmodcov sources> --demo <consumer sources> --out <dir> [--name <module>] [--vermagic <string>] [--local <kmodcov_local.h>] [--keep-plt32] [--library-symvers <file>]" >&2
+  echo "usage: build.sh --clang <clang> --ld <ld> --kdir <kernel tree> --lib <otto_kmodcov sources> --demo <consumer sources> --out <dir> [--name <module>] [--vermagic <string>] [--local <kmodcov_local.h>] [--keep-plt32] [--library-symvers <file>] [--cflag <file>.c:<flag>] [--no-coverage <file.c>]" >&2
   echo "test aids only: [--no-versions] [--drop-version <symbol>] [--break-version <symbol>] [--no-export-crcs]" >&2
   exit 2
 }
 CLANG='' LD='' KDIR='' LIB='' CONSUMER='' OUT='' NAME=otto_kmod_demo VERMAGIC='' LOCAL='' KEEP_PLT32=''
 LIBRARY_SYMVERS='' LIBRARY_SYMVERS_GIVEN='' NO_VERSIONS='' NO_EXPORT_CRCS='' DROP_VERSIONS=() BREAK_VERSIONS=()
+CFLAGS_OF=() NO_COVERAGE=()
 while [ $# -gt 0 ]; do
   case $1 in
     --keep-plt32 | --no-versions | --no-export-crcs)
@@ -100,6 +107,8 @@ while [ $# -gt 0 ]; do
     --library-symvers) LIBRARY_SYMVERS=$2 LIBRARY_SYMVERS_GIVEN=1 ;;
     --drop-version) DROP_VERSIONS+=("$2") ;;
     --break-version) BREAK_VERSIONS+=("$2") ;;
+    --cflag) CFLAGS_OF+=("$2") ;;
+    --no-coverage) NO_COVERAGE+=("$2") ;;
     *) usage "unknown argument $1" ;;
   esac
   shift 2
@@ -113,6 +122,31 @@ for opt in kdir:KDIR lib:LIB demo:CONSUMER; do
   [ -d "${!var}" ] || usage "--${opt%%:*} ${!var}: no such directory"
 done
 [ -z "$LOCAL" ] || [ -f "$LOCAL" ] || usage "--local $LOCAL: no such file"
+# Each source is compiled to <its name>.o in one directory, so no two may share a
+# name; and a flag for a file that is not compiled would do nothing.
+NO_COVERAGE_NAMES=()
+for opt in ${NO_COVERAGE[@]+"${NO_COVERAGE[@]}"}; do
+  [ -f "$opt" ] || usage "--no-coverage $opt: no such file"
+  name=$(basename "$opt")
+  [[ $name == ?*.c ]] || usage "--no-coverage $opt: not a .c file"
+  if [ -f "$CONSUMER/$name" ] || [ "$name" = "$NAME.c" ] || [ "$name" = "$NAME.mod.c" ]; then
+    usage "--no-coverage $opt: the consumer already has an object of that name"
+  fi
+  for other in ${NO_COVERAGE_NAMES[@]+"${NO_COVERAGE_NAMES[@]}"}; do
+    [ "$other" != "$name" ] || usage "--no-coverage $opt: another --no-coverage file has that name"
+  done
+  NO_COVERAGE_NAMES+=("$name")
+done
+for opt in ${CFLAGS_OF[@]+"${CFLAGS_OF[@]}"}; do
+  name=${opt%%:*} compiled=''
+  [[ $name == ?*.c && $name != */* && ${opt#"$name"} == :-?* ]] \
+    || usage "--cflag $opt: expected <file>.c:<flag>, the file without a directory"
+  for other in kmodcov.c kmodcov_clang.c ${NO_COVERAGE_NAMES[@]+"${NO_COVERAGE_NAMES[@]}"}; do
+    [ "$other" != "$name" ] || compiled=1
+  done
+  [[ ! -f $CONSUMER/$name || $name == *.mod.c ]] || compiled=1
+  [ -n "$compiled" ] || usage "--cflag $opt: this script compiles no source file $name"
+done
 NM=${NM:-nm}
 READELF=${READELF:-readelf}
 if [ -z "${OBJCOPY:-}" ]; then
@@ -316,9 +350,12 @@ grep -q __check_old_set_param "$KDIR/include/linux/moduleparam.h" 2>/dev/null \
 # compile <module name> <output dir> <source.c> [extra flags...]
 # The kernel's own flags for a module, KBUILD_MODNAME and KBUILD_BASENAME.
 compile() {
-  local mod=$1 dir=$2 src=$3 base
+  local mod=$1 dir=$2 src=$3 base opt own=()
   shift 3
   base=$(basename "$src" .c)
+  for opt in ${CFLAGS_OF[@]+"${CFLAGS_OF[@]}"}; do
+    [ "${opt%%:*}" != "$base.c" ] || own+=("${opt#*:}")
+  done
   "$CLANG" "${TARGET_FLAGS[@]}" -nostdinc -isystem "$("$CLANG" -print-resource-dir)/include" \
     ${KERNEL_INCLUDE[@]+"${KERNEL_INCLUDE[@]}"} ${ARCH_INCLUDE[@]+"${ARCH_INCLUDE[@]}"} \
     "${CONFIG_INCLUDE[@]}" ${LOCAL_INCLUDE[@]+"${LOCAL_INCLUDE[@]}"} \
@@ -329,7 +366,7 @@ compile() {
     -Wall -Wundef -Wstrict-prototypes -Wno-trigraphs -Wno-pointer-sign -Wno-format-security \
     -Werror-implicit-function-declaration ${PARAM_FLAGS[@]+"${PARAM_FLAGS[@]}"} \
     "-DKBUILD_STR(s)=#s" "-DKBUILD_BASENAME=KBUILD_STR($base)" "-DKBUILD_MODNAME=KBUILD_STR($mod)" \
-    "$@" -c -o "$dir/$base.o" "$src"
+    "$@" ${own[@]+"${own[@]}"} -c -o "$dir/$base.o" "$src"
 }
 
 # The version magic line of a descriptor: the string given, or the tree's own.
@@ -938,6 +975,10 @@ UNIT_OBJS=()
 for unit in "$CONSUMER"/*.c; do
   case $(basename "$unit") in kmodcov_begin.c | kmodcov_end.c | *.mod.c) continue ;; esac
   compile "$NAME" "$MODOUT" "$unit" -I"$LIB" "${COVERAGE_FLAGS[@]}" # .gcno lands beside the .o
+  UNIT_OBJS+=("$MODOUT/$(basename "$unit" .c).o")
+done
+for unit in ${NO_COVERAGE[@]+"${NO_COVERAGE[@]}"}; do
+  compile "$NAME" "$MODOUT" "$(realpath "$unit")" -I"$LIB"
   UNIT_OBJS+=("$MODOUT/$(basename "$unit" .c).o")
 done
 

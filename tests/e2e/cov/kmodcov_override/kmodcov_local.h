@@ -1,8 +1,8 @@
 /* SPDX-License-Identifier: GPL-2.0 */
 /*
- * Test-only: an otto_kmodcov whose allocations fail on request. Kbuild
- * force-includes this file before every source of the copy it lies beside, so
- * it wins the #ifndef defaults of kmodcov_compat.h.
+ * Test-only: an otto_kmodcov whose allocations fail on request. This file is
+ * force-included before every source of the copy it lies beside, so it wins
+ * the #ifndef defaults of kmodcov_compat.h.
  *
  * /sys/module/otto_kmodcov/parameters/fail_at holds
  * "<pid>:<first line>-<last line>:<file>". Every allocation that task makes at
@@ -26,7 +26,7 @@
 
 extern char kmodcov_fail_at[KMODCOV_FAIL_AT_LEN];
 
-/* One object defines the selector: the copy's Kbuild sets this for kmodcov.o. */
+/* One object defines the selector: each way to build the copy sets this for kmodcov.o alone. */
 #ifdef KMODCOV_OVERRIDE_HOME
 char kmodcov_fail_at[KMODCOV_FAIL_AT_LEN];
 module_param_string(fail_at, kmodcov_fail_at, sizeof(kmodcov_fail_at), 0600);

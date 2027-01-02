@@ -20,6 +20,7 @@ from pathlib import Path
 import pytest
 
 from tests._fixtures.paths import CHECKOUT_ROOT
+from tests.e2e.cov import _kmodcov_override as override
 
 # It runs a shell script and stand-ins for the compiler; none of otto runs.
 pytestmark = pytest.mark.interpreter_agnostic
@@ -409,6 +410,101 @@ def test_local_header_follows_the_configuration(tree):
     config = str(tree / "linux/include/linux/autoconf.h")
     for args in compiles(tree).values():
         assert forced_headers(args) == [config, str(tree / "kmodcov_local.h")]
+
+
+@pytest.mark.parametrize(
+    "name", ["kmodcov.c", "kmodcov_clang.c", "main.c", "kmodcov_begin.c", "fail.c"]
+)
+def test_a_cflag_reaches_its_one_source_file(tree, name):
+    (tree / "aside").mkdir()
+    (tree / "aside" / "fail.c").write_text("")
+    result = run(tree, "--cflag", f"{name}:-Da=b:c", "--no-coverage", "aside/fail.c")
+    assert result.returncode == 0, result.stderr
+    assert [unit for unit, args in compiles(tree).items() if "-Da=b:c" in args] == [name]
+
+
+def refused(tree: Path, *args: str) -> str:
+    """What the script says when it refuses *args*, with nothing written."""
+    result = run(tree, *args)
+    assert result.returncode == 2
+    assert "usage: build.sh" in result.stderr
+    assert not (tree / "build").exists()
+    return result.stderr.splitlines()[0]
+
+
+@pytest.mark.parametrize(
+    "value",
+    ["-DX", "main.c", "main.c:", "main.c:DX", "main:-DX", "main.o:-DX", ".c:-DX", ":-DX", "",
+     "my module/main.c:-DX", "./main.c:-DX"],
+)  # fmt: skip
+def test_a_cflag_of_another_form_is_refused(tree, value):
+    said = refused(tree, "--cflag", value)
+    assert said == f"--cflag {value}: expected <file>.c:<flag>, the file without a directory"
+
+
+@pytest.mark.parametrize("name", ["mian.c", "kmodcov_gcc.c", "old.mod.c", "mymodule.mod.c"])
+def test_a_cflag_for_a_file_the_script_does_not_compile_is_refused(tree, name):
+    """It would do nothing, and nobody would be told."""
+    for made in (tree / "lib" / "kmodcov_gcc.c", tree / "my module" / "old.mod.c"):
+        made.write_text("")
+    said = refused(tree, "--cflag", f"{name}:-DX")
+    assert said == f"--cflag {name}:-DX: this script compiles no source file {name}"
+
+
+def test_a_source_without_coverage_is_compiled_plainly_and_linked_before_the_end_sentinel(tree):
+    (tree / "aside").mkdir()
+    (tree / "aside" / "fail.c").write_text("")
+    result = run(tree, "--no-coverage", "aside/fail.c")
+    assert result.returncode == 0, result.stderr
+    args = compiles(tree)["fail.c"]
+    assert args[-1] == str(tree / "aside/fail.c")
+    assert f"-I{tree / 'lib'}" in args
+    assert not {"-fprofile-arcs", "-ftest-coverage"} & set(args)
+    first = next(c for c in calls(tree, "ld") if str(tree / "build/mymodule/mymodule.o") in c)
+    assert linked(first) == ["kmodcov_begin.o", "main.o", "parse.o", "fail.o", "kmodcov_end.o"]
+    gcno = sorted(p.name for p in (tree / "build/mymodule").glob("*.gcno"))
+    assert gcno == ["main.gcno", "parse.gcno"]
+
+
+def test_a_source_without_coverage_must_be_there(tree):
+    result = run(tree, "--no-coverage", "aside/fail.c")
+    assert result.returncode == 2
+    assert "--no-coverage aside/fail.c: no such file" in result.stderr
+
+
+@pytest.mark.parametrize("name", ["main.c", "kmodcov_end.c", "mymodule.c", "mymodule.mod.c"])
+def test_a_source_without_coverage_must_not_take_the_place_of_another_object(tree, name):
+    """Both would be compiled to one object file, and the link would fail far from the cause."""
+    (tree / "aside").mkdir()
+    (tree / "aside" / name).write_text("")
+    said = refused(tree, "--no-coverage", f"aside/{name}")
+    assert said == f"--no-coverage aside/{name}: the consumer already has an object of that name"
+
+
+def test_two_sources_without_coverage_need_two_names(tree):
+    for directory in ("one", "two"):
+        (tree / directory).mkdir()
+        (tree / directory / "fail.c").write_text("")
+    said = refused(tree, "--no-coverage", "one/fail.c", "--no-coverage", "two/fail.c")
+    assert said == "--no-coverage two/fail.c: another --no-coverage file has that name"
+
+
+def test_a_source_without_coverage_is_a_c_file(tree):
+    (tree / "main").write_text("")
+    assert refused(tree, "--no-coverage", "main") == "--no-coverage main: not a .c file"
+
+
+def test_the_override_library_defines_its_selector_in_one_object(tree):
+    """Without kbuild, as the copy's own Kbuild file has it (test_kmodcov_override.py)."""
+    lib = tree / "lib"
+    (lib / override.OVERRIDE_HEADER.name).write_text("")
+    result = run(tree, *override.nokbuild_options(lib))
+    assert result.returncode == 0, result.stderr
+    units = compiles(tree)
+    home = [name for name, args in units.items() if "-DKMODCOV_OVERRIDE_HOME" in args]
+    assert home == ["kmodcov.c"]
+    for name in ("kmodcov.c", "kmodcov_clang.c"):
+        assert str(lib / "kmodcov_local.h") in forced_headers(units[name])
 
 
 def test_link_order(tree):

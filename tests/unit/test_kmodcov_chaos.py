@@ -8,11 +8,12 @@ from collections import Counter
 import pytest
 
 from tests._fixtures.kmodcov_kernel_log import checkpoint_faults
-from tests._fixtures.kmodcov_routes import INJECTION_METHODS, SCENARIOS, chaos_guests
+from tests._fixtures.kmodcov_routes import INJECTION_METHODS, ROUTES, SCENARIOS, chaos_guests
 from tests.e2e.cov import _kmodcov_alloc_judge as alloc_judge
 from tests.e2e.cov import _kmodcov_chaos_judge as judge
 from tests.e2e.cov._kmodcov_chaos_judge import event_faults, parse_events, vacuous
 from tests.e2e.cov._kmodcov_lanes import CEILINGS, EPOCHS, load_budget
+from tests.e2e.cov._kmodcov_override import sites
 from tests.e2e.cov._kmodcov_rounds import CHAOS_SCRIPTS, DEMO2_EXIT, EXIT_LINE, INIT_LINE
 
 # It tests the kernel-coverage lanes' helpers, which run on one Python only.
@@ -182,7 +183,7 @@ def test_the_allocation_script_does_the_work_its_judge_owes(guest, monkeypatch):
 
 def _alloc_work(events, out) -> "list[str]":
     kept = alloc_judge.kept_files(out / "kept/1")
-    return alloc_judge.work_faults(events, INJECTION_METHODS["kg54-64"], kept)[0]
+    return alloc_judge.work_faults(events, INJECTION_METHODS["kg54-64"], sites("gcc"), kept)[0]
 
 
 FAKE_LIBRARY = """
@@ -276,6 +277,20 @@ def test_each_sweep_goes_through_several_counts_from_its_own_state(
     assert f"main:load-demo main:dump-demo {' '.join([seeded] * 3)} main:unload-demo" in turns
 
 
+def test_a_refused_load_must_leave_no_counter_file(guest, tmp_path):
+    """One left there would be added to the next load's counts."""
+    scripts = tmp_path / "scripts"
+    scripts.mkdir()
+    for script in CHAOS_SCRIPTS:
+        text = script.read_text()
+        if script.name == "kmodcov_alloc.sh":
+            text += FAKE_LIBRARY + 'sweep_load() { write_files; echo "Out of memory" >&2; }\n'
+        (scripts / script.name).write_text(text)
+    rc, events, _ = guest("allocation-failure", 1, script=scripts / CHAOS_SCRIPTS[-1].name)
+    assert rc == 1
+    assert "the refused load left a counter file" in events.end
+
+
 @pytest.mark.parametrize("left", ["", "x"])
 def test_a_count_that_cannot_be_read_stops_the_run(tmp_path, left):
     """It once passed for 0, and nobody would know whether that allocation was reached."""
@@ -303,8 +318,9 @@ LOADS_NEEDED = {"two-consumers": 1 + 4 + 5, "unload-races": 3 + 2}
 script asks for two before it makes one, since a failed one counts twice."""
 
 
+@pytest.mark.parametrize("compiler", ROUTES)
 @pytest.mark.parametrize("guest_id", CEILINGS)
-def test_every_scenario_can_do_its_work_within_the_loads_the_script_enforces(guest_id):
+def test_every_scenario_can_do_its_work_within_the_loads_the_script_enforces(guest_id, compiler):
     budget = load_budget(guest_id)
     assert budget == 3 * CEILINGS[guest_id].rounds - 1
     assert set(EPOCHS) == set(SCENARIOS)
@@ -312,7 +328,18 @@ def test_every_scenario_can_do_its_work_within_the_loads_the_script_enforces(gue
         if scenario != "allocation-failure":
             assert LOADS_NEEDED.get(scenario, 3) + 1 <= budget // epochs, scenario
     if guest_id in chaos_guests("allocation-failure"):
-        assert alloc_judge.loads_at_most(INJECTION_METHODS[guest_id]) + 1 <= budget
+        needed = alloc_judge.loads_at_most(INJECTION_METHODS[guest_id], sites(compiler))
+        assert needed + 1 <= budget
+
+
+def test_a_library_with_more_call_sites_needs_more_loads():
+    """Each is a load that fails, counted twice, and one that must succeed after it."""
+    methods = INJECTION_METHODS["kg2616-64"]
+    more = len(sites("clang21").registration) - len(sites("gcc").registration)
+    assert more > 0
+    assert alloc_judge.loads_at_most(methods, sites("clang21")) == (
+        alloc_judge.loads_at_most(methods, sites("gcc")) + 3 * more
+    )
 
 
 def test_a_guest_without_a_ceiling_has_no_budget():

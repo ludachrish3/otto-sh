@@ -93,7 +93,7 @@ from tests._fixtures.kmodcov_routes import (
 from tests._fixtures.kmodcov_toolchain import gcov_wrapper_path, guest_toolchain
 from tests._fixtures.labdata import tech1_document
 from tests._fixtures.paths import CHECKOUT_ROOT
-from tests.e2e.cov._kmodcov_override import stage_override_library
+from tests.e2e.cov._kmodcov_override import nokbuild_options, stage_override_library
 from tests.e2e.cov._project5_build import (
     BUILD,
     CLANG_VERSION,
@@ -1131,7 +1131,12 @@ def assert_version_controls(
 
 
 def tree_versioned(tree: Path) -> bool:
-    """Whether *tree* is configured with CONFIG_MODVERSIONS, as the no-kbuild script decides.
+    """Whether *tree* is configured with CONFIG_MODVERSIONS."""
+    return tree_configured(tree, "CONFIG_MODVERSIONS")
+
+
+def tree_configured(tree: Path, option: str) -> bool:
+    """Whether *tree* is configured with *option*, as the no-kbuild script decides.
 
     Its .config says so, or its autoconf.h where it has no .config; a tree whose
     .config and autoconf.h disagree is refused (configured again, not prepared).
@@ -1150,7 +1155,7 @@ def tree_versioned(tree: Path) -> bool:
     )
     in_autoconf = autoconf is not None and (
         re.search(
-            r"^#define CONFIG_MODVERSIONS 1$",
+            rf"^#define {option} 1$",
             autoconf.read_text(errors="replace"),
             re.MULTILINE,
         )
@@ -1158,9 +1163,9 @@ def tree_versioned(tree: Path) -> bool:
     )
     if not config.is_file():
         return in_autoconf
-    in_config = "CONFIG_MODVERSIONS=y" in config.read_text(errors="replace").splitlines()
+    in_config = f"{option}=y" in config.read_text(errors="replace").splitlines()
     assert autoconf is None or in_config == in_autoconf, (
-        f"{config} and {autoconf} disagree about CONFIG_MODVERSIONS; prepare the tree again"
+        f"{config} and {autoconf} disagree about {option}; prepare the tree again"
     )
     return in_config
 
@@ -1526,6 +1531,17 @@ def _modinfo(field: str, ko: Path) -> str:
     ).stdout.rstrip("\n")
 
 
+def check_parameters(module: Path, wanted: "tuple[str, ...]") -> None:
+    """Fail unless *module* has each parameter in *wanted*, read before anything relies on one.
+
+    3.13 and later load a module that is given a parameter it does not have, and say so in
+    the log at most: nothing would be made to fail, in every round.
+    """
+    has = {line.partition(":")[0] for line in _modinfo("parmtype", module).splitlines()}
+    missing = ", ".join(name for name in wanted if name not in has)
+    assert not missing, f"{module} has no parameter {missing}"
+
+
 _DEMO_IGNORE = shutil.ignore_patterns(
     "*.o", "*.ko", "*.mod*", "*.cmd", "*.gcno", "*.gcda", "Module.symvers", "modules.order", ".*"
 )
@@ -1533,7 +1549,7 @@ _DEMO_IGNORE = shutil.ignore_patterns(
 
 def build_cell(c: Cell, scratch: Path) -> CellBuild:
     """Build the library, the demo and demo2 for *c*, and the other family's demo."""
-    if c.compiler != "gcc":
+    if c.route == "nokbuild":
         return _build_clang_cell(c, scratch)
     column = _column(c)
     release = kernel_release(column.tree)
@@ -1579,24 +1595,39 @@ def build_cell(c: Cell, scratch: Path) -> CellBuild:
     return build
 
 
-def build_override_library(c: Cell, scratch: Path) -> Path:
+def build_override_library(c: Cell, library: ResidentLibrary, scratch: Path) -> Path:
     """Build, for *c*'s guest, the library whose allocations fail on request; answer its module.
 
-    From a copy of the committed library, out of place, so nothing of the cell's own
-    build changes. Its exports are the library's, so the cell's consumers load against it.
+    From a copy of the committed library, out of place and by *c*'s own route, so nothing of
+    the cell's build changes. Its exports are those of the cell's *library*, so the cell's
+    consumers load against it: what another compiler's library exports, they do not ask for.
     """
     column = _column(c)
     release = kernel_release(column.tree)
     source = stage_override_library(KMODCOV, scratch / "override")
     build = scratch / "override_build"
     build.mkdir(parents=True, exist_ok=True)
-    _run(
-        column,
-        [str(source / "build.sh"), str(build), release],
-        cwd=PROJECT5,
-        mounts=[scratch, tree_mount(column)],
-    )
-    ko = build / "lib" / "otto_kmodcov.ko"
+    if c.route == "nokbuild":
+        # The script builds a consumer in the same run; this one is not used.
+        _nokbuild(
+            c,
+            column,
+            DEMO2_SRC,
+            _module_name(DEMO2_SRC),
+            _vermagic_to_give(column, library),
+            out=build,
+            extra=nokbuild_options(source),
+            lib=source,
+        )
+        ko = build / "otto_kmodcov.ko"
+    else:
+        _run(
+            column,
+            [str(source / "build.sh"), str(build), release],
+            cwd=PROJECT5,
+            mounts=[scratch, tree_mount(column)],
+        )
+        ko = build / "lib" / "otto_kmodcov.ko"
     assert _modinfo("vermagic", ko).startswith(release + " "), (ko, release)
     return ko
 
@@ -1636,11 +1667,11 @@ def build_consumer(
     """
     column = _column(c)
     name = _module_name(source)
-    if c.compiler != "gcc":
+    if c.route == "nokbuild":
         extra = list(aids)
         if library.symvers is not None:
             extra = ["--library-symvers", str(library.symvers), *extra]
-        vermagic = library.vermagic if _names_compiler(column) else None
+        vermagic = _vermagic_to_give(column, library)
         target = NOKBUILD_OUT if out is None else out
         output = _nokbuild(c, column, source, name, vermagic, out=target, extra=extra)
         return BuiltConsumer(target / f"{name}.ko", unit_notes(target / name), output)
@@ -1762,6 +1793,49 @@ def _names_compiler(column: KernelColumn) -> bool:
     return '"gcc-"' in (column.tree / "include" / "linux" / "vermagic.h").read_text()
 
 
+def _vermagic_to_give(column: KernelColumn, library: ResidentLibrary) -> "str | None":
+    """The version magic a cell's no-kbuild build is given; None leaves the tree's own."""
+    return library.vermagic if _names_compiler(column) else None
+
+
+_FAULT_INJECTION = re.compile(
+    r"^ifeq \(\$\(CONFIG_FAULT_INJECTION\),y\)\n(.*?)^endif$", re.MULTILINE | re.DOTALL
+)
+
+
+def fault_injection_options(tree: Path, source: Path) -> "list[str]":
+    """What the no-kbuild script is told of *source*'s fault injection file.
+
+    Nothing where *source* has none, or *tree* is a kernel without the fault injector.
+
+    Read from the consumer's own Kbuild file, which decides it for the other route: the
+    objects outside its directory are linked without coverage, and a unit's own flags stay
+    that unit's. A file that names the configuration and cannot be read this way is an error:
+    the demo would be built without the injection, and the two routes would differ unnoticed.
+    """
+    kbuild = source / "Kbuild"
+    text = kbuild.read_text()
+    if "CONFIG_FAULT_INJECTION" not in text:
+        return []
+    own = _FAULT_INJECTION.search(text)
+    block = own[1] if own else ""
+    asides = re.findall(r"(\S+/\S+)\.o\b", block)
+    flags = re.findall(r"^CFLAGS_(\S+)\.o \+= (\S+)$", block, re.MULTILINE)
+    if not asides or not flags:
+        raise ValueError(
+            f"{kbuild} names CONFIG_FAULT_INJECTION, but in its 'ifeq' block no "
+            f"{'flag of a unit' if asides else 'object from another directory'} was found"
+        )
+    if not tree_configured(tree, "CONFIG_FAULT_INJECTION"):
+        return []
+    options: "list[str]" = []
+    for aside in asides:
+        options += ["--no-coverage", str(source / f"{aside}.c")]
+    for unit, flag in flags:
+        options += ["--cflag", f"{unit}.c:{flag}"]
+    return options
+
+
 def build_kernel_gcov_demo(twin: str) -> "tuple[str, str]":
     """Rebuild the demo in place for the kernel's own gcov against *twin*'s tree.
 
@@ -1827,8 +1901,13 @@ def _nokbuild(
     *,
     out: Path = NOKBUILD_OUT,
     extra: "list[str] | None" = None,
+    lib: Path = KMODCOV,
 ) -> str:
-    """Run the no-kbuild script for one consumer, as the reference shows a user."""
+    """Run the no-kbuild script for one consumer, as the reference shows a user.
+
+    *lib* is the library's sources. The demo also gets what its Kbuild file gives it on a
+    kernel with the fault injector (:func:`fault_injection_options`).
+    """
     argv = [
         str(NOKBUILD),
         "--clang",
@@ -1838,7 +1917,7 @@ def _nokbuild(
         "--kdir",
         str(column.tree),
         "--lib",
-        str(KMODCOV),
+        str(lib),
         "--demo",
         str(source),
         "--name",
@@ -1848,7 +1927,7 @@ def _nokbuild(
     ]
     if vermagic is not None:
         argv += ["--vermagic", vermagic]
-    argv += extra or []
+    argv += [*fault_injection_options(column.tree, source), *(extra or [])]
     try:
         done = subprocess.run(argv, check=True, capture_output=True, text=True)
     except subprocess.CalledProcessError as exc:
@@ -1984,7 +2063,7 @@ def control_demo(
     hooks the gcc library does not provide, whether or not the tree's clang
     route is recorded supported.
     """
-    if c.compiler != "gcc":
+    if c.route == "nokbuild":
         ko, output = _gcc_demo(c, column, kernel_release(column.tree), scratch)
     else:
         assert vermagic is not None, f"{c.id}: the no-kbuild control needs the tree's vermagic"

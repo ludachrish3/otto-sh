@@ -3,8 +3,8 @@
 # <out>/alloc sets LOAD_METHODS and DUMP_METHODS, how this kernel's allocations are made to
 # fail, SLAB_ONLY, set where page allocations must not fail, SPARE, set where the leak
 # detector's own caches must not fail, and how long to try: ATTEMPTS, LOAD_SWEEP_MAX and
-# DUMP_SWEEP_MAX. <out>/sites has a line per call site of the override
-# library: `<load|dump> <number> <first>-<last>:<file>`.
+# DUMP_SWEEP_MAX. <out>/sites has a line per call site of the override library, which are
+# not the same for every compiler: `<load|dump> <number> <first>-<last>:<file>`.
 #
 # The methods: `sweep` fails the first, second, ... allocation of the registration, or of the
 # process that writes `dump`, until none is left to fail; `filter` fails a share of a dump's
@@ -93,6 +93,20 @@ left_of_dump() { cat "$OUT/left" 2> /dev/null; }
 # Each runs in a process of its own, which is the one the injector looks at.
 sweep_load() { insmod "$KOS/$DEMO.ko" "cov_dir=$COV/$DEMO" "fail_nth=$N"; }
 module_load() { insmod "$KOS/$DEMO.ko" "cov_dir=$COV/$DEMO" fail_register=1; }
+# spare_memory: in a shell that is about to fail its own allocations. An `echo` takes a little
+# memory, and when the shell has none left it asks the kernel, which then fails that request and
+# not one of the dump (seen on 5.15 and 6.17 with musl's BusyBox). So it takes some of every small
+# size first and gives most of it back; one of each stays, or the C library would return the page.
+spare_memory() {
+    text=x
+    for size in 1 2 3 4 5 6 7 8 9; do
+        for one in a b c d e f; do eval "spare$size$one=\$text"; done
+        text=$text$text
+    done
+    for size in 1 2 3 4 5 6 7 8 9; do
+        for one in a b c d e; do unset "spare$size$one"; done
+    done
+}
 # Its error output is closed once the dump is over: what fails after that is not the dump's,
 # and must not read as if it were.
 # All three files are open before anything can fail: no failure is lost on the shell's own open
@@ -102,6 +116,7 @@ sweep_dump() {
     (
         exec 3> "$ROOT/sys/module/$DEMO/kmodcov/dump"
         exec 4> "$ROOT/proc/self/fail-nth" 5< "$ROOT/proc/self/fail-nth"
+        spare_memory
         echo "$N" >&4 || exit 1
         ended=0
         echo 1 >&3 || ended=1
@@ -115,6 +130,7 @@ sweep_dump() {
 filter_dump() {
     (
         exec 3> "$ROOT/sys/module/$DEMO/kmodcov/dump"
+        spare_memory
         echo 1 > "$ROOT/proc/self/make-it-fail" && echo 1 >&3
     )
 }
@@ -137,6 +153,10 @@ after_a_load() {
         exact_load "$1"
     else
         [ "$attempted" != ok ] || die "the demo is not loaded though its load succeeded"
+        # The next load would add what such a file holds to its own counts.
+        for file in "$F1" "$F2" "$F3"; do
+            [ ! -e "$file" ] || die "the refused load left a counter file: $file"
+        done
     fi
 }
 

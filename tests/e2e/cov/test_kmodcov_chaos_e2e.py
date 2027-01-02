@@ -16,7 +16,7 @@ import pytest
 from tests._fixtures.kmodcov_guests import release_of
 from tests._fixtures.kmodcov_routes import INJECTION_METHODS
 from tests.e2e.cov import _kmodcov_alloc_judge as alloc_judge
-from tests.e2e.cov._kmodcov_cells import KMODCOV
+from tests.e2e.cov._kmodcov_cells import KMODCOV, check_parameters
 from tests.e2e.cov._kmodcov_chaos_judge import (
     Events,
     Kept,
@@ -48,7 +48,7 @@ from tests.e2e.cov._kmodcov_lanes import (
     round_budget_s,
     timeout_s,
 )
-from tests.e2e.cov._kmodcov_override import site_lines
+from tests.e2e.cov._kmodcov_override import site_lines, sites
 from tests.e2e.cov._kmodcov_rounds import (
     CHAOS_SCRIPTS,
     COMMANDS,
@@ -81,18 +81,22 @@ def test_the_library_survives_and_keeps_its_counts(
     scratch = tmp_path_factory.mktemp("lane")
     methods = INJECTION_METHODS[case.guest] if case.scenario == "allocation-failure" else None
     # For every scenario of a guest that needs it for one, so that a guest is built for once.
-    own = INJECTION_METHODS.get(case.guest)
-    override = own is not None and "override" in {*own.load, *own.dump}
+    needs = INJECTION_METHODS.get(case.guest)
+    override = needs is not None and "override" in {*needs.load, *needs.dump}
     with lane_boot(
         request, case, scratch, kmodcov_tree_stager, report="events", override=override
     ) as boot:
-        sites = site_lines(KMODCOV)
-        extra = {} if methods is None else alloc_judge.script_inputs(methods, sites)
+        own = sites(case.compiler)
+        lines = site_lines(KMODCOV, own)
+        extra: "dict[str, str]" = {}
+        if methods is not None:
+            check_parameters(boot.session.build.demo_ko, methods.demo_parameters)
+            extra = alloc_judge.script_inputs(methods, own, lines)
         events, faults = asyncio.run(_run_and_check(boot, case.guest, case.scenario, epochs, extra))
         if methods is not None:
             log = (boot.out_dir / "kernel.log").read_text(errors="replace")
             kept = alloc_judge.kept_files(_kept_files(boot.session.scratch) / "1")
-            faults += alloc_judge.allocation_faults(events, log, methods, sites, kept, release)
+            faults += alloc_judge.allocation_faults(events, log, methods, own, lines, kept, release)
         else:
             faults += missing_work(events, places_owed(events, case.scenario, epochs))
         note(request.node, rounds_run=len(events.epochs), **rare_cases(events, case.scenario))

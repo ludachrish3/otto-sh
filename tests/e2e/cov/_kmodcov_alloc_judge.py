@@ -29,7 +29,7 @@ from tests.e2e.cov._kmodcov_chaos_judge import (
     Unit,
     kernel_version,
 )
-from tests.e2e.cov._kmodcov_override import DUMP_SITES, REGISTRATION_SITES, Site
+from tests.e2e.cov._kmodcov_override import Site, Sites
 from tests.e2e.cov._kmodcov_rounds import COUNTED_UNITS
 from tests.e2e.cov._kmodcov_session import DEMO
 
@@ -41,9 +41,6 @@ UNIT_NAMES = tuple(unit for module, unit in COUNTED_UNITS if module == DEMO)
 
 _LIBRARY_LINE = re.compile(r"(?:writing|cannot read) \S*/(\w+)\.gcda (?:failed: |\()-(\d+)")
 """What the library says of a unit it could not write, or whose old file it could not read."""
-
-SITES = (*(("load", s) for s in REGISTRATION_SITES), *(("dump", s) for s in DUMP_SITES))
-"""Every call site the override fails, with its operation; the script knows them by place."""
 
 _OVERRIDE_LINE = re.compile(r"kmodcov-override: failed (\w+) at ([\w.]+):(\d+) for \d+")
 
@@ -61,10 +58,13 @@ _ENFILE_KERNEL = (2, 6, 25)
 _BARE_STATUS = re.compile(r"status-\d+|unknown:Killed")
 """How a process ended that said no error: its own status, or the shell's word for a kill."""
 
-LOAD_SWEEP_MAX = 200
+LOAD_SWEEP_MAX = 235
 DUMP_SWEEP_MAX = 330
-"""The most operations one sweep may take. A sweep of a load took 97 to 101, one of a dump
-that had to make no directory and add no old file up to 145 (measured 2026-12-27)."""
+"""The most operations one sweep may take. A sweep of a load took 97 to 102 with GCC's modules, one
+of a dump that had to make no directory and add no old file up to 145 (measured 2026-12-27). With
+Clang's a load needs about 210: a record for each of the demo's 3 units and 24 functions comes on
+top, and the leak detector allocates once more for each (5.4, where 200 ended ten short, measured
+2027-01-02). The loads the lock prover can count in one boot leave no room for more than 239."""
 
 ATTEMPTS = 40
 """How often an operation runs with a share of its allocations failing."""
@@ -280,6 +280,7 @@ class _Walk:
 
     events: Events
     methods: InjectionMethods
+    sites: Sites
     kept: Files
     place: int = 0
     files: "str | None" = None
@@ -422,7 +423,7 @@ class _Walk:
 
     def override(self, kind: str) -> None:
         self.op("load-lib")
-        for n in (n for n, (k, _) in enumerate(SITES) if k == kind):
+        for n in (n for n, (k, _) in enumerate(self.sites.numbered) if k == kind):
             if kind == "load":
                 self.site(n)
                 if self.attempt("override", "load-demo").ok:
@@ -459,13 +460,13 @@ class _Walk:
 
 
 def work_faults(
-    events: Events, methods: InjectionMethods, kept: Files
+    events: Events, methods: InjectionMethods, sites: Sites, kept: Files
 ) -> "tuple[list[str], dict[str, list[Op]]]":
     """Return where the report leaves what the script does, and each sweep's operations.
 
     A dump's files before it are held against *kept*: those of the copy made just before.
     """
-    walk = _Walk(events, methods, kept)
+    walk = _Walk(events, methods, sites, kept)
     faults = []
     if events.epochs != [1]:
         faults.append(f"the epochs that ran are {events.epochs}, where one was asked")
@@ -476,28 +477,30 @@ def work_faults(
     return faults, walk.sweeps
 
 
-def loads_at_most(methods: InjectionMethods) -> int:
+def loads_at_most(methods: InjectionMethods, sites: Sites) -> int:
     """Return the most module loads the scenario can make on a guest with these *methods*.
 
+    *sites* are those of the library built for it, each of which the override fails once.
     The lock prover's tables grow with each, a refused one's too, and the newer ``insmod``
     asks the kernel twice when the first time failed.
     """
-    kinds = [kind for kind, _ in SITES]
     loads = 0
     for method in methods.load:
         # The library, then twice each attempt, then a clean load (by site, one after each).
-        tries = {"sweep": LOAD_SWEEP_MAX, "override": kinds.count("load")}.get(method, ATTEMPTS)
+        tries = {"sweep": LOAD_SWEEP_MAX, "override": len(sites.registration)}.get(method, ATTEMPTS)
         loads += 1 + 2 * tries + (tries if method == "override" else 1)
     for method in methods.dump:
         # The fresh sweep loads for each dump; the seeded one loads the library again and once.
-        consumers = {"sweep": DUMP_SWEEP_MAX + 2, "override": 2 * kinds.count("dump")}
+        consumers = {"sweep": DUMP_SWEEP_MAX + 2, "override": 2 * len(sites.dump)}
         loads += 1 + consumers.get(method, 1)
     return loads
 
 
-def _override_faults(attempt: Attempt, lines: "dict[Site, tuple[int, int]]") -> "list[str]":
+def _override_faults(
+    attempt: Attempt, sites: Sites, lines: "dict[Site, tuple[int, int]]"
+) -> "list[str]":
     assert attempt.site is not None
-    operation, site = SITES[attempt.site]
+    operation, site = sites.numbered[attempt.site]
     first, last = lines[site]
     said = _OVERRIDE_LINE.findall(attempt.log)
     faults = []
@@ -527,17 +530,18 @@ def allocation_faults(
     events: Events,
     kernel_log: str,
     methods: InjectionMethods,
+    sites: Sites,
     lines: "dict[Site, tuple[int, int]]",
     kept: Files,
     release: str,
 ) -> "list[str]":
     """Return what the library got wrong, and what was owed and never happened.
 
-    *lines* is where each call site of the override library is
-    (:func:`_kmodcov_override.site_lines`), *kept* what :func:`kept_files` returned, and
+    *sites* are the call sites of the override library and *lines* where each is
+    (:func:`_kmodcov_override.site_lines`), *kept* is what :func:`kept_files` returned, and
     *release* the guest's kernel.
     """
-    faults, sweeps = work_faults(events, methods, kept)
+    faults, sweeps = work_faults(events, methods, sites, kept)
     theirs = {id(a.op) for a in attempts(events, kernel_log) if a.reports}
     faults += [
         f"the {which} sweep never failed an allocation of the library"
@@ -545,13 +549,14 @@ def allocation_faults(
         if not any(id(op) in theirs for op in ops)
     ]
     whole = whole_sizes(events, kept)
-    return faults + attempt_faults(events, kernel_log, methods, lines, whole, release)
+    return faults + attempt_faults(events, kernel_log, methods, sites, lines, whole, release)
 
 
 def attempt_faults(
     events: Events,
     kernel_log: str,
     methods: InjectionMethods,
+    sites: Sites,
     lines: "dict[Site, tuple[int, int]]",
     whole: "dict[int, int]",
     release: str,
@@ -565,7 +570,7 @@ def attempt_faults(
     reached: "set[int]" = set()
     for a in attempts(events, kernel_log):
         if a.op.actor == "override":
-            found = _override_faults(a, lines)
+            found = _override_faults(a, sites, lines)
             if not found:
                 reached.add(a.site)  # type: ignore[arg-type]
         else:
@@ -578,7 +583,7 @@ def attempt_faults(
             if method == "override":
                 faults += [
                     f"the override never failed {site}"
-                    for n, (kind, site) in enumerate(SITES)
+                    for n, (kind, site) in enumerate(sites.numbered)
                     if kind == operation and n not in reached
                 ]
             elif (method, f"{operation}-demo") not in credited:
@@ -596,7 +601,7 @@ def attempt_faults(
 
 
 def script_inputs(
-    methods: InjectionMethods, lines: "dict[Site, tuple[int, int]]"
+    methods: InjectionMethods, sites: Sites, lines: "dict[Site, tuple[int, int]]"
 ) -> "dict[str, str]":
     """Return the two files ``kmodcov_alloc.sh`` reads: how to fail, and where."""
     settings = {
@@ -608,11 +613,11 @@ def script_inputs(
         "DUMP_SWEEP_MAX": str(DUMP_SWEEP_MAX),
         "ATTEMPTS": str(ATTEMPTS),
     }
-    sites = [
+    places = [
         f"{kind} {n} {lines[site][0]}-{lines[site][1]}:{site.file}"
-        for n, (kind, site) in enumerate(SITES)
+        for n, (kind, site) in enumerate(sites.numbered)
     ]
     return {
         "alloc": "".join(f"{name}='{value}'\n" for name, value in settings.items()),
-        "sites": "".join(f"{line}\n" for line in sites),
+        "sites": "".join(f"{line}\n" for line in places),
     }

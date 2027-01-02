@@ -63,10 +63,21 @@ def built(monkeypatch, tmp_path):
     monkeypatch.setattr(boot, "build_idle_modules", lambda guest, scratch: [Path(guest)])
     monkeypatch.setattr(boot, "_BUILDS", {})
 
-    def get(guest: str, scratch: str, *, idle: bool = False, compiler: str = "gcc"):
+    monkeypatch.setattr(
+        boot, "build_override_library", lambda c, library, scratch: (c.compiler, library)
+    )
+
+    def get(
+        guest: str,
+        scratch: str,
+        *,
+        idle: bool = False,
+        compiler: str = "gcc",
+        override: bool = False,
+    ):
         c = SimpleNamespace(guest=guest, kernel_id=guest, compiler=compiler)
         stager = SimpleNamespace(hold=lambda ids: None)
-        return boot._guest_build(c, tmp_path / scratch, stager, idle=idle, override=False)
+        return boot._guest_build(c, tmp_path / scratch, stager, idle=idle, override=override)
 
     return SimpleNamespace(calls=calls, tree=tree, get=get)
 
@@ -88,6 +99,15 @@ def test_two_compilers_never_share_a_build(built):
     assert built.calls == ["kg54-64", "kg54-64/clang21"]
 
 
+@pytest.mark.parametrize("compiler", ["gcc", "clang21"])
+def test_the_override_library_is_built_with_the_modules_own_compiler(built, compiler):
+    """The modules of one compiler do not load against the library of the other."""
+    made = built.get("kg2616-32", "one", compiler=compiler, override=True)
+    with_what, library = made.override
+    assert with_what == compiler
+    assert library.vermagic == made.cell.vermagic
+
+
 GCC_4_7_3 = Path(__file__).parent / "fixtures" / "kmodcov_2616_i386"
 """Modules the gcc of the 2.6.16 i386 tree built."""
 
@@ -101,7 +121,9 @@ def node() -> SimpleNamespace:
 def _judge(node: SimpleNamespace, compiler: str, resolved: str) -> None:
     """Judge the gcc-built modules for a case of *compiler* whose cell is *resolved*."""
     lib, demo = GCC_4_7_3 / "otto_kmodcov.ko", GCC_4_7_3 / "otto_kmod_demo.ko"
-    modules = SimpleNamespace(lib_ko=lib, demo_ko=demo, demo2_ko=demo)
+    modules = SimpleNamespace(
+        cell=SimpleNamespace(lib_ko=lib, demo_ko=demo, demo2_ko=demo), override=None
+    )
     case = StabilityCase("kg2616-32", 1, 300, compiler, "ordinary")
     boot._note_the_compiler(node, case, cell(resolved), modules)  # type: ignore[arg-type]
 
@@ -122,7 +144,7 @@ def test_modules_of_another_compiler_than_the_case_names_fail(node, resolved):
 @pytest.fixture
 def lane(monkeypatch, tmp_path, built, node):
     """``lane_boot`` itself, with stand-ins for the build and the guest."""
-    said = SimpleNamespace(built=built.calls, booted=[], named={})
+    said = SimpleNamespace(built=built.calls, booted=[], named={}, pushed=[])
 
     def readelf(ko: Path, *flags: str) -> str:
         return said.named.get(ko.name, said.names)
@@ -142,10 +164,25 @@ def lane(monkeypatch, tmp_path, built, node):
     monkeypatch.setattr(boot, "_how_it_runs", lambda guest: {})
     monkeypatch.setattr(boot, "prepare", prepare)
 
-    def run(case) -> "dict[str, object]":
+    async def push_override(session, ko) -> None:
+        said.pushed.append(ko.name)
+
+    monkeypatch.setattr(boot, "_push_override", push_override)
+    monkeypatch.setattr(
+        boot, "build_override_library", lambda c, library, scratch: scratch / "overriding.ko"
+    )
+
+    def run(case, *, override: bool = False) -> "dict[str, object]":
         request = SimpleNamespace(node=node)
         stager = SimpleNamespace(hold=lambda ids: None)
-        with boot.lane_boot(request, case, tmp_path / "s", stager, report="progress"):  # type: ignore[arg-type]
+        with boot.lane_boot(
+            request,  # type: ignore[arg-type]
+            case,
+            tmp_path / "s",
+            stager,  # type: ignore[arg-type]
+            report="progress",
+            override=override,
+        ):
             return node.stash[records._FACTS]
 
     said.run = run
@@ -189,6 +226,17 @@ def test_no_guest_is_booted_for_modules_of_another_compiler(lane, others):
         lane.run(StabilityCase("kg54-64", 1, 300, "clang21", "ordinary"))
     assert lane.built == ["kg54-64/clang21"]
     assert lane.booted == []
+
+
+def test_the_library_that_fails_allocations_is_of_the_same_compiler_too(lane):
+    case = ChaosCase("kg54-64", "allocation-failure", "clang21")
+    lane.names = CLANG_21
+    lane.run(case, override=True)
+    assert lane.pushed == ["overriding.ko"]
+    lane.named = {"overriding.ko": CLANG_21.replace("21.1.8", "21.1.7")}
+    with pytest.raises(AssertionError, match=r"overriding\.ko were built by more than one"):
+        lane.run(case, override=True)
+    assert lane.booted == ["kg54-64"]
 
 
 EPYC = "AMD EPYC 7763 64-Core Processor"

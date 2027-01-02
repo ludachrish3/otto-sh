@@ -105,15 +105,17 @@ def _how_it_runs(guest_id: str) -> "dict[str, str | None]":
 
 
 def _note_the_compiler(
-    node: pytest.Item, case: "StabilityCase | ChaosCase | ControlKey", c: Cell, build: CellBuild
+    node: pytest.Item, case: "StabilityCase | ChaosCase | ControlKey", c: Cell, made: GuestBuild
 ) -> None:
-    """Put the compiler *build*'s modules name in the record; fail if it is not the one of *case*.
+    """Put the compiler the modules of *made* name in the record; fail if *case* names another.
 
     What was asked for is no evidence: a build that fell back to another compiler would pass
     every round. Nor is the compiler of *c*, the cell that was built: the modules agree with a
     wrongly chosen one.
     """
-    named = module_compiler(build.lib_ko, build.demo_ko, build.demo2_ko)
+    built = made.cell
+    overriding = [] if made.override is None else [made.override]
+    named = module_compiler(built.lib_ko, built.demo_ko, built.demo2_ko, *overriding)
     note(node, compiler=str(named), route=c.route)
     wanted = cell(f"{case.guest}/{case.compiler}")
     asked = ModuleCompiler(ROUTES[case.compiler].suffix, compiler_version(wanted))
@@ -152,7 +154,7 @@ def _guest_build(
         _BUILDS[key] = GuestBuild(
             cell_build,
             build_idle_modules(c.guest, scratch) if idle else [],
-            build_override_library(c, scratch) if override else None,
+            build_override_library(c, built.library, scratch) if override else None,
         )
     return _BUILDS[key]
 
@@ -185,7 +187,7 @@ def lane_boot(
     out_dir.mkdir(parents=True)
     made = _guest_build(c, scratch, stager, idle=idle, override=override)
     (out_dir / "build.log").write_text(made.cell.output)
-    _note_the_compiler(request.node, case, c, made.cell)
+    _note_the_compiler(request.node, case, c, made)
     session = CellSession(c, made.cell, out_dir, scratch)
     with guests.hop_context(), guests.guest_session(guest_id, results_dir=out_dir) as booted:
         try:

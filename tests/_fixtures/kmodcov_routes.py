@@ -113,6 +113,12 @@ class InjectionMethods:
     """The leak detector turns itself off when its own records cannot be allocated, so the
     injector leaves its caches alone."""
 
+    @property
+    def demo_parameters(self) -> "tuple[str, ...]":
+        """The parameters of the test module that the methods for a load set."""
+        parameters = {"sweep": "fail_nth", "module": "fail_register"}
+        return tuple(parameters[method] for method in self.load if method in parameters)
+
 
 _SWEEP = InjectionMethods(load=("sweep", "module"), dump=("sweep", "filter"))
 _SLAB = InjectionMethods(load=("module",), dump=("filter", "override"), slab_only=True)
