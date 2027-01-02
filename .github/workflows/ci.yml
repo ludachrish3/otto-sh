@@ -6,13 +6,18 @@ on:
   pull_request:
     branches: [main]
 
-# A new push to a pull request cancels the run of the one before it. Each push
-# to main has a group of its own, so its run starts at once: in a shared group
-# it would wait for the landing before it, and GitHub keeps only the newest
-# waiting run, so of several quick landings some would never be tested.
+# A new push to a pull request cancels the run of the one before it, and so does a
+# landing on main: only the newest commit is worth the machines. What a cancelled run
+# would have tested is not lost: a job that is chosen by the changed files takes them since
+# main's last green commit (`since`, of gate-admission). A run on main that is started again
+# has a group of its own: it is there to find the landing at fault, and must not cancel the
+# newest. Known holes, left open: while landings come faster than a run takes, none finishes;
+# GitHub promises no order, so of two landings within seconds the older one's run could be the
+# one that stays (start the newest again); and lint compares a landing with the commit before
+# it, which a cancelled run did not do: the landing's pull request did.
 concurrency:
-  group: ci-${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: ci-${{ github.workflow }}-${{ (github.event_name == 'pull_request' || github.run_attempt == 1) && github.ref || github.run_id }}
+  cancel-in-progress: true
 
 env:
   # Force Rich/typer to render help and error output without ANSI styling.
@@ -75,6 +80,8 @@ jobs:
       pull-requests: read
     outputs:
       tested_by: ${{ steps.tested.outputs.tested_by }}
+      # On a push, the commit its range starts at: main's last green one (scripts/main_since.py).
+      since: ${{ steps.since.outputs.since }}
     env:
       GH_TOKEN: ${{ github.token }}
       AWAIT_LOCAL_GATE: ${{ github.event_name == 'pull_request' && github.event.pull_request.user.login != 'dependabot[bot]' }}
@@ -108,13 +115,19 @@ jobs:
       # before: every job of this run is skipped, and the summary links that run. main's own copy of
       # the script decides, from git and GitHub's records. A step that fails or finds nothing leaves
       # `tested_by` empty, and everything runs. So does a run that is started again: it is there to
-      # run what failed, never to skip it.
+      # run what failed, never to skip it. The checkout and `since` may not fail: without them
+      # no job would know its range.
       - uses: actions/checkout@v7.0.1
-        if: github.event_name == 'push' && github.run_attempt == 1
-        continue-on-error: true
+        if: github.event_name == 'push'
         with:
           fetch-depth: 0
           fetch-tags: true
+      - name: The last commit of main whose run was green
+        id: since
+        if: github.event_name == 'push'
+        run: |
+          python3 scripts/main_since.py --repo "$GITHUB_REPOSITORY" --run-id "$GITHUB_RUN_ID" > since.txt
+          tee -a "$GITHUB_STEP_SUMMARY" < since.txt >> "$GITHUB_OUTPUT"
       - uses: astral-sh/setup-uv@v10.4.2
         if: github.event_name == 'push' && github.run_attempt == 1
         continue-on-error: true
@@ -122,15 +135,16 @@ jobs:
           version-file: uv.lock
           save-cache: ${{ github.ref == 'refs/heads/main' }}
           enable-cache: false
-      - name: Was exactly this tested by the pull request that landed it
+      - name: Was exactly this tested by the pull request that landed it, on a green commit
         id: tested
         if: github.event_name == 'push' && github.run_attempt == 1
         continue-on-error: true
         timeout-minutes: 3
         env:
           BEFORE: ${{ github.event.before }}
+          SINCE: ${{ steps.since.outputs.since }}
         run: |
-          uv run --no-project --python 3.10 --with tomli python scripts/tested_tree.py --repo-slug "$GITHUB_REPOSITORY" --before "$BEFORE" > tested-by.txt
+          uv run --no-project --python 3.10 --with tomli python scripts/tested_tree.py --repo-slug "$GITHUB_REPOSITORY" --before "$BEFORE" --since "$SINCE" > tested-by.txt
           tee -a "$GITHUB_STEP_SUMMARY" < tested-by.txt >> "$GITHUB_OUTPUT"
 
   # The hostless suite on the primary Python, one leg per nox session. Each but the
@@ -1066,8 +1080,11 @@ jobs:
       # --base-rev, through the same resolver (import_budget_delta.base_ref).
       tag: ${{ steps.scope.outputs.tag }}
       # From the git-only step `range`, which runs before any project code: bed-scope and bed
-      # trust these two, and no script of the checkout can write them.
+      # trust these, and no script of the checkout can write them. `since..head` holds the changed
+      # files: on a push, those of every landing since main's last green commit. `base` is where the
+      # budget's release is read: the merge base, or the commit before the push.
       base: ${{ steps.range.outputs.base }}
+      since: ${{ steps.range.outputs.since }}
       head: ${{ steps.range.outputs.head }}
       # The commit whose copy of the lane tables and of scripts/bed/hosted.py judges: the main
       # commit the run was merged with (the first parent of the run's merge commit; on a push,
@@ -1092,6 +1109,7 @@ jobs:
           PR_BASE: ${{ github.event.pull_request.base.sha }}
           PR_HEAD: ${{ github.event.pull_request.head.sha }}
           EVENT_BEFORE: ${{ github.event.before }}
+          SINCE: ${{ needs.gate-admission.outputs.since }}
           EVENT_SHA: ${{ github.sha }}
         run: |
           set -euo pipefail
@@ -1113,9 +1131,15 @@ jobs:
           else
             BASE="$(git rev-parse origin/main)"
           fi
+          if [ "$EVENT_NAME" = "pull_request" ]; then
+            SINCE="$BASE"
+          else
+            SINCE="$(git rev-parse --verify "$SINCE^{commit}")"
+          fi
           [ -n "${TRUSTED:-}" ] || TRUSTED="$BASE"
           {
             echo "base=$BASE"
+            echo "since=$SINCE"
             echo "head=$HEAD"
             echo "trusted=$TRUSTED"
           } >> "$GITHUB_OUTPUT"
@@ -1133,16 +1157,17 @@ jobs:
         env:
           EVENT_NAME: ${{ github.event_name }}
           BASE: ${{ steps.range.outputs.base }}
+          SINCE: ${{ steps.range.outputs.since }}
           HEAD: ${{ steps.range.outputs.head }}
         run: |
-          uv run --no-project --with tomli python scripts/gate_scope.py --budget-eligible --base "$BASE" --tip "$HEAD" >> "$GITHUB_OUTPUT"
+          uv run --no-project --with tomli python scripts/gate_scope.py --budget-eligible --base "$SINCE" --tip "$HEAD" >> "$GITHUB_OUTPUT"
           if [ "$EVENT_NAME" = pull_request ]; then
-            EVERY="$(uv run --no-project --with tomli python scripts/gate_scope.py --budget-every-python --base "$BASE" --tip "$HEAD")"
+            EVERY="$(uv run --no-project --with tomli python scripts/gate_scope.py --budget-every-python --base "$SINCE" --tip "$HEAD")"
             echo "every_python=${EVERY#run=}" >> "$GITHUB_OUTPUT"
           else
             echo "every_python=true" >> "$GITHUB_OUTPUT"
           fi
-          REACH="$(uv run --no-project --with tomli python scripts/gate_scope.py --host-record-eligible --base "$BASE" --tip "$HEAD")"
+          REACH="$(uv run --no-project --with tomli python scripts/gate_scope.py --host-record-eligible --base "$SINCE" --tip "$HEAD")"
           echo "host_record=${REACH#run=}" >> "$GITHUB_OUTPUT"
           TAG="$(uv run --no-project --with tomli python scripts/import_budget_delta.py base-tag --rev "$BASE")"
           echo "tag=$TAG" >> "$GITHUB_OUTPUT"
@@ -1338,7 +1363,7 @@ jobs:
       - name: The trusted commit's answer, before any code of the head runs
         id: base-answer
         env:
-          BASE: ${{ needs.budget-scope.outputs.base }}
+          BASE: ${{ needs.budget-scope.outputs.since }}
           HEAD: ${{ needs.budget-scope.outputs.head }}
         run: |
           set -euo pipefail
@@ -1347,7 +1372,7 @@ jobs:
       - name: The head's answer
         id: head-answer
         env:
-          BASE: ${{ needs.budget-scope.outputs.base }}
+          BASE: ${{ needs.budget-scope.outputs.since }}
           HEAD: ${{ needs.budget-scope.outputs.head }}
         run: |
           set -euo pipefail
@@ -1357,10 +1382,10 @@ jobs:
           if [ -f "$COPY" ]; then
             NEEDS="$($BARE_PYTHON "$COPY" needed --repo "$PWD" --base "$BASE" --tip "$HEAD")"
           elif git cat-file -e "$BASE:scripts/bed/hosted.py" 2>/dev/null; then
-            echo "the head has no scripts/bed/hosted.py, which its merge base $BASE has: it deleted it" >&2
+            echo "the head has no scripts/bed/hosted.py, which $BASE, where its range starts, has: it deleted it" >&2
             exit 1
           else
-            echo "neither the head nor its merge base $BASE has scripts/bed/hosted.py: the head's answer is empty and the trusted commit's list stands"
+            echo "neither the head nor $BASE, where its range starts, has scripts/bed/hosted.py: the head's answer is empty and the trusted commit's list stands"
           fi
           echo "head_needed=$NEEDS" >> "$GITHUB_OUTPUT"
       - name: The lanes that still have to run
@@ -1438,7 +1463,8 @@ jobs:
   report-failure:
     name: Open issue on failure
     needs: [gate-admission, playwright-version, lint-python, tests-primary, tests-canary, tests, repeat-primary, repeat-canary, repeat-interior, coverage-hostless, hostless-primary, hostless-canary, hostless-interior, host-record, dashboard, busybox, check-ts, typecheck-python, docs, wheel-smoke, api-dump-invariance, uv-floor, budget-scope, import-budget-delta, import-budget-delta-interior, import-budget, bed-scope, bed-lanes, bed]
-    if: failure() && github.ref == 'refs/heads/main'
+    # Not for a run that a newer landing cancelled: a job that always runs is red in it.
+    if: failure() && !cancelled() && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     permissions:
       issues: write
@@ -1452,9 +1478,9 @@ jobs:
           fetch-depth: 0
 
       # scripts/ci_failure_report.py names the jobs that did not pass, each with
-      # its first failing line, and the last green run (#799). `--before` is the
-      # push's previous head: the report says whether the landing's diff holds
-      # each failing test file, which decides between a revert and a fix
+      # its first failing line, and the last green run (#799). `--landing`: it says
+      # which commits since that one changed each failing test file, which
+      # decides between a revert and a fix
       # (docs/contributing.md, "When main goes red"). It runs on the
       # runner's own Python with nothing installed, and it writes a report
       # whatever GitHub answers; the fallback below is for the script itself
@@ -1463,7 +1489,6 @@ jobs:
         id: report
         env:
           GH_TOKEN: ${{ github.token }}
-          BEFORE: ${{ github.event.before }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           python3 scripts/ci_failure_report.py \
@@ -1474,7 +1499,7 @@ jobs:
               --run-id "$GITHUB_RUN_ID" \
               --run-url "$RUN_URL" \
               --sha "$GITHUB_SHA" \
-              --before "$BEFORE" \
+              --landing \
               --title-out issue-title.txt \
               --body-out issue-body.md || {
             echo "CI failed on main" > issue-title.txt

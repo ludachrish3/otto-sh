@@ -1898,7 +1898,15 @@ A part has its own stamp key, as the parts of `coverage-bed` do.
 
 ### What main runs after a landing
 
-The CI run of a push to `main` runs every job, except when the pull request that landed has
+Only the newest commit of `main` is tested. A landing cancels the run of the landing before it, so
+after several quick landings one run is left, and it answers for all of them. A job that is chosen by the
+changed files, such as a bed lane, takes the files changed since the last commit of `main` whose run was
+green (`scripts/main_since.py`). When GitHub does not name that commit, the whole history counts.
+While landings keep coming faster than a run takes, no run finishes. Once they pause, the last one does.
+
+To test one older commit, start its cancelled run again. That does not cancel the newest run.
+
+The run of a landing has every job, except when the pull request that landed has
 already tested exactly the same code. Then every job after `gate-admission` is skipped, the run is
 green, and its summary links the pull request's run.
 
@@ -1913,6 +1921,8 @@ runs:
 - The version that landed is already tagged. A release is tagged right after it lands, and that tag
   changes what the docs job builds.
 - No bed lane has [a local result](#hosted-lanes) on the branch, since `main` accepts only GitHub's.
+- The run of the commit `main` was at before the landing is green. After a red or a cancelled run,
+  something of that commit may not have been tested yet.
 
 `gate-admission` works this out from git and GitHub's records (`scripts/tested_tree.py`); nothing
 the pull request's run says about itself counts. So a branch that is rebased on `main` before its
@@ -1933,26 +1943,22 @@ land until it is out, so the first question is never "what is the fix"; it is
 "does this landing come out".
 
 The record is the issue CI files by itself (`CI failed on main: <jobs>`). It
-names the failing jobs and tests, and for each failing test file it says
-whether the landing's diff holds that file (`scripts/ci_failure_report.py`
+names the failing jobs and tests, lists the commits since the last green run, and says
+which of them changed each failing test file (`scripts/ci_failure_report.py`
 writes it, for nightly too; a nightly's issue lists the commits since the last
-green nightly and attributes nothing, because several landings may sit in
-between). Work from it:
+green nightly and attributes nothing). One run can answer for several landings
+([What `main` runs after a landing](#what-main-runs-after-a-landing)), so first find the
+one at fault. If the list and the failure do not tell, start the cancelled run of an
+older landing again: it tests that commit. Then:
 
-1. **The failure is in the landing's diff** (the failing test, or the code it
-   tests, was added or changed by the landing). The landing's author opens a
+1. **The failure is in a landing's diff** (the failing test, or the code it
+   tests, was added or changed by that landing). Its author opens a
    revert pull request at once: `git revert` of the landing's commits, newest
    first, on a branch, gated and pushed like any other pull request. The
    maintainer lands it. The fix is then made on a branch and lands again
    through the normal flow, with nobody waiting on it.
-2. **The failure is not in the landing's diff.** First look at the runs
-   before this one: `main`'s CI runs can overlap, so landing A may break
-   `main` while landing B, landed after it, goes red first. If an earlier
-   landing's run on `main` is red, or still going, the failure may be that
-   landing's, and its author is asked under case 1; the issue attributes
-   only the failed run's own push range, never the landings before it. When
-   every earlier run is green, this is an older test that fails only
-   sometimes, and the landing was only the run it failed on.
+2. **The failure is in no landing's diff** since the last green run. Then this is an
+   older test that fails only sometimes, and the landing was only the run it failed on.
    `main` is not reverted: a revert would remove work that broke nothing and
    leave the test as it is. Whoever takes the issue finds why the test fails
    and fixes that cause, with the failing run linked from the fix. A retry, a
@@ -1960,7 +1966,7 @@ between). Work from it:
    job until it passes: the issue stays open until the cause is fixed.
 3. **The issue cannot say** (a job that failed with no test named: a lint, the
    docs build, a timeout). Read the job's log and decide between 1 and 2 by
-   the same question: did the landing's diff add or change what failed?
+   the same question: did a landing since the last green run add or change what failed?
 
 If the job fails only because a `Conformance-loss:` line is stale, `main` moved between the pull
 request's last run and the landing in a way that changed the losses, and no test broke: nothing is

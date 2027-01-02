@@ -159,7 +159,7 @@ def _render(**overrides):
             }
         ],
         "attribute": True,
-        "landing_files": ["src/otto/snmp.py"],
+        "changed": {},
         "commits": ["bbbbbbb fix(cli): something"],
         "last_green": _GREEN,
         "notes": "",
@@ -200,47 +200,49 @@ def test_a_title_github_would_refuse_is_cut_to_the_names_that_fit():
     assert _render(failed=huge[:1])["title"] == "CI failed on main: 1 job"
 
 
-def test_a_failing_file_the_landing_changed_points_at_the_revert_rule():
-    out = _render(landing_files=["tests/unit/test_snmp_leaf.py", "src/otto/snmp.py"])
-    assert "`tests/unit/test_snmp_leaf.py` is in this landing's diff" in out["body"]
+def test_a_failing_file_that_changed_names_the_commits_and_points_at_the_revert_rule():
+    out = _render(changed={"tests/unit/test_snmp_leaf.py": ["ccccccc fix(snmp): a", "ddddddd b"]})
+    assert "`tests/unit/test_snmp_leaf.py` changed in:" in out["body"]
+    assert "- `ccccccc fix(snmp): a`\n- `ddddddd b`" in out["body"]
     assert "(https://example.test/rule)" in out["body"]
-    assert "revert" in out["body"]
+    assert "revert pull request now" in out["body"]
 
 
-def test_a_failing_file_the_landing_did_not_change_says_so_and_never_says_revert_it():
-    out = _render(landing_files=["src/otto/cli/run.py"])
-    assert "`tests/unit/test_snmp_leaf.py` is not in this landing's diff" in out["body"]
-    body = out["body"]
-    overlap = body.index("an earlier landing's run is red or still going")
-    own_range = body.index("attributes only this landing's own push range")
-    conclusion = body.index("fails only sometimes")
-    # the overlap check and the attribution limit come first; the "not reverted" verdict last
-    assert overlap < own_range < conclusion
+def test_a_failing_file_that_no_commit_changed_says_so_and_never_says_revert_it():
+    body = _render(changed={"tests/unit/test_snmp_leaf.py": []})["body"]
+    assert "No commit since the last green run changed `tests/unit/test_snmp_leaf.py`" in body
+    assert "fails only sometimes" in body
+    assert "revert pull request" not in body
 
 
-def test_one_failing_file_in_the_diff_decides_whatever_else_failed_beside_it():
-    """An older test that also failed in the job must not hide the landing's own failure."""
+def test_one_failing_file_that_changed_decides_whatever_else_failed_beside_it():
+    """An older test that also failed in the job must not hide the one a landing broke."""
     old = "FAILED tests/unit/a/test_old.py::test_x - flaky"
     new = "FAILED tests/unit/b/test_new.py::test_y - broken"
     failed = [{"name": "tests_hostless-3.11", "url": "u", "failures": [old, new]}]
-    out = _render(failed=failed, landing_files=["tests/unit/b/test_new.py"])
-    assert "`tests/unit/b/test_new.py` is in this landing's diff" in out["body"]
-    assert "not in this landing's diff" not in out["body"]
+    out = _render(failed=failed, changed={"tests/unit/b/test_new.py": ["ccccccc feat: y"]})
+    assert "`tests/unit/b/test_new.py` changed in:" in out["body"]
+    assert "No commit since" not in out["body"]
     assert old in out["body"]
     assert new in out["body"]
 
 
-def test_several_failing_files_outside_the_diff_are_all_named():
+def test_each_failing_file_names_its_own_commits():
+    lines = [f"FAILED tests/unit/test_{n}.py::test_x - broken" for n in "ab"]
+    changed = {"tests/unit/test_a.py": ["ccccccc a"], "tests/unit/test_b.py": ["ddddddd b"]}
+    body = _render(failed=[{"name": "j", "url": "u", "failures": lines}], changed=changed)["body"]
+    assert "`tests/unit/test_a.py` changed in:\n\n- `ccccccc a`\n\n`tests/unit/test_b.py`" in body
+    assert "`tests/unit/test_b.py` changed in:\n\n- `ddddddd b`\n\n[When" in body
+
+
+def test_several_failing_files_that_no_commit_changed_are_all_named():
     lines = [
         "FAILED tests/unit/a/test_old.py::test_x - flaky",
         "FAILED tests/unit/a/test_old.py::test_z - flaky",
         "FAILED tests/unit/b/test_other.py::test_y - flaky",
     ]
-    out = _render(failed=[{"name": "j", "url": "u", "failures": lines}], landing_files=[])
-    assert (
-        "`tests/unit/a/test_old.py`, `tests/unit/b/test_other.py` are not in this landing's diff"
-        in out["body"]
-    )
+    out = _render(failed=[{"name": "j", "url": "u", "failures": lines}])
+    assert "changed `tests/unit/a/test_old.py`, `tests/unit/b/test_other.py`." in out["body"]
 
 
 def test_a_job_with_many_failures_quotes_the_first_few_and_counts_the_rest():
@@ -252,23 +254,23 @@ def test_a_job_with_many_failures_quotes_the_first_few_and_counts_the_rest():
 
 
 def test_a_failure_that_names_no_test_is_not_attributed():
-    """A lint or docs failure must never read as "not in the diff"."""
+    """A lint or docs failure must never read as "no commit changed it"."""
     failed = [{"name": "docs", "url": "u", "failures": ["docs/x.md:1: WARNING: undefined label"]}]
     out = _render(failed=failed)
     assert "names no test file" in out["body"]
-    assert "not in this landing's diff" not in out["body"]
+    assert "No commit since" not in out["body"]
 
 
 def test_an_unreadable_log_is_said_to_be_unreadable():
     out = _render(failed=[{"name": "docs", "url": "u", "failures": []}])
     assert "No failing line could be read" in out["body"]
-    assert "not in this landing's diff" not in out["body"]
+    assert "No commit since" not in out["body"]
 
 
-def test_an_unreadable_landing_range_is_not_attributed():
-    out = _render(landing_files=None)
-    assert "landing's diff could not be read" in out["body"]
-    assert "not in this landing's diff" not in out["body"]
+def test_an_unreadable_range_is_not_attributed():
+    out = _render(changed=None)
+    assert "since the last green run could not be read" in out["body"]
+    assert "No commit since" not in out["body"]
 
 
 def test_a_nightly_lists_the_commits_since_its_last_green_and_suggests_no_revert():
@@ -277,13 +279,13 @@ def test_a_nightly_lists_the_commits_since_its_last_green_and_suggests_no_revert
         title="Nightly run failed",
         heading="The nightly run failed.",
         attribute=False,
-        landing_files=None,
+        changed=None,
         commits=["bbbbbbb one", "ccccccc two"],
     )
     assert out["title"] == "Nightly run failed: tests_hostless-3.11"
     assert "bbbbbbb one" in out["body"]
     assert "ccccccc two" in out["body"]
-    assert "landing's diff" not in out["body"]
+    assert "test_snmp_leaf.py` changed" not in out["body"]
     assert "revert" not in out["body"]
 
 
@@ -479,14 +481,25 @@ def _main(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, gh: _Gh, *args: str) 
     return {"title": title.read_text(), "body": body.read_text()}
 
 
-def test_the_command_attributes_a_landing_over_the_pushed_range(tmp_path, monkeypatch):
-    repo, before, sha = _landing(tmp_path)
+def test_the_command_names_the_landing_at_fault_among_all_since_the_last_green(
+    tmp_path, monkeypatch
+):
+    """The run of the landing at fault was cancelled: the newest one's run is the first to fail."""
+    repo, green, _ = _landing(tmp_path)
+    repo.write("tests/unit/test_snmp_leaf.py", "def test_a(): assert 0\n")
+    repo.commit("fix(snmp): at fault")
+    repo.write("src/otto/cli.py", "x = 3\n")
+    sha = repo.commit("fix(cli): the newest")
     for name, value in git_env(repo.root).items():
         monkeypatch.setenv(name, value)
     gh = _Gh(
         {
             "/actions/runs/42/jobs": _jobs(_job(2, "tests_hostless-3.11", "failure")),
             "/actions/jobs/2/logs": _log(_SNMP),
+            "/actions/runs/42": "2026-11-10T02:00:00Z\n",
+            "/actions/workflows/ci.yml/runs": json.dumps(
+                {"head_sha": green, "html_url": "green", "created_at": "t"}
+            ),
         }
     )
     out = _main(
@@ -497,14 +510,16 @@ def test_the_command_attributes_a_landing_over_the_pushed_range(tmp_path, monkey
         "ci.yml",
         "--sha",
         sha,
-        "--before",
-        before,
+        "--landing",
         "--checkout",
         str(repo.root),
     )
     assert out["title"] == "CI failed on main: tests_hostless-3.11\n"
-    assert "`tests/unit/test_snmp_leaf.py` is not in this landing's diff" in out["body"]
-    assert "fix(cli): the landing" in out["body"]
+    verdict, _, commits = out["body"].partition("## Commits since the last green run")
+    assert "fix(snmp): at fault" in verdict
+    assert "fix(cli)" not in verdict
+    for landed in ("fix(cli): the landing", "fix(snmp): at fault", "fix(cli): the newest"):
+        assert landed in commits
     assert (
         "https://github.com/owner/repo/blob/main/docs/contributing.md#when-main-goes-red"
         in out["body"]
@@ -524,8 +539,7 @@ def test_the_command_files_a_report_even_when_nothing_can_be_read(tmp_path, monk
         "ci.yml",
         "--sha",
         "f" * 40,
-        "--before",
-        "e" * 40,
+        "--landing",
         "--checkout",
         str(repo.root),
     )
@@ -554,4 +568,4 @@ def test_the_command_appends_the_workflows_notes(tmp_path, monkeypatch):
         str(notes),
     )
     assert "python-canary may not be a failure" in out["body"]
-    assert "landing's diff" not in out["body"]
+    assert "since the last green run changed" not in out["body"]

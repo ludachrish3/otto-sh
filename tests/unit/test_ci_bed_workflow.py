@@ -858,7 +858,7 @@ def test_the_scope_job_uses_the_range_budget_scope_made_and_makes_none_of_its_ow
     assert scope["needs"] == ["gate-admission", "budget-scope"]
     for step in scope["steps"]:
         if step.get("id") in ("base-answer", "head-answer"):
-            assert step["env"]["BASE"] == "${{ needs.budget-scope.outputs.base }}"
+            assert step["env"]["BASE"] == "${{ needs.budget-scope.outputs.since }}"
             assert step["env"]["HEAD"] == "${{ needs.budget-scope.outputs.head }}"
     for script in _runs("bed-scope").values():
         for restated in ("merge-base", "BEFORE", "origin/main", "0000000"):
@@ -985,6 +985,7 @@ def test_the_range_comes_from_a_git_only_step_that_runs_before_any_project_code(
     does run project code takes them through `env` and writes neither."""
     job = CI_JOBS["budget-scope"]
     assert job["outputs"]["base"] == "${{ steps.range.outputs.base }}"
+    assert job["outputs"]["since"] == "${{ steps.range.outputs.since }}"
     assert job["outputs"]["trusted"] == "${{ steps.range.outputs.trusted }}"
     assert job["outputs"]["head"] == "${{ steps.range.outputs.head }}"
     steps = job["steps"]
@@ -999,6 +1000,7 @@ def test_the_range_comes_from_a_git_only_step_that_runs_before_any_project_code(
     assert scope["env"] == {
         "EVENT_NAME": "${{ github.event_name }}",
         "BASE": "${{ steps.range.outputs.base }}",
+        "SINCE": "${{ steps.range.outputs.since }}",
         "HEAD": "${{ steps.range.outputs.head }}",
     }
     assert "base=" not in scope["run"]

@@ -5,9 +5,9 @@
 an issue when a run on ``main`` fails. This script writes that issue's title
 and body for both. It names every job that did not pass with its first
 failing line, the last green run of the same workflow, and the commits in
-between. For a landing (``--before``, the push's previous head) it also says
-whether the landing's diff holds each failing test file: the question
-docs/contributing.md's "When main goes red" asks before anything is reverted.
+between. For a landing (``--landing``) it also says which of those commits
+changed each failing test file: the question docs/contributing.md's "When main
+goes red" asks before anything is reverted.
 
 It always writes a report. A call to GitHub or to git that fails leaves its
 part of the body saying so; an issue that is never filed is the worst
@@ -24,17 +24,16 @@ and a full-depth checkout.
 """
 
 import argparse
-import json
 import re
-import subprocess
 import sys
-from collections.abc import Callable
+from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO_ROOT))
 from scripts.local_gate_status import gh_api, run_jobs  # noqa: E402 -- path set up above
+from scripts.main_since import GhApi, git_lines, last_green  # noqa: E402
 
 NOT_PASSED = ["failure", "timed_out", "cancelled"]
 """The job conclusions the report lists. ``skipped`` is a job a failed ``needs`` never started."""
@@ -63,9 +62,6 @@ _PYTEST_FAILURE = re.compile(r"^(?:FAILED|ERROR) (\S+?\.py)(?:::|\s|$)")
 _NOX_FAILURE = re.compile(r"^nox > \* \S+: (?:failed|aborted)\b")
 """One line of the summary nox ends a run of several sessions with."""
 _ANNOTATION = "##[error]"
-
-GhApi = Callable[..., str]
-"""``gh_api(endpoint, jq=None, paginate=False)``: the response text, or ``OSError``."""
 
 
 def _lines(log: str) -> "list[str]":
@@ -114,41 +110,51 @@ def _named(paths: "list[str]") -> str:
     return ", ".join(f"`{path}`" for path in paths)
 
 
-def _attribution(failures: "list[str]", landing_files: "list[str] | None", rule_url: str) -> str:
-    """Say whether the landing's diff holds any file the job's failures name.
+def _failing_files(failures: "list[str]") -> "list[str]":
+    """Return the files a job's failing lines name, each once."""
+    return list(dict.fromkeys(p for p in map(failing_file, failures) if p is not None))
 
-    Every failing file is judged, and one in the diff decides: an older test
-    that also failed in the same job must not hide the landing's own.
+
+def _attribution(
+    failures: "list[str]", changed: "dict[str, list[str]] | None", rule_url: str
+) -> str:
+    """Say which commits since the last green run changed a file the job's failures name.
+
+    *changed* maps each failing file to those commits. Every failing file is judged, and
+    one that was changed decides: an older test that also failed in the same job must not
+    hide the one a landing broke.
     """
     if not failures:
         return "No failing line could be read from this job's log: open it."
-    paths = list(dict.fromkeys(p for p in map(failing_file, failures) if p is not None))
+    paths = _failing_files(failures)
     if not paths:
         return (
-            "This line names no test file, so the report cannot say whether the landing "
+            "This line names no test file, so the report cannot say whether a landing "
             f"caused it. Read the log, then follow [When main goes red]({rule_url})."
         )
-    if landing_files is None:
+    if changed is None:
         return (
-            f"This landing's diff could not be read, so the report cannot say whether it "
-            f"holds {_named(paths)}. Check, then follow [When main goes red]({rule_url})."
+            "The commits since the last green run could not be read, so the report cannot say "
+            f"whether one changed {_named(paths)}. Check, then follow "
+            f"[When main goes red]({rule_url})."
         )
-    held = [path for path in paths if path in landing_files]
+    held = [path for path in paths if changed.get(path)]
     if held:
-        verb = "is" if len(held) == 1 else "are"
+        by_file = "\n\n".join(f"`{path}` changed in:\n\n{_listed(changed[path])}" for path in held)
         return (
-            f"{_named(held)} {verb} in this landing's diff. [When main goes red]({rule_url}): "
-            "the landing's author opens a revert pull request now, and fixes forward afterwards."
+            f"Since the last green run:\n\n{by_file}\n\n"
+            f"[When main goes red]({rule_url}): the author of the landing at fault opens a "
+            "revert pull request now, and fixes forward afterwards."
         )
-    verb = "is" if len(paths) == 1 else "are"
     return (
-        f"{_named(paths)} {verb} not in this landing's diff. Runs on `main` can overlap, so "
-        "first check whether an earlier landing's run is red or still going: the failure may "
-        "be that landing's, and this report attributes only this landing's own push range. "
-        "If none is, and the landing did not change the code under test either, this is a "
-        "test that fails only sometimes: `main` is not reverted, and the test's cause is "
-        f"fixed ([When main goes red]({rule_url}))."
+        f"No commit since the last green run changed {_named(paths)}. If none of them changed "
+        "the code under test either, this is a test that fails only sometimes: `main` is not "
+        f"reverted, and the test's cause is fixed ([When main goes red]({rule_url}))."
     )
+
+
+def _listed(commits: "Iterable[str]") -> str:
+    return "\n".join(f"- `{line.replace('`', chr(39))}`" for line in commits)
 
 
 def _title(prefix: str, names: "list[str]") -> str:
@@ -191,7 +197,7 @@ def render(
     *,
     failed: "list[dict]",
     attribute: bool,
-    landing_files: "list[str] | None",
+    changed: "dict[str, list[str]] | None",
     commits: "list[str] | None",
     last_green: "dict[str, str] | None",
     notes: str,
@@ -200,9 +206,9 @@ def render(
 
     *failed* holds one ``{"name", "url", "failures"}`` per job that did not
     pass, ``failures`` being its failing lines. *attribute* is true for a
-    landing: each failure is then judged against *landing_files*, and
-    ``None`` there means the diff could not be read. *commits* are the
-    one-line commits the run is the first to test (``None``: unreadable).
+    landing: each failure is then judged by *changed*, the commits that
+    changed each failing file (``None``: unreadable). *commits* are the
+    one-line commits since the last green run (``None``: unreadable).
     *notes* is the workflow's own standing guidance.
     """
     out = [run.heading, "", f"- Workflow run: {run.run_url}", f"- Commit: {run.sha}"]
@@ -221,19 +227,16 @@ def render(
         if job["failures"]:
             out += [_quote(job["failures"]), ""]
         if attribute:
-            out += [_attribution(job["failures"], landing_files, run.rule_url), ""]
+            out += [_attribution(job["failures"], changed, run.rule_url), ""]
         elif not job["failures"]:
             out += ["No failing line could be read from this job's log: open it.", ""]
-    out += [
-        "## Commits this landing brought" if attribute else "## Commits since the last green run",
-        "",
-    ]
+    out += ["## Commits since the last green run", ""]
     if commits is None:
         out.append("The commit range could not be read.")
     elif not commits:
         out.append("None: the run before this one tested the same commit.")
     else:
-        out += [f"- `{line.replace('`', chr(39))}`" for line in commits[:COMMIT_LIMIT]]
+        out.append(_listed(commits[:COMMIT_LIMIT]))
         if len(commits) > COMMIT_LIMIT:
             out.append(f"- and {len(commits) - COMMIT_LIMIT} more")
     if notes.strip():
@@ -263,36 +266,6 @@ def _failed_jobs(gh: GhApi, repo: str, run_id: str) -> "list[dict]":
     return failed
 
 
-def _last_green(
-    gh: GhApi, repo: str, run_id: str, workflow: str, event: str
-) -> "dict[str, str] | None":
-    """Return the newest green run of *workflow* on ``main`` from before run *run_id*.
-
-    Before, not merely newest: a failed run re-run after a later one went
-    green would otherwise name a baseline that is ahead of it. The bound is
-    the failed run's creation time, which a re-run keeps; when it cannot be
-    read there is no baseline (``None``), never the newest green run, which
-    may be a later one than the failure.
-    """
-    try:
-        created = gh(f"repos/{repo}/actions/runs/{run_id}", ".created_at").strip()
-    except OSError:
-        return None
-    if not created:
-        return None
-    # `branch=main` alone also matches a pull request from a fork's own `main`.
-    endpoint = (
-        f"repos/{repo}/actions/workflows/{workflow}/runs?branch=main&status=success&per_page=1"
-        + (f"&event={event}" if event else "")
-        + f"&created=%3C{created}"
-    )
-    try:
-        run = json.loads(gh(endpoint, ".workflow_runs[0]"))
-        return {"sha": run["head_sha"], "url": run["html_url"], "created": run["created_at"]}
-    except (OSError, ValueError, KeyError, TypeError):
-        return None
-
-
 def collect(gh: GhApi, *, repo: str, run_id: str, workflow: str, event: str = "") -> dict:
     """Ask GitHub for the run's jobs that did not pass and the workflow's last green run.
 
@@ -305,29 +278,8 @@ def collect(gh: GhApi, *, repo: str, run_id: str, workflow: str, event: str = ""
     """
     return {
         "failed": _failed_jobs(gh, repo, run_id),
-        "last_green": _last_green(gh, repo, run_id, workflow, event),
+        "last_green": last_green(gh, repo, run_id, workflow, event),
     }
-
-
-def _git(checkout: Path, *args: str) -> "list[str] | None":
-    """Return the output lines of ``git <args>`` in *checkout*, or None when git refused.
-
-    Its own spawn, for the module's reason: the gate's ``run_git`` lives in
-    ``scripts.gate_stamp_common``, which needs ``tomli``. Like it, undecodable
-    bytes are replaced, so a strange path cannot cost the report.
-    """
-    try:
-        done = subprocess.run(  # noqa: S603 -- fixed argv, no shell
-            ["git", *args],  # noqa: S607
-            cwd=checkout,
-            capture_output=True,
-            text=True,
-            errors="replace",
-            check=False,
-        )
-    except OSError:
-        return None
-    return done.stdout.splitlines() if done.returncode == 0 else None
 
 
 def main(argv: "list[str] | None" = None) -> int:
@@ -340,7 +292,9 @@ def main(argv: "list[str] | None" = None) -> int:
     parser.add_argument("--run-id", required=True)
     parser.add_argument("--run-url", required=True)
     parser.add_argument("--sha", required=True, help="the commit the run tested")
-    parser.add_argument("--before", help="a push's previous head: attribute over before..sha")
+    parser.add_argument(
+        "--landing", action="store_true", help="a push to main: name what changed each failing file"
+    )
     parser.add_argument("--checkout", type=Path, default=REPO_ROOT)
     parser.add_argument("--notes", type=Path, help="a file of standing guidance to append")
     parser.add_argument("--title-out", type=Path, required=True)
@@ -352,17 +306,19 @@ def main(argv: "list[str] | None" = None) -> int:
         repo=args.repo,
         run_id=args.run_id,
         workflow=args.workflow,
-        event="push" if args.before else "",
+        event="push" if args.landing else "",
     )
-    landing_files = None
-    if args.before:
-        base = args.before
-        landing_files = _git(
-            args.checkout, "diff", "--name-only", "--no-renames", f"{base}..{args.sha}"
-        )
-    else:
-        base = got["last_green"]["sha"] if got["last_green"] else None
-    commits = _git(args.checkout, "log", "--format=%h %s", f"{base}..{args.sha}") if base else None
+    commits = changed = None
+    if got["last_green"]:
+        span = f"{got['last_green']['sha']}..{args.sha}"
+        commits = git_lines(args.checkout, "log", "--format=%h %s", span)
+    if commits is not None:
+        files = {path for job in got["failed"] for path in _failing_files(job["failures"])}
+        logs = {
+            path: git_lines(args.checkout, "log", "--format=%h %s", span, "--", path)
+            for path in files
+        }
+        changed = None if None in logs.values() else logs
     report = render(
         Run(
             title=args.title,
@@ -372,8 +328,8 @@ def main(argv: "list[str] | None" = None) -> int:
             rule_url=f"https://github.com/{args.repo}/blob/main/{RULE_ANCHOR}",
         ),
         failed=got["failed"],
-        attribute=bool(args.before),
-        landing_files=landing_files,
+        attribute=args.landing,
+        changed=changed,
         commits=commits,
         last_green=got["last_green"],
         notes=args.notes.read_text(encoding="utf-8") if args.notes else "",

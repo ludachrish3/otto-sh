@@ -1628,15 +1628,14 @@ def test_the_issue_names_the_jobs_that_failed_from_the_run_itself(workflow):
 
 
 def test_only_a_landing_is_attributed_to_its_diff():
-    """A push has one landing before it; a nightly has however many landed that day."""
+    """A landing at fault is reverted; a nightly has however many landed that day."""
     runs = {}
     for workflow in ("ci.yml", "nightly.yml"):
         spec = yaml.safe_load((_WORKFLOWS / workflow).read_text(encoding="utf-8"))
         [write] = [s for s in spec["jobs"]["report-failure"]["steps"] if s.get("id") == "report"]
         runs[workflow] = write
-    assert '--before "$BEFORE"' in runs["ci.yml"]["run"]
-    assert runs["ci.yml"]["env"]["BEFORE"] == "${{ github.event.before }}"
-    assert "--before" not in runs["nightly.yml"]["run"]
+    assert "--landing" in runs["ci.yml"]["run"]
+    assert "--landing" not in runs["nightly.yml"]["run"]
 
 
 # ─── shipped error text must cite things that exist ────────────────────────

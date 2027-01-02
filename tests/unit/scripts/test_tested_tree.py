@@ -62,7 +62,7 @@ def _github(landed: str = LANDED, base: str = BASE, **changes: object):
 
     def api(endpoint: str, jq: "str | None" = None, *, paginate: bool = False) -> str:
         path, _, query = endpoint.removeprefix(f"repos/{SLUG}/").partition("?")
-        if path.endswith("ci.yml/runs"):
+        if path == RUNS:
             assert f"head_sha={HEAD}&event=pull_request" in query
         if path == RELEASES:
             assert f"branch={TAG}&" in query
@@ -159,10 +159,11 @@ def push(tmp_path, monkeypatch, capsys):
     monkeypatch.chdir(repo)
     sha = _git(repo, "rev-parse", "HEAD").strip()
 
-    def ask(before: str = BASE, **changes: object) -> "tuple[str, str]":
+    def ask(before: str = BASE, since: str = BASE, **changes: object) -> "tuple[str, str]":
         api = _github(sha, **changes)
         monkeypatch.setattr(tested_tree, "gh_api", api)
-        assert tested_tree.main(["--repo-slug", SLUG, "--before", before]) == 0
+        argv = ["--repo-slug", SLUG, "--before", before, "--since", since]
+        assert tested_tree.main(argv) == 0
         said = capsys.readouterr()
         return said.out, said.err
 
@@ -177,11 +178,18 @@ def test_the_push_gets_the_run_as_a_step_output(push):
     ("asked", "why"),
     [
         ({"before": "f" * 40}, "main was at ffffffffffff"),
+        ({"since": "f" * 40}, f"no green run of {BASE[:12]} was found"),
         ({RUNS: OSError("HTTP 502")}, "HTTP 502"),
         ({RUNS: ["not an object"]}, "a row is not an object"),
         ({RUNS: [{"id": 7}]}, "head_repository"),
     ],
-    ids=["main had moved", "GitHub refuses", "no JSON object", "a field is missing"],
+    ids=[
+        "main had moved",
+        "main was not green",
+        "GitHub refuses",
+        "no JSON object",
+        "a field is missing",
+    ],
 )
 def test_the_push_gets_nothing_when_something_differs_or_cannot_be_read(push, asked, why):
     out, err = push(**asked)
