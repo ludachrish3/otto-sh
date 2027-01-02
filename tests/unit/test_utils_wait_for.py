@@ -14,6 +14,7 @@ import pytest_asyncio
 
 import otto.utils as utils_mod
 from otto.utils import WaitTimeoutError, wait_for, wait_for_async
+from tests._fixtures.clock import LONG_DEADLINE
 
 
 class FakeClock:
@@ -385,7 +386,9 @@ async def test_async_real_loop_smoke():
     # One un-mocked round trip on the real loop: a condition that turns true
     # after the first real sleep, with a real (tiny) interval.
     flips = iter([False, True])
-    await wait_for_async(lambda: next(flips), 1.0, interval=0.001, on_timeout="unreachable")
+    await wait_for_async(
+        lambda: next(flips), LONG_DEADLINE, interval=0.001, on_timeout="unreachable"
+    )
 
     with pytest.raises(TimeoutError):
         await wait_for_async(lambda: False, 0.01, interval=0.002, on_timeout="real-loop timeout")

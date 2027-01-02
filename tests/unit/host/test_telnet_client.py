@@ -23,7 +23,12 @@ from otto.utils import wait_for_async
 from tests._fixtures.clock import LONG_DEADLINE
 from tests._fixtures.loopback_servers import closed_port
 from tests.unit.host._sessions import session_manager
-from tests.unit.host._telnet_fakes import RecordingReader, SilentTelnetPeer, fake_stream
+from tests.unit.host._telnet_fakes import (
+    RecordingReader,
+    SilentTelnetPeer,
+    fake_stream,
+    returns_at_once,
+)
 
 
 @pytest.fixture
@@ -385,11 +390,11 @@ class TestTakeThenRelease:
         with pytest.raises(asyncio.CancelledError):
             await first
         assert client._released.is_set()
-        await asyncio.wait_for(client.close(), 0.05)
+        assert returns_at_once(client.close())
 
     @pytest.mark.asyncio
     async def test_close_on_never_connected_client_returns_at_once(self):
-        await asyncio.wait_for(_client().close(), 0.05)
+        assert returns_at_once(_client().close())
 
     @pytest.mark.asyncio
     async def test_abort_is_sync_and_idempotent(self, monkeypatch):
@@ -416,7 +421,7 @@ class TestTakeThenRelease:
         assert transport in telnet_mod._live_console_transports
         await asyncio.sleep(0)
         assert transport not in telnet_mod._live_console_transports
-        await asyncio.wait_for(client.close(), 0.05)
+        assert returns_at_once(client.close())
 
     def test_abort_without_a_running_loop_leaves_it_to_the_sweep(self):
         events: list[str] = []

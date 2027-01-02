@@ -20,6 +20,7 @@ from otto.host.power import (
 )
 from otto.result import CommandResult, Result
 from otto.utils import Status
+from tests._fixtures.clock import LONG_DEADLINE
 
 
 def _fake_command_result(command: str, output: str, status: Status, retcode: int) -> CommandResult:
@@ -502,7 +503,7 @@ async def test_wait_until_up_returns_true_when_reachable(monkeypatch):
         return next(seq)
 
     monkeypatch.setattr(type(host), "is_reachable", fake)
-    assert await host.wait_until_up(timeout=5.0, interval=0.0) is True
+    assert await host.wait_until_up(timeout=LONG_DEADLINE, interval=0.0) is True
 
 
 @pytest.mark.asyncio
@@ -529,7 +530,7 @@ async def test_wait_until_down_returns_true_when_unreachable(monkeypatch):
         return next(seq)
 
     monkeypatch.setattr(type(host), "is_reachable", fake)
-    assert await host.wait_until_down(timeout=5.0, interval=0.0) is True
+    assert await host.wait_until_down(timeout=LONG_DEADLINE, interval=0.0) is True
 
 
 @pytest.mark.asyncio

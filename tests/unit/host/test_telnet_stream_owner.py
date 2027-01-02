@@ -27,7 +27,7 @@ from otto.host import telnet as telnet_mod
 from otto.host.console import ConsoleClient
 from otto.host.options import ConsoleOptions, TelnetOptions
 from otto.host.telnet import TelnetClient
-from tests.unit.host._telnet_fakes import SilentTelnetPeer, fake_stream
+from tests.unit.host._telnet_fakes import SilentTelnetPeer, fake_stream, returns_at_once
 
 _KINDS = ["telnet", "console"]
 
@@ -179,7 +179,7 @@ async def test_a_cancelled_release_still_ends_and_frees_later_closers(kind, monk
     with pytest.raises(asyncio.CancelledError):
         await first
     assert client._released.is_set()
-    await asyncio.wait_for(client.close(), 0.05)
+    assert returns_at_once(client.close())
 
 
 @pytest.mark.asyncio
@@ -202,7 +202,7 @@ async def test_abort_is_sync_idempotent_and_unregisters_once_observed(kind, monk
     assert transport in registry, "unregistered before its release was observed"
     await asyncio.sleep(0)
     assert transport not in registry
-    await asyncio.wait_for(client.close(), 0.05)
+    assert returns_at_once(client.close())
 
 
 # --- A cancellation that reaches the opener after its TCP setup finished. ---

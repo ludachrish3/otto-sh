@@ -9,6 +9,7 @@ that run a real telnetlib3 client.
 import asyncio
 import contextlib
 import socket
+from collections.abc import Coroutine
 from typing import Any
 from unittest.mock import patch
 
@@ -18,6 +19,17 @@ from otto.host import console as console_mod
 from otto.host.console import ConsoleClient
 from otto.host.options import ConsoleOptions, TelnetOptions
 from otto.host.telnet import TelnetClient, _register_console_transport
+
+
+def returns_at_once(call: "Coroutine[Any, Any, object]") -> bool:
+    """Whether *call* ends without waiting for anything, so no clock has to judge it."""
+    try:
+        call.send(None)
+    except StopIteration:
+        return True
+    finally:
+        call.close()
+    return False
 
 
 def loopback_socket_pair() -> tuple[socket.socket, socket.socket]:

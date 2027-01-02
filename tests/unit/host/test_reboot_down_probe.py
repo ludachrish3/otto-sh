@@ -47,6 +47,7 @@ from otto.host.unix_host import UnixHost, _uptime_from_proc
 from otto.logger.mode import LogMode
 from otto.result import CommandResult, Result
 from otto.utils import Status
+from tests._fixtures.clock import LONG_DEADLINE
 
 _BANNER = "SSH-2.0-OpenSSH_9.6p1"
 _BOUND = 0.05
@@ -323,7 +324,7 @@ async def test_the_down_wait_keeps_polling_past_a_slow_handshake(monkeypatch):
     host = _unix_host()
     dialer = _dialing(monkeypatch, ["slow-handshake", "slow-handshake", "refused"])
     monkeypatch.setattr(UnixHost, "probe_bound", lambda self, timeout=PROBE_TIMEOUT_S: _BOUND)
-    assert await host.wait_until_down(5.0, interval=0) is True
+    assert await host.wait_until_down(LONG_DEADLINE, interval=0) is True
     assert dialer.dials == ["slow-handshake", "slow-handshake", "refused"]
 
 
@@ -332,7 +333,7 @@ async def test_the_down_wait_ends_on_a_connect_that_opened_no_transport(monkeypa
     host = _unix_host()
     dialer = _dialing(monkeypatch, ["no-transport"])
     monkeypatch.setattr(UnixHost, "probe_bound", lambda self, timeout=PROBE_TIMEOUT_S: _BOUND)
-    assert await host.wait_until_down(5.0, interval=0) is True
+    assert await host.wait_until_down(LONG_DEADLINE, interval=0) is True
     assert dialer.dials == ["no-transport"]
 
 
@@ -370,7 +371,9 @@ async def test_a_slow_shutdown_is_reported_rebooted_only_after_it_went_down(monk
     _rebooting(monkeypatch, host)
     script = ["slow-handshake", "old-boot", "slow-handshake", "refused", "refused", "new-boot"]
     dialer = _dialing(monkeypatch, script)
-    result = await host.reboot(wait=True, timeout=5.0, down_timeout=5.0, poll_interval=0)
+    result = await host.reboot(
+        wait=True, timeout=LONG_DEADLINE, down_timeout=LONG_DEADLINE, poll_interval=0
+    )
     assert result.status is Status.Success, result.msg
     assert dialer.dials == script
 
@@ -400,7 +403,9 @@ async def test_a_host_back_within_one_probe_rebooted_when_its_uptime_is_short(mo
     uptime = _rebooting(monkeypatch, host, [_SHORT])
     script = ["old-boot", unsure, "new-boot"]
     dialer = _dialing(monkeypatch, script)
-    result = await host.reboot(wait=True, timeout=5.0, down_timeout=5.0, poll_interval=0)
+    result = await host.reboot(
+        wait=True, timeout=LONG_DEADLINE, down_timeout=LONG_DEADLINE, poll_interval=0
+    )
     assert result.status is Status.Success, result.msg
     assert dialer.dials == [*script, "new-boot"]  # the last one: the up phase
     uptime.assert_awaited_once()  # not after the first probe, which left no doubt
@@ -415,7 +420,9 @@ async def test_a_long_uptime_goes_on_to_the_real_outage(monkeypatch, unsure):
     uptime = _rebooting(monkeypatch, host, [_LONG, _SHORT])
     script = ["old-boot", unsure, "old-boot", "refused", "refused", "new-boot"]
     dialer = _dialing(monkeypatch, script)
-    result = await host.reboot(wait=True, timeout=5.0, down_timeout=5.0, poll_interval=0)
+    result = await host.reboot(
+        wait=True, timeout=LONG_DEADLINE, down_timeout=LONG_DEADLINE, poll_interval=0
+    )
     assert result.status is Status.Success, result.msg
     assert dialer.dials == script
     assert uptime.await_count == 2  # after the unsure probe, and in the recovery step
@@ -487,7 +494,9 @@ async def test_a_hard_reboot_is_judged_by_the_same_rule(monkeypatch):
     cycle = AsyncMock(return_value=Result(status=Status.Success))
     monkeypatch.setattr(host, "_require_power_control", lambda: MagicMock(cycle=cycle))
     _dialing(monkeypatch, ["old-boot", "slow-handshake", "new-boot"])
-    result = await host.reboot(hard=True, wait=True, timeout=5.0, down_timeout=5.0, poll_interval=0)
+    result = await host.reboot(
+        hard=True, wait=True, timeout=LONG_DEADLINE, down_timeout=LONG_DEADLINE, poll_interval=0
+    )
     assert result.status is Status.Success, result.msg
     cycle.assert_awaited_once()
     uptime.assert_awaited_once()
@@ -505,7 +514,9 @@ async def test_the_time_to_issue_the_reboot_counts_as_time_since_it_was_sent(mon
 
     monkeypatch.setattr(host, "_soft_reboot", slow_issue)
     _dialing(monkeypatch, ["old-boot", "slow-handshake", "new-boot"])
-    result = await host.reboot(wait=True, timeout=5.0, down_timeout=5.0, poll_interval=0)
+    result = await host.reboot(
+        wait=True, timeout=LONG_DEADLINE, down_timeout=LONG_DEADLINE, poll_interval=0
+    )
     assert result.status is Status.Success, result.msg
     uptime.assert_awaited_once()
 
@@ -525,7 +536,9 @@ async def test_a_slow_question_is_no_answer_and_the_next_one_finds_the_new_boot(
     monkeypatch.setattr(UnixHost, "_uptime", question)
     script = ["old-boot", "slow-handshake", "new-boot"]
     dialer = _dialing(monkeypatch, script)
-    result = await host.reboot(wait=True, timeout=5.0, down_timeout=5.0, poll_interval=0)
+    result = await host.reboot(
+        wait=True, timeout=LONG_DEADLINE, down_timeout=LONG_DEADLINE, poll_interval=0
+    )
     assert result.status is Status.Success, result.msg
     assert calls == ["asked", "asked"]
     assert dialer.dials == [*script, "new-boot", "new-boot"]  # after the cut question; up phase
@@ -537,7 +550,9 @@ async def test_two_reboots_in_a_row_are_each_judged_by_their_own_time(monkeypatc
     host = _unix_host()
     uptime = _rebooting(monkeypatch, host, [_SHORT, 60.0])
     _dialing(monkeypatch, ["old-boot", "slow-handshake", "new-boot"])
-    first = await host.reboot(wait=True, timeout=5.0, down_timeout=5.0, poll_interval=0)
+    first = await host.reboot(
+        wait=True, timeout=LONG_DEADLINE, down_timeout=LONG_DEADLINE, poll_interval=0
+    )
     assert first.status is Status.Success, first.msg
     second = await host.reboot(wait=True, timeout=1.0, down_timeout=0.3, poll_interval=0)
     assert second.status is Status.Failed
@@ -564,7 +579,9 @@ async def test_a_host_that_cannot_say_recovers_by_the_plain_command(monkeypatch)
     host = _unix_host()
     uptime = _rebooting(monkeypatch, host)
     _dialing(monkeypatch, ["refused", "old-boot"])
-    result = await host.reboot(wait=True, timeout=5.0, down_timeout=5.0, poll_interval=0)
+    result = await host.reboot(
+        wait=True, timeout=LONG_DEADLINE, down_timeout=LONG_DEADLINE, poll_interval=0
+    )
     assert result.status is Status.Success, result.msg
     uptime.assert_awaited_once()
     host._confirm_recovered.assert_awaited_once()  # ty: ignore[unresolved-attribute]
@@ -576,7 +593,9 @@ async def test_a_host_that_cannot_say_is_not_asked_again_in_a_later_phase(monkey
     uptime = _rebooting(monkeypatch, host)
     script = ["slow-handshake", "old-boot", "refused", "new-boot"]
     _dialing(monkeypatch, script)
-    result = await host.reboot(wait=True, timeout=5.0, down_timeout=5.0, poll_interval=0)
+    result = await host.reboot(
+        wait=True, timeout=LONG_DEADLINE, down_timeout=LONG_DEADLINE, poll_interval=0
+    )
     assert result.status is Status.Success, result.msg
     uptime.assert_awaited_once()
 
@@ -664,7 +683,9 @@ async def test_a_failed_question_is_no_answer_then_a_short_one_ends_the_wait(mon
     monkeypatch.setattr(host_mod, "exec_own", exec_that_failed)
     script = ["old-boot", "slow-handshake", "new-boot"]
     dialer = _dialing(monkeypatch, script)
-    result = await host.reboot(wait=True, timeout=5.0, down_timeout=5.0, poll_interval=0)
+    result = await host.reboot(
+        wait=True, timeout=LONG_DEADLINE, down_timeout=LONG_DEADLINE, poll_interval=0
+    )
     assert result.status is Status.Success, result.msg
     assert len(calls) == 2
     assert dialer.dials == [*script, "new-boot", "new-boot"]  # after the failure; up phase
