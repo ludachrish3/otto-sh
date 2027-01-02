@@ -18,7 +18,6 @@ from types import MappingProxyType
 import pytest
 from pydantic import SecretStr
 
-from otto.host import session as session_mod
 from otto.host.app_shell import (
     AppShellActiveError,
     AppShellLaunchError,
@@ -417,7 +416,7 @@ async def test_a_failing_undo_does_not_replace_the_block_s_error(monkeypatch, ca
     async def failing_undo(*_a, **_k):
         raise LoginProxyError("the undo failed")
 
-    monkeypatch.setattr(session_mod, "run_undo", failing_undo)
+    monkeypatch.setattr("otto.host.login_proxy.run_undo", failing_undo)
     session, inner, _commands, _outputs = await _user_session()
     with (
         caplog.at_level(logging.WARNING, logger="otto.host.connections"),

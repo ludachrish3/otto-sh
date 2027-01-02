@@ -113,8 +113,6 @@ What is never measured, so not promised, for `exec` as for every command:
 
 - `identity-command`: Inside `as_user()` for a user whose login the server refuses, otto types `su` instead of denying the call (issue #1823).
 - `identity-command`: Over `telnet` or a serial console, an `exec` with `user=` for a user whose login the server refuses types `su` instead of being denied (issue #1823).
-- `identity-command`: Over a serial console, an `exec` for a user whose login the server refuses leaves the one session at `su`'s password prompt, so the next command times out or is reported as never run (issue #2211).
-- `identity-command-root-refused`: Over a serial console, otto's refusal of an `exec` with `user="root"` leaves the one session at `su`'s password prompt, and the console stays logged in until it is logged out (issue #2211).
 - `failure-long-exec`: A 4,000-character `exec` to a BusyBox device over `ssh` is refused before it is sent, with `UnsupportedOnUserlandError` (issue #1223, [`run-command-line-length`](../architecture/subsystems/busybox-support.md#run-command-line-length)).
 - `failure-container-stop`: A timed-out or cancelled `exec` in a container leaves its command running inside the container (issue #1200).
 - `answer-backreference`: A pattern of `expects` that names one of its own groups again by number, as in `(a)\1`, is refused with `re.error` (issue #1683).

@@ -5,8 +5,8 @@ A row of its own beside ``test_identity_command_contract.py``, whose table, call
 asks by: that contract asks who each command runs as, this one what otto owes where it can become
 nobody. otto refuses the call by design
 (:data:`~tests.conformance._identity.ROOT_BY_NAME_REFUSED`), and a call naming no user must then
-answer the login: on the bed the refused ``su`` leaves the session it ran on at its prompt, which
-is the filed defect the second part fails by (``tests/conformance/expected.toml``).
+answer the login: the refused ``su`` asked for a password, and the session it ran on is not left
+at that prompt.
 No file is placed: nothing runs as root here.
 """
 

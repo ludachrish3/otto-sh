@@ -144,8 +144,6 @@ What is never measured, so not promised, for `run` as for every command:
 - On the local machine, a timed-out `run` of a command inside a subshell, or of a list or loop whose remainder runs long, can end the session: it is marked unusable, and its working directory and variables are lost; a lone command or pipeline is stopped and the session kept. What closing that session stops is on {ref}`What the stop reaches <exec-stop-reach>`, and when a given-up session is closed is on {ref}`Closing a session <closing-a-session>` (issue #1101).
 - `identity-command`: Inside `as_user()` for a user whose login the server refuses, otto types `su` instead of denying the call (issue #1823).
 - `identity-command`: A `run` with `user=` for a user whose login the server refuses types `su` instead of being denied (issue #1823).
-- `identity-command`: After a `run` for a user whose login the server refuses, its session is left at `su`'s password prompt, so the next command times out or is reported as never run (issue #2211).
-- `identity-command-root-refused`: After otto refuses `user="root"`, the session of a `run` is left at `su`'s password prompt, so the next command times out or is reported as never run (issue #2211).
 - `answer-traced-prior`: After `set -x`, every other command reads as never run, each answer arrives with a later command's, and otto's own markers show in the logs (issue #1906).
 - `answer-traced-at-open`: On a shell a setup hook set to trace, every other command reads as never run, its answer arrives with the next one's, and otto's own markers show in the logs (issue #1986).
 - `answer-backreference`: A pattern of `expects` that names one of its own groups again by number, as in `(a)\1`, is refused with `re.error` (issue #1683).

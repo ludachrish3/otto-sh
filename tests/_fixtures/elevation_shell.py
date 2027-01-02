@@ -1,6 +1,7 @@
 """A bash shell that runs ``sudo -S`` and ``su -c`` the way the real ones prompt.
 
-It reads ``run``'s elevation lines and an ``exec``'s (the password on fd 3).
+It reads ``run``'s elevation lines and an ``exec``'s (the password on fd 3), and the
+``su - <user>`` and ``exit`` of a user switch.
 
 The elevation tests need the other end of a pty that behaves like sudo and su
 around a password: the prompt arrives after the BEGIN marker (bash runs the
@@ -38,6 +39,7 @@ _SUDO_RE = re.compile(
 _SU_RE = re.compile(r"\A(?:<&3 3<&- )?su -c (.*)\Z", re.DOTALL)
 _SU_EOF = "exec </dev/null; "
 _SUDO_TRIES = 3
+_SWITCH_RE = re.compile(r"\Asu - (\S+)\n\Z")
 
 
 def mask(password: str) -> str:
@@ -62,9 +64,12 @@ class ElevationShell:
         feedback: sudo has ``pwfeedback`` on and is old enough to show it under
             ``-S``, which takes a terminal: a ``*`` for each byte of the password,
             then each of them erased (:func:`mask`).
+        accounts: who ``su - <user>`` can become, with the password each asks for.
+        asks_again: that ``su`` asks again after a wrong password (another PAM stack).
+        ignores_interrupt: that ``su`` takes no Ctrl+C at its prompt, as shadow-utils' does.
     """
 
-    def __init__(
+    def __init__(  # noqa: PLR0913 — one keyword per behaviour of the shell it stands in for
         self,
         *,
         user: str = "admin",
@@ -75,6 +80,9 @@ class ElevationShell:
         wedged: bool = False,
         terminal: bool = True,
         feedback: bool = False,
+        accounts: dict[str, str] | None = None,
+        asks_again: bool = False,
+        ignores_interrupt: bool = False,
     ) -> None:
         self.user = user
         self.password = password
@@ -84,6 +92,15 @@ class ElevationShell:
         self.wedged = wedged
         self.terminal = terminal
         self.feedback = feedback
+        self.accounts = accounts or {}
+        self.asks_again = asks_again
+        self.ignores_interrupt = ignores_interrupt
+        self.names_user = True
+        """That the host has ``id``, so an identity probe is answered with a name."""
+        self.becoming: str | None = None
+        self.tried: list[str] = []
+        """Each line ``su - <user>`` read as a password."""
+        self._callers: list[str] = []
         self.writes: list[str] = []
         self._pending: tuple[str, str, str, BashFramed] | None = None  # kind, prompt, cmd, end
         self._tries = 0
@@ -103,12 +120,40 @@ class ElevationShell:
         self.writes.append(text)
         if self._pending is not None:
             return self._answer_prompt(text)
+        if self.becoming is not None:
+            return self._answer_switch(text)
+        if (switch := _SWITCH_RE.match(text)) is not None:
+            self.becoming = switch.group(1)
+            return "Password: "
+        if text == "exit\n" and self._callers:
+            self.user = self._callers.pop()
+            return ""
         if (marker := probe_marker(text)) is not None and marker.endswith(RECOVER_SUFFIX):
-            return "" if self.wedged else f"{marker}0__\n"
+            named = self.user if self.names_user else ""
+            who = f"{named}__" if "$(id -un)" in text else ""
+            return "" if self.wedged else f"{marker}0__{who}\n"
         if (framed := parse_bash_frame(text)) is not None:
             typed = text if self.echo else ""
             return f"{typed}{framed.begin}\n{self._start(framed.cmd, framed)}"
         return ""
+
+    def _answer_switch(self, text: str) -> str:
+        """What ``su - <user>`` says to *text*, typed at its prompt."""
+        if text == "\x03":
+            if self.ignores_interrupt:
+                return ""
+            self.becoming = None
+            return "\n"
+        self.tried.append(text.removesuffix("\n"))
+        target, self.becoming = self.becoming or "", None
+        if self.tried[-1] == self.accounts[target]:
+            self._callers.append(self.user)
+            self.user = target
+            return "\n"
+        if self.asks_again:
+            self.becoming = target
+            return "\nPassword: "
+        return "\nsu: Authentication failure\n"
 
     def _start(self, body: str, end: BashFramed) -> str:
         if (m := _SUDO_RE.match(body)) is not None:
@@ -126,7 +171,8 @@ class ElevationShell:
         return self._finish(body, end)
 
     def _finish(self, cmd: str, end: BashFramed, code: int = 0) -> str:
-        out = self.outputs.get(cmd, "").replace("{prompt}", self.prompt)
+        said = f"{self.user}\n" if cmd == "id -un" and cmd not in self.outputs else ""
+        out = self.outputs.get(cmd, said).replace("{prompt}", self.prompt)
         return f"{out}{end_record_for(end, code)}\n"
 
     def _answer_prompt(self, text: str) -> str:
@@ -189,4 +235,14 @@ class ElevationSession(ShellSession):
 def attach(host: Any, session: ElevationSession) -> ElevationSession:
     """Make *session* *host*'s default shell, so ``host.run`` drives it as it would a real one."""
     host._live_session_mgr()._session = session
+    return session
+
+
+def attach_next(host: Any, session: ElevationSession) -> ElevationSession:
+    """Make *session* the one *host* opens next, once its default shell is dead; return it."""
+
+    async def confirmed(*_: Any, **__: Any) -> ElevationSession:
+        return session
+
+    host._live_session_mgr()._open_confirmed = confirmed
     return session

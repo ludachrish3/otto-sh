@@ -703,6 +703,11 @@ class Shell:
                 self.on_output()
 
     def _answer(self, text: str) -> None:
+        if self.pending is not None and self._frame is None and text.startswith(INTERRUPT):
+            # Ctrl+C at a password prompt ends what asks: a new line, then the shell.
+            # Measured: util-linux su 2.34, 2.37 and 2.41.
+            self.pending, self._status = None, 130
+            self.print("\n")
         if self.pending is not None:
             pending, self.pending = self.pending, None
             if self._frame is not None and pending.prompt:

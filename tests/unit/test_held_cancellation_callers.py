@@ -250,7 +250,7 @@ def _host_session(monkeypatch: pytest.MonkeyPatch) -> Any:
     shell = _AsyncMock(spec=session.ShellSession)
     shell.current_user = "alice"
     _realistic_shell_expect(shell)
-    monkeypatch.setattr(session, "run_undo", _failing_run_undo)
+    monkeypatch.setattr("otto.host.login_proxy.run_undo", _failing_run_undo)
     return host_session(
         "n",
         shell,

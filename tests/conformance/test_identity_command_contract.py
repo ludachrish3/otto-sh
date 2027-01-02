@@ -24,9 +24,9 @@ every part. By name, root is asked the same (``elevated/user/is-user``,
 declares no password for root, otto refuses the call by design
 (``elevated/user/refused``, :data:`ROOT_BY_NAME_REFUSED`), and a call naming no
 user must then answer the login (``elevated/user/then-answers``): a row of its own
-(``test_identity_root_refused_contract.py``), asked with the functions here. A refusal can leave
-its session at ``su``'s prompt (a known failure of ``tests/conformance/expected.toml``), so a
-refused call and its follow-up are an item's LAST calls, after every file is removed, and where
+(``test_identity_root_refused_contract.py``), asked with the functions here. A refusal that left
+its session at ``su``'s prompt would fail every call after it, so a refused call and its
+follow-up are an item's LAST calls, after every file is removed, and where
 the follow-up does not answer the login the device is then left as found
 (:func:`~tests.conformance._identity.after_refusal`). A follow-up that
 answers as anyone but the login, or that timed out having printed anything but
@@ -341,7 +341,7 @@ def judge_follow_up_user(after: CommandResult, resolved: ResolvedCell, label: st
     stands in place of any answer, so it names no one. Anything else is
     another account's answer, whether the lab declares it or not, or no one
     knows what. Judged outside every part, so it fails as itself, never as
-    the declared ``then-answers`` break.
+    a ``then-answers`` part.
     """
     login = resolved.login or ""
     if never_ran(after):
@@ -590,8 +590,8 @@ async def ask_refused(
     call takes (:func:`~tests.conformance._identity.after_refusal`).
 
     The second part asks only that the next call answered in time: who it answered as is
-    :func:`finish`'s to judge, outside every part, so a wrong identity is never a known
-    defect's timeout.
+    :func:`finish`'s to judge, outside every part, so a wrong identity is never only a
+    timeout.
     """
     whoami, road = whoami_command(resolved), call.road
     seen = await after_refusal(
@@ -957,23 +957,15 @@ async def control_root_refusal(
 ) -> "dict[str, Callable[[], None]]":
     """otto's refusal of ``user="root"``, its wrong look-alikes, and the follow-up judges.
 
-    The refusal is asked of the host where that leaves no session at
-    ``su``'s prompt; where the expected results say that it does (the next call is
-    then not answered), it is a ``LoginProxyError`` saying the one product sentence the
-    matcher reads (:meth:`~tests.conformance._options.Refusal.spoken`, the
-    cell's label in place of the host's id, otto's advice after it left out),
-    so the control never leaves a session, or a console, at a prompt. Its
+    The refusal is asked of the host, which leaves its session usable after it. Its
     wrong look-alikes: a success, another ``LoginProxyError`` sentence, the
     sentence in an error of another class, the sentence about another account,
     and the right account named outside the sentence. The follow-up judges are offered values.
     """
     whoami = whoami_command(resolved)
-    if breaks(resolved, "identity-command-root-refused", ROOT_ANSWERS):
-        refusal: Got = LoginProxyError(ROOT_BY_NAME_REFUSED.spoken(label))
-    else:
-        refusal = await ask(
-            host, resolved, Road(USER, ROOT_LOGIN), whoami, owed_error=ROOT_BY_NAME_REFUSED
-        )
+    refusal = await ask(
+        host, resolved, Road(USER, ROOT_LOGIN), whoami, owed_error=ROOT_BY_NAME_REFUSED
+    )
     judge_refusal(refusal, ROOT_BY_NAME_REFUSED, label, "the honest refusal")
     assert isinstance(refusal, LoginProxyError)
     success = CommandResult(status=Status.Success, output=ROOT_LOGIN, command=whoami, retcode=0)

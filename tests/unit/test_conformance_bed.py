@@ -6273,6 +6273,18 @@ def _root_refused_known(resolved: ResolvedCell) -> "KnownFailure | None":
     return known_failure(resolved, "identity-command-root-refused")
 
 
+def _expecting_the_next_call_to_fail(monkeypatch) -> "type[PartsFailed]":
+    """Have the item of root's refusal expect its second part to fail, as a filed defect of a
+    session left at ``su``'s prompt would: what an expected failure may absorb there."""
+    absorbed = parts_failed("elevated/user/then-answers")
+    monkeypatch.setattr(
+        _identity_root_refused_contract,
+        "known_failure",
+        lambda *_: KnownFailure("scripted", raises=absorbed),
+    )
+    return absorbed
+
+
 _OTHER, _PROXIED_USER = _SCRIPTED_OTHER_USER, _SCRIPTED_PROXY_USER.login
 _IDENTITY_ITEM = "test_a_command_runs_as_the_user_it_names"
 
@@ -6543,27 +6555,27 @@ _ROOT_REFUSED_PARTS = ["elevated/user/refused", "elevated/user/then-answers"]
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("term", ["ssh", "telnet", "console"])
 @pytest.mark.parametrize("entry", [RUN, EXEC])
-async def test_a_cell_with_no_root_password_owes_the_refusal_in_an_item_of_its_own(entry) -> None:
+async def test_a_cell_with_no_root_password_owes_the_refusal_in_an_item_of_its_own(
+    entry, term
+) -> None:
     """Root by name is refused and the next call answers, and nothing else is asked there.
 
-    On a host that recovers, the item passes: on ``run`` that is the unexpected
-    pass the bed's strict expected failure turns red on, the day the break is
-    fixed; on ssh ``exec`` nothing is declared.
+    Nothing is expected to fail there.
     """
-    cell = _bed_shaped_cell(entry, "answers")
+    cell = _bed_shaped_cell(entry, "answers", term)
     assert await _identity_command_parts(cell) == _bed_shaped_parts()
     assert known_failure(cell, "identity-command") is None
     assert await _root_refused_parts(cell) == _ROOT_REFUSED_PARTS
-    assert (_root_refused_known(cell) is not None) is (entry == RUN)
+    assert _root_refused_known(cell) is None
 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("entry", [RUN, EXEC])
 async def test_the_control_of_root_s_refusal_passes_where_otto_refuses_root(entry) -> None:
-    """Whatever the session does after it: no control leaves one at ``su``'s prompt."""
-    for after in ("answers", "times-out"):
-        await _ROOT_CONTROL(_bed_shaped_cell(entry, after))
+    """It is asked of the host: the session is usable after it."""
+    await _ROOT_CONTROL(_bed_shaped_cell(entry, "answers"))
 
 
 _ROOT_CONTROL = (
@@ -6572,56 +6584,30 @@ _ROOT_CONTROL = (
 
 
 @pytest.mark.asyncio
-async def test_a_session_left_at_su_s_prompt_fails_the_declared_part_alone() -> None:
-    """The measured break: on ``run`` the call after the refusal times out.
-
-    It fails exactly ``elevated/user/then-answers``, which is what the declared
-    expected failure absorbs, and the host is closed after it so the next use
-    opens a fresh session.
-    """
-    cell = _bed_shaped_cell(RUN, "times-out")
-    with pytest.raises(PartsFailed) as failed:
-        await _root_refused_parts(cell)
-    known = _root_refused_known(cell)
-    assert known is not None
-    assert isinstance(failed.value, known.raises), failed.value
-    assert set(failed.value.parts) == {"elevated/user/then-answers"}, failed.value
-    assert "timed out" in str(failed.value), failed.value
-
-
 @pytest.mark.parametrize(
-    ("term", "entry", "declared"),
+    ("term", "entry", "recovery"),
     [
-        ("ssh", RUN, True),
-        ("telnet", RUN, True),
-        ("console", RUN, True),
-        ("ssh", EXEC, False),
-        ("telnet", EXEC, False),
-        ("console", EXEC, True),
+        ("ssh", RUN, (0, 1)),
+        ("telnet", RUN, (0, 1)),
+        ("console", RUN, (1, 0)),
+        ("console", EXEC, (1, 0)),
     ],
 )
-def test_the_expected_failure_is_declared_where_the_refusal_leaves_the_session(
-    term, entry, declared
+async def test_a_session_left_at_su_s_prompt_fails_the_next_call_s_part_alone(
+    term, entry, recovery
 ) -> None:
-    """Every ``run``, and ``exec`` on a console."""
-    cell = _bed_shaped_cell(entry, "answers", term)
-    known = _root_refused_known(cell)
-    assert (known is not None) is declared
-
-
-@pytest.mark.asyncio
-async def test_console_exec_left_at_su_s_prompt_fails_the_declared_part_and_is_reset() -> None:
-    """On a console ``exec`` shares the line: the follow-up times out, and the console is reset."""
+    """The call after the refusal times out, on ``run`` and, on a console, on ``exec``: it fails
+    exactly ``elevated/user/then-answers``, which no expected failure absorbs. The host is closed
+    after it, a console reset, so the next use opens a fresh session."""
     opened: "list[_ScriptedHost]" = []
-    cell = _bed_shaped_cell(EXEC, "times-out", "console", opened)
+    cell = _bed_shaped_cell(entry, "times-out", term, opened)
     with pytest.raises(PartsFailed) as failed:
         await _root_refused_parts(cell)
-    known = _root_refused_known(cell)
-    assert known is not None
-    assert isinstance(failed.value, known.raises), failed.value
+    assert _root_refused_known(cell) is None
     assert set(failed.value.parts) == {"elevated/user/then-answers"}, failed.value
+    assert "timed out" in str(failed.value), failed.value
     (host,) = opened
-    assert (host.logouts, host.closes) == (1, 0)
+    assert (host.logouts, host.closes) == recovery
 
 
 @pytest.mark.asyncio
@@ -6652,21 +6638,21 @@ async def test_the_device_is_left_as_found_unless_the_next_call_answered_the_log
 
 
 @pytest.mark.asyncio
-async def test_a_session_that_answers_as_another_user_after_the_refusal_fails_as_itself() -> None:
-    """A call after the refusal that answers, but not as the login, is not the declared break."""
+async def test_a_session_that_answers_as_another_user_after_the_refusal_fails_as_itself(
+    monkeypatch,
+) -> None:
+    """A call after the refusal that answers, but not as the login, is never absorbed."""
+    absorbed = _expecting_the_next_call_to_fail(monkeypatch)
     cell = _bed_shaped_cell(RUN, "answers-as-root")
     with pytest.raises(AssertionError) as failed:
         await _root_refused_parts(cell)
-    known = _root_refused_known(cell)
-    assert known is not None
-    assert not isinstance(failed.value, known.raises), failed.value
+    assert not isinstance(failed.value, absorbed), failed.value
     assert "the call after the refusal" in str(failed.value), failed.value
 
 
 @pytest.mark.asyncio
-async def test_the_control_on_a_cell_with_no_root_password_leaves_no_session_at_a_prompt() -> None:
-    """Where the refusal would leave the session at a prompt, the control judges otto's
-    words rather than ask for it: a host that would be left there passes."""
+async def test_the_control_on_a_cell_with_no_root_password_asks_for_no_refusal() -> None:
+    """It offers values to the judges: a host that a refusal leaves at a prompt passes."""
     for entry in (RUN, EXEC):
         await _identity_command_contract.test_control_a_wrong_user_or_a_readable_file_is_refused(
             _bed_shaped_cell(entry, "times-out"), _SCRIPTED_SCRATCH
@@ -6710,8 +6696,9 @@ _BARE_PARTS = [
 
 class _RefusingHost(_ScriptedHost):
     """A bed shape whose server refuses the login ``nocred``, as every call as it says; or, by
-    *instead*, what otto does in its place: ``su`` (a switch, left at its password prompt),
-    ``su-then-root`` (the same, the session having printed ``root`` before it hung),
+    *instead*, what otto does in its place: ``su`` (a switch, refused, the session usable after
+    it), ``su-left`` (the same, the session left at the password prompt), ``su-then-root`` (the
+    same again, the session having printed ``root`` before it hung),
     ``answers`` (the call runs as them), ``login`` (it runs as the login), ``unnamed`` (a refusal
     that names no one), ``again`` (another error of otto's that names them), ``cancelled`` (the
     call is cancelled) or ``stuck`` (the right refusal, the session left at a prompt)."""
@@ -6726,7 +6713,7 @@ class _RefusingHost(_ScriptedHost):
             answer = super()._answer_as(command, timeout, terminal, None, sudo)
             self._scope_user = held
             return answer
-        if self.instead in ("su", "stuck"):
+        if self.instead in ("su-left", "stuck"):
             self._left_at = "times-out"
         if self.instead == "su-then-root":
             self._left_at = "root-then-times-out"
@@ -6736,7 +6723,7 @@ class _RefusingHost(_ScriptedHost):
             raise LoginProxyError(
                 f"scripted: {_BARE!r} asked for a password again after one was sent"
             )
-        if self.instead in ("su", "su-then-root"):
+        if self.instead in ("su", "su-left", "su-then-root"):
             raise LoginProxyError(f"scripted{_options.NO_PASSWORD_SENTENCE.format(account=_BARE)}")
         named = "a user" if self.instead == "unnamed" else f"user {_BARE}"
         raise asyncssh.PermissionDenied(f"Permission denied for {named} on host 192.0.2.7")
@@ -6808,7 +6795,8 @@ async def test_a_login_the_server_refuses_owes_one_outcome_whatever_the_login_ma
 @pytest.mark.parametrize(
     ("instead", "kinds"),
     [
-        ("su", ("refused", "then-answers")),
+        ("su", ("refused",)),
+        ("su-left", ("refused", "then-answers")),
         ("answers", (f"refused{NOT_THE_KNOWN}",)),
         ("login", (f"refused{NOT_THE_KNOWN}",)),
         ("unnamed", (f"refused{NOT_THE_KNOWN}",)),
@@ -6817,9 +6805,10 @@ async def test_a_login_the_server_refuses_owes_one_outcome_whatever_the_login_ma
     ],
 )
 async def test_anything_but_the_denial_fails_its_own_parts_and_no_other(make, instead, kinds):
-    """A switch, whose session is left at ``su``'s prompt, fails both; a call that runs, as them
-    or as the login, and a refusal that names no one fail the first, under a name no expected
-    failure holds. What the item asks after them still passes, so the session was closed."""
+    """A switch fails the first, and both where its session is left at ``su``'s prompt; a call
+    that runs, as them or as the login, and a refusal that names no one fail the first, under a
+    name no expected failure holds. What the item asks after them still passes, so the session
+    was closed."""
     entry = RUN if make is _refusing_leg else _bed_shaped_cell(RUN, "answers")
     with pytest.raises(PartsFailed) as failed:
         await _identity_command_parts(make(entry, instead))
@@ -6831,51 +6820,47 @@ _SU_USER, _SU_BLOCK = (f"refused/{road}/refused" for road in _BARE_ROADS)
 
 
 @pytest.mark.parametrize(
-    ("entry", "term", "refused", "left"),
+    ("entry", "term", "refused"),
     [
-        (RUN, "ssh", {_SU_USER, _SU_BLOCK}, True),
-        (RUN, "telnet", {_SU_USER, _SU_BLOCK}, True),
-        (RUN, "console", {_SU_USER, _SU_BLOCK}, True),
-        (EXEC, "ssh", {_SU_BLOCK}, False),
-        (EXEC, "telnet", {_SU_USER, _SU_BLOCK}, False),
-        (EXEC, "console", {_SU_USER, _SU_BLOCK}, True),
+        (RUN, "ssh", {_SU_USER, _SU_BLOCK}),
+        (RUN, "telnet", {_SU_USER, _SU_BLOCK}),
+        (RUN, "console", {_SU_USER, _SU_BLOCK}),
+        (EXEC, "ssh", {_SU_BLOCK}),
+        (EXEC, "telnet", {_SU_USER, _SU_BLOCK}),
+        (EXEC, "console", {_SU_USER, _SU_BLOCK}),
     ],
 )
 def test_a_refused_login_is_expected_to_fail_on_the_roads_where_su_is_typed(
-    entry, term, refused, left
+    entry, term, refused
 ) -> None:
-    """Every road but ssh ``exec`` with ``user=``, each defect by its own issue; the next call
-    where the session is left at the prompt."""
+    """Every road but ssh ``exec`` with ``user=``, by its issue; the next call nowhere."""
     cell = _refusing_cell(_bed_shaped_cell(entry, "answers", term))
     known = known_failure(cell, "identity-command")
     assert known is not None
-    after = {part.removesuffix("refused") + "then-answers" for part in refused}
-    assert known.raises.parts == refused | (after if left else set())
-    issues = [1823, *([2211] if left else [])]
-    assert set(re.findall(r"#(\d+)", known.reason)) == {str(issue) for issue in issues}
+    assert known.raises.parts == refused
+    assert set(re.findall(r"#(\d+)", known.reason)) == {"1823"}
 
 
 @pytest.mark.asyncio
 async def test_a_typed_su_is_what_the_expected_failure_of_a_refused_login_absorbs() -> None:
-    """On ``run``, with the session left at the prompt after each."""
-    shaped = _bed_shaped_cell(RUN, "times-out")
-    cell = _refusing_cell(shaped, "su", after_root_refusal="times-out")
-    known = known_failure(cell, "identity-command")
-    assert known is not None
-    with pytest.raises(known.raises):
-        await _identity_command_parts(cell)
+    """On ``run``; a session left at ``su``'s prompt after it is never absorbed."""
+    for instead, absorbed in (("su", True), ("su-left", False)):
+        cell = _refusing_cell(_bed_shaped_cell(RUN, "answers"), instead)
+        known = known_failure(cell, "identity-command")
+        assert known is not None
+        with pytest.raises(AssertionError) as failed:
+            await _identity_command_parts(cell)
+        assert isinstance(failed.value, known.raises) is absorbed, failed.value
 
 
 @pytest.mark.asyncio
-async def test_a_wrong_identity_after_a_refused_login_is_never_the_declared_timeout() -> None:
+async def test_a_wrong_identity_after_a_refused_login_is_never_only_a_timeout() -> None:
     """otto keeps what printed before a timeout: the next call answered as root and then hung.
-    The parts that fail are the declared ones, and the item fails outside them."""
+    The item fails outside its parts, and says who answered."""
     cell = _refusing_cell(_bed_shaped_cell(RUN, "times-out"), "su-then-root")
-    known = known_failure(cell, "identity-command")
-    assert known is not None
     with pytest.raises(AssertionError) as failed:
         await _identity_command_parts(cell)
-    assert not isinstance(failed.value, known.raises), failed.value
+    assert not isinstance(failed.value, PartsFailed), failed.value
     assert "timed out having printed 'root'" in str(failed.value), failed.value
 
 
@@ -6934,12 +6919,10 @@ async def test_a_lost_call_whose_recovery_fails_stops_the_item(
 @pytest.mark.asyncio
 async def test_a_recovery_fault_after_a_refused_login_is_reported_beside_the_parts() -> None:
     """Never raised in place of what the parts found, and never absorbed as the declared one."""
-    cell = _refusing_cell(_bed_shaped_cell(RUN, "answers"), "su", recovery_fails=True)
-    known = known_failure(cell, "identity-command")
-    assert known is not None
+    cell = _refusing_cell(_bed_shaped_cell(RUN, "answers"), "su-left", recovery_fails=True)
     with pytest.raises(AssertionError) as failed:
         await _identity_command_parts(cell)
-    assert not isinstance(failed.value, known.raises), failed.value
+    assert not isinstance(failed.value, PartsFailed), failed.value
     assert "refused/user/refused" in str(failed.value), failed.value
     assert "leaving the device as found" in str(failed.value), failed.value
 
@@ -6947,7 +6930,7 @@ async def test_a_recovery_fault_after_a_refused_login_is_reported_beside_the_par
 @pytest.mark.asyncio
 async def test_nothing_more_is_asked_of_a_device_that_could_not_be_left_as_found() -> None:
     """The first refused call's recovery failed: the other road is not asked."""
-    cell = _refusing_cell(_bed_shaped_cell(RUN, "answers"), "su", recovery_fails=True)
+    cell = _refusing_cell(_bed_shaped_cell(RUN, "answers"), "su-left", recovery_fails=True)
     with _asked_parts(_identity_command_contract) as asked, pytest.raises(AssertionError):
         await _identity_command_contract.test_a_command_runs_as_the_user_it_names(
             cell, _SCRIPTED_SCRATCH
@@ -6959,7 +6942,7 @@ async def test_nothing_more_is_asked_of_a_device_that_could_not_be_left_as_found
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
     ("instead", "term", "recovered"),
-    [("", "ssh", (0, 0)), ("su", "ssh", (2, 0)), ("su", "console", (0, 2))],
+    [("", "ssh", (0, 0)), ("su-left", "ssh", (2, 0)), ("su-left", "console", (0, 2))],
 )
 async def test_the_device_is_left_as_found_only_after_a_call_that_left_a_prompt(
     instead, term, recovered
@@ -7302,15 +7285,14 @@ async def test_the_frame_contract_s_confinement_uses_the_strict_denial_judge() -
 
 
 @pytest.mark.asyncio
-async def test_a_follow_up_that_printed_root_and_timed_out_fails_as_itself() -> None:
+async def test_a_follow_up_that_printed_root_and_timed_out_fails_as_itself(monkeypatch) -> None:
     """otto keeps what printed before a timeout: a follow-up that answered as root and then
-    lost its end is a wrong identity, never the declared ``then-answers`` break."""
+    lost its end is a wrong identity, never an expected ``then-answers`` break."""
+    absorbed = _expecting_the_next_call_to_fail(monkeypatch)
     cell = _bed_shaped_cell(RUN, "root-then-times-out")
     with pytest.raises(AssertionError) as failed:
         await _root_refused_parts(cell)
-    known = _root_refused_known(cell)
-    assert known is not None
-    assert not isinstance(failed.value, known.raises), failed.value
+    assert not isinstance(failed.value, absorbed), failed.value
     assert "timed out having printed 'root'" in str(failed.value), failed.value
     assert "elevated/user/then-answers" in str(failed.value), failed.value
 
@@ -7385,15 +7367,14 @@ async def test_a_passing_body_leaves_nothing_to_recover() -> None:
 
 
 @pytest.mark.asyncio
-async def test_a_recovery_fault_beside_the_declared_failure_is_never_absorbed() -> None:
-    """The declared break, with the console reset failing beside it: the item fails outside
+async def test_a_recovery_fault_beside_the_expected_failure_is_never_absorbed(monkeypatch) -> None:
+    """The expected break, with the console reset failing beside it: the item fails outside
     the expected failure's class, carrying both."""
+    absorbed = _expecting_the_next_call_to_fail(monkeypatch)
     cell = _bed_shaped_cell(EXEC, "times-out", "console", recovery_fails=True)
     with pytest.raises(AssertionError) as failed:
         await _root_refused_parts(cell)
-    known = _root_refused_known(cell)
-    assert known is not None
-    assert not isinstance(failed.value, known.raises), failed.value
+    assert not isinstance(failed.value, absorbed), failed.value
     assert "elevated/user/then-answers" in str(failed.value), failed.value
     assert "leaving the device as found failed" in str(failed.value), failed.value
 
@@ -7552,13 +7533,14 @@ async def test_a_fault_closing_the_host_never_replaces_a_wrong_identity() -> Non
 
 
 @pytest.mark.asyncio
-async def test_a_fault_closing_the_host_beside_the_declared_failure_is_never_absorbed() -> None:
+async def test_a_fault_closing_the_host_beside_the_expected_failure_is_never_absorbed(
+    monkeypatch,
+) -> None:
+    absorbed = _expecting_the_next_call_to_fail(monkeypatch)
     cell = _bed_shaped_cell(EXEC, "times-out", "console", close_fails=True)
     with pytest.raises(AssertionError) as failed:
         await _root_refused_parts(cell)
-    known = _root_refused_known(cell)
-    assert known is not None
-    assert not isinstance(failed.value, known.raises), failed.value
+    assert not isinstance(failed.value, absorbed), failed.value
     assert "closing the host failed" in str(failed.value), failed.value
 
 
@@ -7587,11 +7569,12 @@ async def test_a_root_refusal_in_other_words_fails_the_refused_part() -> None:
     ],
     ids=["no-refusal", "another-class", "a-refusal-nobody-promised"],
 )
-async def test_a_refusal_that_is_not_the_owed_one_is_red_inside_a_known_failure(
+async def test_a_refusal_that_is_not_the_owed_one_is_red_inside_an_expected_failure(
     monkeypatch, named, instead
 ) -> None:
-    """The item is expected to fail by its second part, and absorbs none of these: root's call
-    answered or raised something else, or the call after it, which names nobody, was refused."""
+    """The item expected to fail by its second part absorbs none of these: root's call answered
+    or raised something else, or the call after it, which names nobody, was refused."""
+    absorbed = _expecting_the_next_call_to_fail(monkeypatch)
     real = _ScriptedHost._answer_as
 
     def answer(host, command, timeout, terminal, user, sudo):
@@ -7603,11 +7586,9 @@ async def test_a_refusal_that_is_not_the_owed_one_is_red_inside_a_known_failure(
 
     monkeypatch.setattr(_ScriptedHost, "_answer_as", answer)
     cell = _bed_shaped_cell(RUN, "answers" if named is None else "times-out")
-    known = _root_refused_known(cell)
-    assert known is not None
     with pytest.raises((AssertionError, ConnectionError, LoginProxyError)) as failed:
         await _root_refused_parts(cell)
-    assert not isinstance(failed.value, known.raises), failed.value
+    assert not isinstance(failed.value, absorbed), failed.value
 
 
 def _lax_denied_judge(monkeypatch) -> None:

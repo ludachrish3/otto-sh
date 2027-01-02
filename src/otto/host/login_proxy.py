@@ -16,7 +16,7 @@ import re
 import shlex
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, replace
-from typing import Protocol, TypeVar, runtime_checkable
+from typing import TYPE_CHECKING, Protocol, TypeVar, runtime_checkable
 
 from pydantic import SecretStr
 from typing_extensions import final
@@ -38,6 +38,9 @@ from .options import DEFAULT_COMMAND_TIMEOUT
 from .secret_wire import scrubbed, settle_before_password
 from .shell_liveness import PROBE_LOG, Liveness, ProbeAgain, confirm_live, probe_markers
 from .terminal_mapping import establish_exec_state
+
+if TYPE_CHECKING:
+    from .session import ShellSession
 
 __all__ = [
     "LOGIN_PROXIES",
@@ -814,6 +817,14 @@ async def _resync_shell(  # noqa: PLR0913 — one resync loop: each keyword is o
     return answers[-1] if answers else _ResyncAnswer(user="")
 
 
+def _proxy_failed(host_id: str, hop: Cred, error: Exception) -> LoginProxyError:
+    """Return the error for *hop*'s proxy failing with *error*, naming the host and the proxy."""
+    return LoginProxyError(
+        f"{host_id}: login proxy failed becoming {hop.login!r} via proxy "
+        f"{hop.proxy or 'su'!r}: {error}"
+    )
+
+
 async def run_proxy(
     io: ProxyIO, hop: Cred, via: Cred, host_id: str, shell_prefix: str = ""
 ) -> None:
@@ -825,7 +836,6 @@ async def run_proxy(
     docstring). A resync failure surfaces through the same wrapping as any
     other proxy-step failure below.
     """
-    name = hop.proxy or "su"
     try:
         proxy = _get_proxy(hop)
         await proxy.fn(io, ProxyContext(target=hop, via=via, host_id=host_id))
@@ -841,9 +851,7 @@ async def run_proxy(
     except LoginProxyError:
         raise
     except Exception as e:
-        raise LoginProxyError(
-            f"{host_id}: login proxy failed becoming {hop.login!r} via proxy {name!r}: {e}"
-        ) from e
+        raise _proxy_failed(host_id, hop, e) from e
 
 
 async def run_undo(io: ProxyIO, hop: Cred, via: Cred, host_id: str, shell_prefix: str = "") -> None:
@@ -885,6 +893,33 @@ async def run_undo(io: ProxyIO, hop: Cred, via: Cred, host_id: str, shell_prefix
         ) from e
 
 
+def _switch_hops(
+    creds: list[Cred],
+    user: str,
+    password: str | SecretStr | None,
+    current_user: str,
+    host_id: str,
+    protocol: str | None,
+) -> list[Cred]:
+    """Return the hops from *current_user* to *user*, in order, typing nothing.
+
+    The one resolution of a switch's ``via`` chain (:func:`perform_switch` says
+    how). A hop whose proxy is not registered is refused here, before any is typed.
+    """
+    cred = cred_for(creds, user, protocol) if user else None
+    if cred is None:
+        cred = Cred(login=user)
+    if password is not None:
+        cred = replace(cred, password=password)
+    try:
+        _get_proxy(cred)
+    except Exception as e:
+        raise _proxy_failed(host_id, cred, e) from e
+    if cred.via is None or cred.via == current_user:
+        return [cred]
+    return [*_switch_hops(creds, cred.via, None, current_user, host_id, protocol), cred]
+
+
 async def perform_switch(
     io: ProxyIO,
     creds: list[Cred],
@@ -905,7 +940,7 @@ async def perform_switch(
     no ``params`` to opt out with, which is the one place the default is not
     overridable.
     A cred whose ``via`` differs from *current_user* first switches to the
-    via account (recursively), so ``as_user`` can undo hop-by-hop.
+    via account (and so on, ``_switch_hops``), so ``as_user`` can undo hop-by-hop.
 
     *protocol* is the session's own protocol (its term), and selects among
     same-login creds of different scope (spec 2026-09-13 cred-scope §3.3) for
@@ -916,22 +951,32 @@ async def perform_switch(
     disagree with the forward path it is supposed to mirror. ``None`` keeps
     the by-login lookup, for the term-less hosts this engine also serves.
     """
-    cred = cred_for(creds, user, protocol) if user else None
-    if cred is None:
-        cred = Cred(login=user)
-    if password is not None:
-        cred = replace(cred, password=password)
+    hops = _switch_hops(creds, user, password, current_user, host_id, protocol)
+    for hop in hops:
+        via = cred_for(creds, current_user, protocol) or Cred(login=current_user)
+        await run_proxy(io, hop, via=via, host_id=host_id, shell_prefix=shell_prefix)
+        current_user = hop.login
+    return hops
 
-    applied: list[Cred] = []
-    if cred.via is not None and cred.via != current_user:
-        applied += await perform_switch(
-            io, creds, cred.via, None, current_user, host_id, shell_prefix, protocol
-        )
-        current_user = applied[-1].login
-    via = cred_for(creds, current_user, protocol) or Cred(login=current_user)
-    await run_proxy(io, cred, via=via, host_id=host_id, shell_prefix=shell_prefix)
-    applied.append(cred)
-    return applied
+
+async def undo_hops(
+    io: ProxyIO,
+    creds: list[Cred],
+    applied: list[Cred],
+    prev: str,
+    host_id: str,
+    shell_prefix: str,
+    protocol: str | None,
+) -> None:
+    """Undo *applied*, the hops of a switch from *prev*, innermost first (:func:`run_undo`).
+
+    Each via account is looked up under *protocol*, as :func:`perform_switch`
+    looked it up: a custom undo that needs its password gets the one the switch used.
+    """
+    for i, hop in enumerate(reversed(applied)):
+        via_login = applied[-i - 2].login if i + 1 < len(applied) else prev
+        via = cred_for(creds, via_login, protocol) or Cred(login=via_login)
+        await run_undo(io, hop, via, host_id, shell_prefix)
 
 
 async def switch_and_stamp(
@@ -945,6 +990,7 @@ async def switch_and_stamp(
     host_id: str,
     shell_prefix: str,
     term: str | None,
+    session: Callable[[], "ShellSession | None"] | None,
 ) -> list[Cred]:
     """Switch to *user* from *current_user* through *io*, then *stamp* who it now is.
 
@@ -967,13 +1013,28 @@ async def switch_and_stamp(
         shell_prefix: the statements each new shell is told first
             (:func:`~otto.host.command_frame.shell_prefix`).
         term: the session's term, which picks among same-login creds.
+        session: the session the switch was typed into, asked for only after
+            a refusal: it may be at a password prompt then. It is kept where
+            its shell names *current_user* afterwards, and ended otherwise; a
+            hop already made is not undone, and its shell names another user.
+            ``None`` where the caller closes the session of a refused switch.
 
     Raises:
         LoginProxyError: a hop failed.
     """
-    applied = await perform_switch(
-        io, creds, user, password, current_user, host_id, shell_prefix, protocol=term
-    )
+    # Refused here, nothing was typed: the session is as it was.
+    _switch_hops(creds, user, password, current_user, host_id, term)
+    try:
+        applied = await perform_switch(
+            io, creds, user, password, current_user, host_id, shell_prefix, protocol=term
+        )
+    except LoginProxyError:
+        typed_into = session() if session is not None else None
+        if typed_into is not None:
+            await typed_into._leave_refused_switch(  # noqa: SLF001 — the session this module switches
+                lambda: prove_identity(io, host_id=host_id, user=current_user, marking="")
+            )
+        raise
     stamp(applied[-1].login or ROOT_LOGIN)
     return applied
 
@@ -987,8 +1048,8 @@ async def prove_identity(
     with no settle: what a pooled session opened by a switch uses after its
     setup hook, so the mark (*marking*) lands in the shell that answers as
     *user*, and in no other. Returns whether the shell named itself: an empty
-    answer (a userland with no ``id``) is no proof, and the caller must not
-    rely on the mark.
+    answer (a userland with no ``id``) is no proof, nor is any answer where
+    *user* is not known (empty), and the caller must not rely on the mark.
 
     Raises:
         LoginProxyError: the shell answered as someone else, or not at all.
@@ -1003,7 +1064,7 @@ async def prove_identity(
         settle=0.0,
         mismatch_cause=_SETUP_MISMATCH_CAUSE,
     )
-    return answer.user == user
+    return bool(user) and answer.user == user
 
 
 async def prove_landing(io: ProxyIO, *, host_id: str, user: str) -> None:
