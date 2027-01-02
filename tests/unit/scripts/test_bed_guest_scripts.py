@@ -50,7 +50,7 @@ def test_the_reboot_guest_is_the_last_script_of_its_host():
         (
             None,
             {
-                "test1": ["busybox", "ubuntu_modules"],
+                "test1": ["busybox", "kmodcov", "ubuntu_modules"],
                 "test2": ["ubuntu_modules"],
                 "test4": ["zephyr", "chaos"],
             },
@@ -67,9 +67,15 @@ def test_a_view_runs_the_scripts_of_the_guests_it_holds_and_no_others(view, expe
     assert bed_view(LAB, view).scripts() == expected
 
 
-@pytest.mark.parametrize("view", [["unix"], ["kmodcov"]])
-def test_a_view_that_holds_none_of_the_guests_runs_nothing(view):
-    assert bed_view(LAB, view).scripts() == {}
+def test_a_view_that_holds_none_of_the_guests_runs_nothing():
+    assert bed_view(LAB, ["unix"]).scripts() == {}
+
+
+@pytest.mark.parametrize("view", [["kmodcov"], ["unix", "kmodcov"]])
+def test_the_old_kernel_guests_are_installed_inside_the_host_they_hop_through(view):
+    assert _hops_of("kmodcov") == ["test1"], "the oracle: every one of them hops through test1"
+    assert bed_view(LAB, view).scripts() == {"test1": ["kmodcov"]}
+    assert bed_view(LAB, view).unserved == ()
 
 
 _BED_HOSTS = {"test1", "test2", "test3", "test4"}
@@ -95,17 +101,27 @@ def test_a_view_of_guests_the_scripts_start_has_none_unserved(view):
     assert bed_view(LAB, view).unserved == ()
 
 
-@pytest.mark.parametrize("view", [["kmodcov"], ["unix", "kmodcov"]])
-def test_the_view_names_the_guests_no_script_starts(view):
+@pytest.mark.parametrize("view", [["busybox"], ["unix", "busybox"]])
+def test_the_view_names_the_guests_no_script_starts(view, monkeypatch):
+    """The BusyBox lab, in a table whose row for it is missing."""
+    rows = tuple(row for row in GUEST_SCRIPTS if row.lab != "busybox")
+    monkeypatch.setattr(module, "GUEST_SCRIPTS", rows)
     declared = [
         h["element"]
         for h in flat_hosts("tech1", with_labs=True)
-        if "kmodcov" in h["labs"] and h.get("hop")
+        if "busybox" in h["labs"] and h.get("hop")
     ]
     unserved = bed_view(LAB, view).unserved
     assert declared
-    assert len(unserved) == len(declared)
-    assert all(host.startswith("kg") for host in unserved)
+    assert sorted(unserved) == sorted(f"{element}-qemu" for element in declared)
+
+
+def test_only_the_old_kernel_guests_are_started_on_demand():
+    """Every other guest starts with the bed, which a row says by saying nothing."""
+    assert {script.name for script in GUEST_SCRIPTS if script.on_demand} == {"kmodcov"}
+    assert GuestScript("another", "lab").on_demand is False
+    guests = bed_view(LAB, ["busybox", "kmodcov"]).guests
+    assert {(g.script, g.on_demand) for g in guests} == {("busybox", False), ("kmodcov", True)}
 
 
 def test_the_whole_bed_holds_the_module_guests_and_so_does_their_view():

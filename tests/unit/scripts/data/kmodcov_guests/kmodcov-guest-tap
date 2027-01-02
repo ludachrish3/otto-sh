@@ -1,0 +1,16 @@
+#!/bin/sh
+# kmodcov-guest-tap <tap> <test1 address>: the guest's TAP, owned by vagrant.
+set -e
+if ip link show "$1" >/dev/null 2>&1; then
+    # IFF_TAP is 0x0002 in tun_flags; owner is the uid the tap was made for.
+    flags=$(cat "/sys/class/net/$1/tun_flags" 2>/dev/null || echo 0)
+    owner=$(cat "/sys/class/net/$1/owner" 2>/dev/null || echo -1)
+    if [ $((flags & 2)) -eq 0 ] || [ "$owner" != "$(id -u vagrant)" ]; then
+        echo "kmodcov-guest-tap: $1 exists but is not a tap device owned by vagrant" >&2
+        exit 1
+    fi
+else
+    ip tuntap add dev "$1" mode tap user vagrant
+fi
+ip addr replace "$2/30" dev "$1"
+ip link set "$1" up

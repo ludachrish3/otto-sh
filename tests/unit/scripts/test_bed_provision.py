@@ -125,12 +125,14 @@ def test_only_the_firmware_build_is_a_guest_script_that_is_not_a_role():
     assert {path.name for path in _GUEST_ROLES} == {
         "busybox.sh",
         "chaos.sh",
+        "kmodcov.sh",
         "ubuntu_modules.sh",
         "zephyr.sh",
     }, "the roles, named"
     assert {path.name for path in _GUEST_SCRIPTS} == {
         "busybox.sh",
         "chaos.sh",
+        "kmodcov.sh",
         "ubuntu_modules.sh",
         "zephyr.sh",
         "zephyr_build.sh",

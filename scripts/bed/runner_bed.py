@@ -7,11 +7,12 @@ at the bed's addresses, with every name and address read from ``scripts/bed/host
 ``up`` and ``diagnostics`` read ``BED_LABS`` (a comma list of labs, ``unix`` when unset), the view
 of the bed this run has, and work on the hosts the view holds and the hosts its guests hop through
 (``scripts.bed.guest_scripts.bed_view``, which reads the lab file through
-``scripts._lab_document``; a view that holds guests no guest script starts is refused, naming
+``scripts._lab_document``; a view that holds guests no guest script serves is refused, naming
 them). ``down`` removes every host of hosts.json, whatever the view.
 A view that holds guests brings them up too: the BusyBox guests inside ``test1``, the Zephyr and
 reboot guests inside ``test4``, the kernel-module guests inside ``test1`` and ``test2``, each
-started by its guest script of ``scripts/bed/guests/`` when the container boots.
+started by its guest script of ``scripts/bed/guests/`` when the container boots. The old-kernel
+guests inside ``test1`` are only installed there: the tests start each one when they need it.
 
 Run it under uv, from the checkout, because it imports otto (``otto.utils.wait_for``) and the
 bed's own scripts: ``uv run python -m scripts.bed.runner_bed <command>``, with the commands
@@ -24,14 +25,17 @@ what ``main`` published and signed for the checkout's key, all images under one 
 otherwise, or when that gives none, built from the checkout (``target_of`` chooses a host's from
 its roles and guest scripts: ``host`` for test1 to test3, ``busybox`` for test1 with its guests,
 ``modules`` for a host with a kernel-module guest (BusyBox beside it, so test1 can run both),
+``kmodcov`` for test1 with the old-kernel guests,
 ``zephyr`` for test4 when it runs the Zephyr guests and ``chaos`` when it does not: both have no
 role, and only ``zephyr`` holds the SDK's qemu, which its build reads from ``--firmware DIR``,
 never from the network), loads the kernel modules, makes the networks, starts the containers (each
 from its own target's image, with a run file mounted: its host id and its guest scripts, then the
-accelerator), checks that every interface (eth0 to eth2) has its name and an address in its network,
+accelerator and what its guest scripts are told), checks that every interface (eth0 to eth2) has
+its name and an address in its network,
 waits for every host's roles to finish (``otto-bed.service`` is ``active``; a role includes the
 docker host's image pulls and the guest scripts' installs; ``failed`` ends the wait at once, with
-that host's journal), waits for every guest to answer (a login or shell prompt, a finished
+that host's journal), waits for every guest that starts with the bed (all but the old-kernel
+guests, ``GuestScript.on_demand``) to answer (a login or shell prompt, a finished
 cloud-init, an SNMP answer; an Ubuntu guest whose unit fails or restarts, or whose console says
 ``Kernel panic``, ends the wait at once, with that console) and runs ``scripts/lab_health.py``. A
 view with Zephyr guests needs ``--firmware DIR``: the firmware job's output, checked by
@@ -49,7 +53,9 @@ never opens a console: the console server is single-client, and a read would tak
 and every command it runs has a time limit.
 
 ``up`` also reads ``BED_COPIES`` (``element=count``: ``scripts/bed/guest_copies.py``), asks the
-guest's script for the copies in its host's run file, and waits for and watches every copy.
+guest's script for the copies in its host's run file, and waits for and watches every copy. And it
+reads ``BED_KMODCOV_KERNEL``, the one kernel whose old-kernel guests the bed installs (empty: every
+one), and names it in the run file of the host that has them and in the bed file.
 
 ``up``'s last act is to write :data:`BED_FILE` (``scripts/bed/bed_file.py``), what the tests are
 told about this bed; ``up`` removes it before anything else, and so does ``down``.
@@ -108,6 +114,7 @@ from scripts.lab_health import (
 from scripts.process_group import UndrainedError, drain_after_kill
 from scripts.render_chaos_guest_seed import ACCELS, UbuntuGuest
 from scripts.render_chaos_guest_seed import GUESTS as UBUNTU_GUESTS
+from tests._fixtures import kmodcov_guests
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -144,12 +151,14 @@ TARGETS = (
     Target("host", True, frozenset()),
     Target("busybox", True, frozenset({"busybox"})),
     Target("modules", True, frozenset({"busybox", "ubuntu_modules"})),
+    Target("kmodcov", True, frozenset({"kmodcov"})),
     Target("chaos", False, frozenset({"chaos"})),
     Target("zephyr", False, frozenset({"zephyr", "chaos"}), firmware=True),
 )
 """Every image target a host's container can be made from, in the order the first that serves a
 host is chosen. ``base`` (what every host has) is the Dockerfile's own and serves none. ``modules``
-comes after ``busybox``, so a view that names no module guest chooses what it always did. ``chaos``
+comes after ``busybox``, so a view that names no module guest chooses what it always did.
+``kmodcov`` holds no other guest's files: its jobs run on the old-kernel guests alone. ``chaos``
 comes before ``zephyr``, so test4 without a Zephyr guest gets the image with no Zephyr qemu in it,
 and the two images have two tags."""
 
@@ -553,9 +562,37 @@ def bed_view(labs: "list[str]") -> BedView:
         raise BedError(str(exc)) from exc
     if view.unserved:
         raise BedError(
-            f"the view holds guests that no guest script starts: {', '.join(view.unserved)}"
+            f"the view holds guests that no guest script serves: {', '.join(view.unserved)}"
         )
     return _with_copies(view)
+
+
+def asked_kernel() -> str:
+    """Return the kernel ``BED_KMODCOV_KERNEL`` names, or empty when it names none."""
+    return os.environ.get("BED_KMODCOV_KERNEL", "")
+
+
+def kernel_by_host(view: BedView) -> "dict[str, str]":
+    """Return what ``BED_KMODCOV_KERNEL`` asks for, per host: the kernel whose guests it installs.
+
+    The hosts are those that hop a guest of that kernel; with no kernel named there is none, and
+    every old-kernel guest of the view is installed.
+
+    Raises:
+        BedError: The build recipe of those guests has no such kernel, or the view holds no guest
+            of it.
+    """
+    kernel = asked_kernel()
+    if not kernel:
+        return {}
+    try:
+        wanted = kmodcov_guests.guests_of_kernel(kernel)
+    except KeyError as exc:
+        raise BedError(f"BED_KMODCOV_KERNEL: {exc.args[0]}") from exc
+    found = {guest.hop: kernel for guest in view.guests if guest.entry.get("element") in wanted}
+    if not found:
+        raise BedError(f"BED_KMODCOV_KERNEL names {kernel}, and the view holds no guest of it")
+    return found
 
 
 def hosts_of(table: "dict[str, Any]", ids: "Collection[str]") -> "dict[str, dict[str, Any]]":
@@ -667,19 +704,26 @@ def bed_accel() -> str:
 
 
 def run_file_text(
-    key: str, scripts: "Mapping[str, list[str]]", accel: "str | None" = None, copies: str = ""
+    key: str,
+    scripts: "Mapping[str, list[str]]",
+    accel: "str | None" = None,
+    copies: str = "",
+    kmodcov_kernel: str = "",
 ) -> str:
     """Return the run file of host *key*: its id, then its guest scripts in run order.
 
     With *accel* a second line ``accel=<value>`` follows, which ``boot.sh`` exports as
-    ``BED_ACCEL``; the first line keeps its form. With *copies* a line ``copies=<value>`` comes
-    last, exported as ``BED_COPIES``.
+    ``BED_ACCEL``; the first line keeps its form. With *copies* a line ``copies=<value>`` follows,
+    exported as ``BED_COPIES``, and with *kmodcov_kernel* a line ``kmodcov_kernel=<value>``,
+    exported as ``BED_KMODCOV_KERNEL``.
     """
     lines = [" ".join([key, *scripts.get(key, [])])]
     if accel is not None:
         lines.append(f"accel={accel}")
     if copies:
         lines.append(f"copies={copies}")
+    if kmodcov_kernel:
+        lines.append(f"kmodcov_kernel={kmodcov_kernel}")
     return "".join(f"{line}\n" for line in lines)
 
 
@@ -965,7 +1009,8 @@ all would let a talkative guest push the failed one's last words out."""
 def _journal_command(container: str, globs: "Sequence[str]", lines: int) -> "list[str]":
     """Return the command that prints the last *lines* of each unit of *globs* in *container*.
 
-    The one spelling of it, for a failed wait, a guest not ready and the diagnostics.
+    The one spelling of it, for a failed wait, a guest not ready and the diagnostics. *globs* is
+    never empty: ``systemctl list-units`` without a pattern lists every unit of the host.
     """
     return ["docker", "exec", container, "sh", "-c", _UNIT_TAILS, "sh", str(lines), *globs]
 
@@ -1112,6 +1157,9 @@ def up(
     scripts = view.scripts()
     copied = [g for g in view.guests if g.copy is not None and g.copy.element in asked_copies()]
     copy_hosts = {g.hop for g in copied if g.copy is not None and g.copy.number > 1}
+    kernels = kernel_by_host(view)
+    awaited = [guest for guest in view.guests if not guest.on_demand]
+    unit_globs = guest_unit_globs(labs)
     mounted: "Path | None" = None
     if holds_zephyr(scripts):
         if firmware is None:
@@ -1164,7 +1212,8 @@ def up(
     for key in chosen:
         run_file = RUN_DIR / key
         copies = os.environ["BED_COPIES"] if key in copy_hosts else ""
-        run_file.write_text(run_file_text(key, scripts, accel, copies), encoding="utf-8")
+        text = run_file_text(key, scripts, accel, copies, kernels.get(key, ""))
+        run_file.write_text(text, encoding="utf-8")
         has_zephyr = "zephyr" in scripts.get(key, [])
         shell.run(
             container_command(
@@ -1185,19 +1234,20 @@ def up(
         list(names.values()),
         timeout_s=timeout_s or (GUEST_SETUP_TIMEOUT_S if scripts else ROLES_TIMEOUT_S),
         poll_s=poll_s,
-        guest_units={table["host"][key]["name"]: guest_unit_globs(labs) for key in scripts},
+        guest_units={table["host"][key]["name"]: unit_globs for key in scripts if unit_globs},
     )
-    wait_for_guests(shell, table, view.guests, timeout_s=guests_timeout_s, poll_s=poll_s)
+    wait_for_guests(shell, table, awaited, timeout_s=guests_timeout_s, poll_s=poll_s)
     if images is not None:
         listed = [image for row in chosen.values() for image in row.get("images", [])]
         base_images.check_registry_log(shell, table, listed=listed)
-    starts = noted_starts(shell, table, view.guests)
+    starts = noted_starts(shell, table, awaited)
     shell.run([sys.executable, "scripts/lab_health.py", "--labs", ",".join(labs)])
     bed = bed_file.BedFile(
         own_bed=True,
         guests_share_cpu=accel == "tcg",
         starts=starts,
         copies=tuple(guest.copy for guest in copied if guest.copy is not None),
+        kmodcov_kernel=asked_kernel(),
     )
     bed_file.write(BED_FILE, bed)
 
@@ -1270,6 +1320,7 @@ def diagnostics(shell: Shell, out: Path) -> None:
     table = hosts_table.read_hosts()
     labs = view_labs()
     view = bed_view(labs)
+    unit_globs = guest_unit_globs(labs)
     for key, row in hosts_of(table, view.hosts).items():
         name, where = row["name"], out / row["name"]
 
@@ -1292,12 +1343,8 @@ def diagnostics(shell: Shell, out: Path) -> None:
             inside("cat", "/sys/fs/cgroup/memory.peak", "/sys/fs/cgroup/memory.current"),
         )
         _save(shell, where / "disk.txt", inside("df", "-h"))
-        if key in view.scripts():
-            _save(
-                shell,
-                where / "guest-units.txt",
-                _journal_command(name, guest_unit_globs(labs), 500),
-            )
+        if unit_globs and key in view.scripts():
+            _save(shell, where / "guest-units.txt", _journal_command(name, unit_globs, 500))
         for guest in view.guests:
             if guest.hop == key and guest.cloud_init:
                 ubuntu = _ubuntu_guest(guest)

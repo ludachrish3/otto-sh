@@ -15,6 +15,8 @@
 #            QEMU, its seed tools and the launcher): test1 and test2 when a view names a module
 #            guest. BusyBox is beside it so that test1 can run both. No view that names none
 #            builds it.
+#   kmodcov  host and the old-kernel guest script's files and packages (Ubuntu's own QEMU): test1
+#            when it holds those guests, and no other guest.
 #   chaos    base and the Zephyr and reboot guest scripts' files and packages, without the
 #            SDK's qemu: test4 in a view that has no Zephyr guest, so no firmware directory.
 #            It has no role, so none of a role's packages (the bed reap reads a host with the
@@ -114,6 +116,22 @@ COPY scripts/render_chaos_guest_seed.py /opt/otto-bed/scripts/
 # `policy-rc.d` is already gone (host removed it): this script's packages start no service.
 RUN set -e; \
     bash /opt/otto-bed/scripts/bed/guests/ubuntu_modules.sh packages; \
+    : > /etc/machine-id
+
+
+FROM host AS kmodcov
+
+# The old-kernel guest script, and the helper it asks what a guest is with the two files that one
+# reads: the pins and the guests' build recipe. The guests' images are not in the image.
+COPY scripts/bed/guests/_lib.sh scripts/bed/guests/_kvm.sh scripts/bed/guests/kmodcov.sh \
+     /opt/otto-bed/scripts/bed/guests/
+COPY scripts/kmodcov_guests/recipe.json /opt/otto-bed/scripts/kmodcov_guests/
+COPY tests/_fixtures/kmodcov_guests.py tests/_fixtures/kmodcov_guest_pins.json \
+     /opt/otto-bed/tests/_fixtures/
+
+# `policy-rc.d` is already gone (host removed it): this script's packages start no service.
+RUN set -e; \
+    bash /opt/otto-bed/scripts/bed/guests/kmodcov.sh packages; \
     : > /etc/machine-id
 
 

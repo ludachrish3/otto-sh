@@ -65,9 +65,10 @@ local unixBed(shelf) = {
 // guest's plain build (versioned symbols, no debug options) in 203.0.113.192/26,
 // listed after its base and twin. Each guest reads coverage with the gcov
 // wrapper of the column its modules build in. The TAPs are not declared as lab
-// links yet: links serve impairment, which these guests do not need yet. The Vagrantfile's kmodcov-guests provisioner carries
-// the same table, and tests/unit/host/test_kmodcov_guest_lab_entries.py holds
-// the two equal.
+// links yet: links serve impairment, which these guests do not need yet. The
+// fetch helper tests/_fixtures/kmodcov_guests.py has the same table (TEST1_NETS), which
+// the guest script installs from, and tests/unit/host/test_kmodcov_guest_lab_entries.py
+// holds the two equal.
 local kmodcovGuests = [
   { id: 'kg2616-64', hop_ip: '203.0.113.65', ip: '203.0.113.66', tap: 'kgeth-1', port: 2460, gcov: 'gcov-4.7-wrapper' },
   { id: 'kg2616-64-plain', hop_ip: '203.0.113.193', ip: '203.0.113.194', tap: 'kgeth-18', port: 2477, gcov: 'gcov-4.7-wrapper' },

@@ -55,6 +55,7 @@ REVISIONS: "dict[str, int]" = {
     "host": 1,
     "busybox": 1,
     "modules": 1,
+    "kmodcov": 1,
     "chaos": 1,
     "zephyr": 1,
     "workspaces-arm": 1,

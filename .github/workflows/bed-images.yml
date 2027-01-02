@@ -43,7 +43,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [host, busybox, modules, chaos, zephyr, workspaces-arm]
+        part: [host, busybox, modules, kmodcov, chaos, zephyr, workspaces-arm]
     env:
       UV_PYTHON: "3.10"
     steps:

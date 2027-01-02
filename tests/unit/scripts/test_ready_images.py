@@ -38,11 +38,14 @@ pytestmark = pytest.mark.interpreter_agnostic
 COPIED = (
     "scripts/bed",
     "scripts/build_busybox_guest_images.py",
+    "scripts/kmodcov_guests/recipe.json",
     "scripts/render_chaos_guest_seed.py",
     "tests/_ambient_env.py",
     "tests/_fixtures/busybox.py",
     "tests/_fixtures/busybox_pins.json",
     "tests/_fixtures/guest",
+    "tests/_fixtures/kmodcov_guest_pins.json",
+    "tests/_fixtures/kmodcov_guests.py",
     "tests/firmware/zephyr",
 )
 DOCKERFILE = "scripts/bed/image/Dockerfile"
@@ -423,6 +426,7 @@ def test_the_parts_are_the_targets_and_the_products_groups():
         "host",
         "busybox",
         "modules",
+        "kmodcov",
         "chaos",
         "zephyr",
         "workspaces-arm",

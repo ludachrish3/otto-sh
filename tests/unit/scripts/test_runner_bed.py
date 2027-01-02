@@ -6,6 +6,7 @@ seam, and the tests hand it a recorder that answers each command and keeps the l
 
 import contextlib
 import io
+import json
 import os
 import re
 import signal
@@ -49,6 +50,7 @@ def _a_bed_of_no_guests_that_writes_under_tmp(monkeypatch, tmp_path):
     monkeypatch.delenv("BED_LABS", raising=False)
     monkeypatch.delenv("BED_ACCEL", raising=False)
     monkeypatch.delenv("BED_COPIES", raising=False)
+    monkeypatch.delenv("BED_KMODCOV_KERNEL", raising=False)
     monkeypatch.setattr(runner_bed, "RUN_DIR", tmp_path / "run")
     monkeypatch.setattr(runner_bed, "BED_FILE", tmp_path / "run" / "bed.json")
     SNMP_ASKED.clear()
@@ -953,6 +955,8 @@ def test_a_label_of_the_image_is_one_option_of_the_build_and_none_is_none(tmp_pa
         ),
         ("modules", {"test1": "modules", "test2": "modules"}),
         ("busybox,modules", {"test1": "modules", "test2": "modules"}),
+        ("kmodcov", {"test1": "kmodcov"}),
+        ("unix,kmodcov", {"test1": "kmodcov", "test2": "host", "test3": "host"}),
         (
             "unix,busybox,embedded,chaos,modules",
             {"test1": "modules", "test2": "modules", "test3": "host", "test4": "zephyr"},
@@ -1786,9 +1790,12 @@ def test_the_firmware_refusal_carries_the_name_of_the_file_to_the_user(tmp_path)
 
 
 def test_a_view_that_holds_guests_no_script_starts_is_refused_naming_them(monkeypatch):
-    _view(monkeypatch, "unix,kmodcov")
+    """The reboot guest's lab, in a table whose row for it is missing."""
+    rows = tuple(row for row in runner_bed.guest_view.GUEST_SCRIPTS if row.lab != "chaos")
+    monkeypatch.setattr(runner_bed.guest_view, "GUEST_SCRIPTS", rows)
+    _view(monkeypatch, "unix,chaos")
     rec = _happy()
-    with pytest.raises(BedError, match=r"no guest script starts: kg2616-64-qemu"):
+    with pytest.raises(BedError, match=r"no guest script serves: ubu2404-qemu"):
         runner_bed.up(rec, timeout_s=5, poll_s=0.01)
     assert rec.calls == []
 
@@ -2388,3 +2395,88 @@ def test_a_guest_whose_start_cannot_be_noted_is_refused_by_name(monkeypatch, sho
     _units_answer(rec, _UNIT, shown)
     with pytest.raises(BedError, match=rf"bb1350 \(copy 3\): {_UNIT}"):
         runner_bed.noted_starts(rec, table, guests)
+
+
+# --- guests that are started on demand --------------------------------------------------------
+
+
+def _kmodcov_up(monkeypatch, kernel: str = "", view: str = "kmodcov") -> Recorder:
+    _view(monkeypatch, view)
+    monkeypatch.setenv("BED_KMODCOV_KERNEL", kernel)
+    names = sorted({TABLE["host"][key]["name"] for key in runner_bed.bed_view(view.split(",")).hosts
+                    if key in TABLE["host"]})  # fmt: skip
+    rec = _happy(names)
+    given = {"guest_files": GUEST_FILES} if "busybox" in view else {}
+    runner_bed.up(rec, timeout_s=5, poll_s=0.01, guests_timeout_s=5, **given)
+    return rec
+
+
+def test_a_view_of_on_demand_guests_is_served_and_none_of_them_is_waited_for(monkeypatch):
+    rec = _kmodcov_up(monkeypatch)
+    assert [_named(c) for c in _runs(rec)] == ["test1"]
+    assert (runner_bed.RUN_DIR / "test1").read_text() == "test1 kmodcov\naccel=kvm\n"
+    assert not [c for c in rec.calls if "python3" in c and "-c" in c], "no console is dialled"
+    assert bed_file.read(runner_bed.BED_FILE).starts == ()
+    assert rec.lines()[-1].endswith("scripts/lab_health.py --labs kmodcov")
+
+
+def test_an_on_demand_guest_with_a_unit_is_neither_waited_for_nor_noted(monkeypatch):
+    """The fact is the row's: another script's guests are left out by it too, unit or not."""
+    from dataclasses import replace
+
+    table = runner_bed.guest_view.GUEST_SCRIPTS
+    rows = tuple(replace(row, on_demand=True) if row.name == "busybox" else row for row in table)
+    monkeypatch.setattr(runner_bed.guest_view, "GUEST_SCRIPTS", rows)
+    _view(monkeypatch, "busybox")
+    rec = _happy(["test1"])
+    rec.rules.insert(0, (lambda c: "busybox-qemu" in c[-1], _done("ActiveState=inactive\n")))
+    runner_bed.up(rec, timeout_s=5, poll_s=0.01, guests_timeout_s=0.05, guest_files=GUEST_FILES)
+    assert not [c for c in rec.calls if "python3" in c and "-c" in c]
+    assert bed_file.read(runner_bed.BED_FILE).starts == ()
+
+
+@pytest.mark.parametrize("kernel", ["", "kg313-64"])
+def test_the_bed_file_says_which_kernel_was_asked_for(monkeypatch, kernel):
+    """Empty when none was: a lane that forgot to name its kernel can be told from one that did."""
+    _kmodcov_up(monkeypatch, kernel)
+    assert json.loads(runner_bed.BED_FILE.read_text())["kmodcov_kernel"] == kernel
+    assert bed_file.read(runner_bed.BED_FILE).kmodcov_kernel == kernel
+
+
+def test_the_run_file_of_the_guests_host_names_the_lanes_kernel_and_no_other_does(monkeypatch):
+    _kmodcov_up(monkeypatch, "kg313-64", "unix,kmodcov")
+    line = "kmodcov_kernel=kg313-64\n"
+    assert (runner_bed.RUN_DIR / "test1").read_text() == f"test1 kmodcov\naccel=kvm\n{line}"
+    assert (runner_bed.RUN_DIR / "test2").read_text() == "test2\naccel=kvm\n"
+
+
+@pytest.mark.parametrize(
+    ("view", "kernel", "said"),
+    [
+        ("kmodcov", "kg999-64", "BED_KMODCOV_KERNEL.*kg999-64 is not a kernel"),
+        ("kmodcov", "kg313-64-plain", "kg313-64-plain is not a kernel"),
+        ("unix", "kg313-64", "BED_KMODCOV_KERNEL names kg313-64.*the view holds no guest"),
+    ],
+)
+def test_a_kernel_the_view_cannot_serve_is_refused_before_anything_starts(
+    monkeypatch, view, kernel, said
+):
+    _view(monkeypatch, view)
+    monkeypatch.setenv("BED_KMODCOV_KERNEL", kernel)
+    rec = _happy()
+    with pytest.raises(BedError, match=said):
+        runner_bed.up(rec, timeout_s=5, poll_s=0.01)
+    assert rec.calls == []
+
+
+def test_a_view_with_no_guest_unit_to_read_never_asks_for_every_unit_of_the_host(
+    monkeypatch, tmp_path
+):
+    """The units are asked for by pattern, and systemctl with no pattern lists all of them."""
+    _view(monkeypatch, "kmodcov")
+    rec = _happy(["test1"])
+    rec.rules.insert(0, (lambda c: "ActiveState" in c, _done("ActiveState=failed\n")))
+    with pytest.raises(BedError, match=r"test1: otto-bed.service failed"):
+        runner_bed.up(rec, timeout_s=5, poll_s=0.01)
+    runner_bed.diagnostics(rec, tmp_path / "out")
+    assert not [c for c in rec.calls if runner_bed._UNIT_TAILS in c]

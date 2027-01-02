@@ -1,11 +1,12 @@
 """The old-kernel kmodcov guests' lab entries and their provisioner, with no bed.
 
 ``tests/_fixtures/lab_data/tech1/lab.jsonnet`` declares the twenty-eight QEMU guests
-behind test1 (lab ``kmodcov``), and the Vagrantfile's ``kmodcov-guests``
-provisioner stands them up: one TAP, one /30 and one console port per guest.
-Both are hand-written copies of one table, so this module holds them equal,
-holds the guest set to the fetch helper's, and holds the provisioner to the
-pin file as its only source of image hashes.
+behind test1 (lab ``kmodcov``), and the guest script ``scripts/bed/guests/kmodcov.sh`` installs
+them: one TAP, one /30 and one console port per guest, which it asks the fetch helper for. The
+lab and the helper's ``TEST1_NETS`` are hand-written copies of one table, so this module holds
+them equal, holds the guest set to the helper's, and holds the script to the pin file as its only
+source of image hashes. What the script writes is held by
+``tests/unit/scripts/test_bed_guest_kmodcov.py``.
 """
 
 import ast
@@ -53,37 +54,11 @@ HOP = "test1"
 LAB = "kmodcov"
 KERNELS_DIR = "/home/vagrant/build/kmodcov-kernels"
 
-# id: (test1 side, guest side, TAP, console port) -- the one table both copies must equal.
 TABLE = {
-    "kg2616-64": ("203.0.113.65", "203.0.113.66", "kgeth-1", 2460),
-    "kg2616-64-plain": ("203.0.113.193", "203.0.113.194", "kgeth-18", 2477),
-    "kg2616-32": ("203.0.113.69", "203.0.113.70", "kgeth-2", 2461),
-    "kg2616-32-plain": ("203.0.113.197", "203.0.113.198", "kgeth-19", 2478),
-    "kg2625-64": ("203.0.113.73", "203.0.113.74", "kgeth-3", 2462),
-    "kg2625-64-plain": ("203.0.113.201", "203.0.113.202", "kgeth-20", 2479),
-    "kg2625-32": ("203.0.113.77", "203.0.113.78", "kgeth-4", 2463),
-    "kg2625-32-plain": ("203.0.113.205", "203.0.113.206", "kgeth-21", 2480),
-    "kg2632-64": ("203.0.113.81", "203.0.113.82", "kgeth-5", 2464),
-    "kg2632-64-plain": ("203.0.113.209", "203.0.113.210", "kgeth-22", 2481),
-    "kg313-64": ("203.0.113.129", "203.0.113.130", "kgeth-6", 2465),
-    "kg313-64-gcov": ("203.0.113.133", "203.0.113.134", "kgeth-7", 2466),
-    "kg313-64-plain": ("203.0.113.213", "203.0.113.214", "kgeth-23", 2482),
-    "kg44-64": ("203.0.113.137", "203.0.113.138", "kgeth-8", 2467),
-    "kg44-64-gcov": ("203.0.113.141", "203.0.113.142", "kgeth-9", 2468),
-    "kg44-64-plain": ("203.0.113.217", "203.0.113.218", "kgeth-24", 2483),
-    "kg54-64": ("203.0.113.145", "203.0.113.146", "kgeth-10", 2469),
-    "kg54-64-gcov": ("203.0.113.149", "203.0.113.150", "kgeth-11", 2470),
-    "kg54-64-plain": ("203.0.113.221", "203.0.113.222", "kgeth-25", 2484),
-    "kg515-64": ("203.0.113.153", "203.0.113.154", "kgeth-12", 2471),
-    "kg515-64-gcov": ("203.0.113.157", "203.0.113.158", "kgeth-13", 2472),
-    "kg515-64-plain": ("203.0.113.225", "203.0.113.226", "kgeth-26", 2485),
-    "kg515-32": ("203.0.113.161", "203.0.113.162", "kgeth-14", 2473),
-    "kg515-32-gcov": ("203.0.113.165", "203.0.113.166", "kgeth-15", 2474),
-    "kg515-32-plain": ("203.0.113.229", "203.0.113.230", "kgeth-27", 2486),
-    "kg617-64": ("203.0.113.169", "203.0.113.170", "kgeth-16", 2475),
-    "kg617-64-gcov": ("203.0.113.173", "203.0.113.174", "kgeth-17", 2476),
-    "kg617-64-plain": ("203.0.113.233", "203.0.113.234", "kgeth-28", 2487),
+    gid: (net.hop_ip, net.guest_ip, net.tap, net.port)
+    for gid, net in kmodcov_guests.TEST1_NETS.items()
 }
+"""id: (test1 side, guest side, TAP, console port), the helper's copy of the lab's table."""
 FIVE = ("kg2616-64", "kg2616-32", "kg2625-64", "kg2625-32", "kg2632-64")
 
 _BUILT_WITHOUT_32_BIT_TIME = {
@@ -93,10 +68,6 @@ _BUILT_WITHOUT_32_BIT_TIME = {
 }
 """The guests published without the 32-bit time calls, and the release holding that image."""
 
-_PROVISIONER = re.compile(
-    r'vm\.vm\.provision "shell", name: "kmodcov-guests".*?^\s*SHELL$', re.DOTALL | re.MULTILINE
-)
-_ENTRY = re.compile(r'"(kg\d{2,4}-\d{2}(?:-gcov|-plain)?):([\d.]+):([\d.]+):(kgeth-\d+):(\d+)"')
 _GOLDEN = TESTS_ROOT / "unit/host/data/kmodcov_run_sh"
 """Each published guest's ``run.sh``. A 2.6 guest's is the text test1 got before the
 helper rendered it: the Vagrantfile heredoc expanded for its row, so a comparison is
@@ -119,10 +90,8 @@ def _addresses(host: dict) -> "set[str]":
     return found | {i["ip"] for i in (host.get("interfaces") or {}).values()}
 
 
-def _provisioner() -> str:
-    match = _PROVISIONER.search((CHECKOUT_ROOT / "Vagrantfile").read_text())
-    assert match, "the Vagrantfile has no provisioner named kmodcov-guests"
-    return match.group(0)
+def _script() -> str:
+    return (CHECKOUT_ROOT / "scripts/bed/guests/kmodcov.sh").read_text()
 
 
 def test_the_lab_declares_every_guest_in_the_recipe_order():
@@ -227,13 +196,39 @@ def test_the_loaded_kmodcov_lab_builds_test1_and_every_guest():
     assert set(lab.hosts) - {"local"} == {HOP, *(f"{gid}-qemu" for gid in GUESTS)}
 
 
-def test_the_provisioner_table_is_the_lab_table():
-    rows = _ENTRY.findall(_provisioner())
-    recipe = load_guest_recipe()
-    assert [r[0] for r in rows] == list(GUESTS)
-    for gid, hop_ip, guest_ip, tap, port in rows:
-        assert (hop_ip, guest_ip, tap, int(port)) == TABLE[gid]
-        assert kernel_entry(recipe, gid)["arch"] in ("x86_64", "i386")
+def test_the_table_has_a_tap_and_a_port_of_its_own_for_every_guest():
+    assert len({row[2] for row in TABLE.values()}) == len(GUESTS)
+    assert len({row[3] for row in TABLE.values()}) == len(GUESTS)
+    assert all(re.fullmatch(r"kgeth-\d+", row[2]) for row in TABLE.values())
+
+
+_KERNELS = {
+    "kg2616-64": ["kg2616-64", "kg2616-64-plain"],
+    "kg313-64": ["kg313-64", "kg313-64-gcov", "kg313-64-plain"],
+    "kg515-32": ["kg515-32", "kg515-32-gcov", "kg515-32-plain"],
+}
+
+
+def test_the_guests_of_a_kernel_are_its_base_and_its_variants():
+    for kernel, guests in _KERNELS.items():
+        assert list(kmodcov_guests.guests_of_kernel(kernel)) == guests
+    kernels = load_guest_recipe()["kernels"]
+    assert len(kernels) == 11
+    every = [gid for kernel in kernels for gid in kmodcov_guests.guests_of_kernel(kernel)]
+    assert every == list(GUESTS), "together they are every guest, each once"
+    assert kmodcov_guests.guests_of_kernel("") == tuple(GUESTS)
+
+
+@pytest.mark.parametrize("name", ["kg999-64", "kg313-64-plain", "3.13"])
+def test_a_name_that_is_no_kernel_is_an_error_that_names_it_and_the_kernels(name):
+    with pytest.raises(KeyError, match=f"{name} is not a kernel.*kg313-64, kg44-64"):
+        kmodcov_guests.guests_of_kernel(name)
+
+
+def test_a_kernel_with_no_published_guest_is_an_error_not_an_empty_list(monkeypatch):
+    monkeypatch.setattr(kmodcov_guests, "published_guests", lambda: ("kg2616-64",))
+    with pytest.raises(KeyError, match="kg313-64 has no published guest"):
+        kmodcov_guests.guests_of_kernel("kg313-64")
 
 
 def test_the_2_6_guests_read_with_gcov_4_7_and_the_newer_with_their_column_s_gcov():
@@ -248,12 +243,35 @@ def test_the_2_6_guests_read_with_gcov_4_7_and_the_newer_with_their_column_s_gco
 
 def _run_sh(gid: str, row: "tuple[str, str, str, int]") -> str:
     hop_ip, guest_ip, tap, port = row
-    return test1_run_sh(gid, hop_ip=hop_ip, guest_ip=guest_ip, tap=tap, port=port)
+    return test1_run_sh(gid, hop_ip=hop_ip, guest_ip=guest_ip, tap=tap, port=port, accel="tcg")
 
 
 @pytest.mark.parametrize("gid", list(TABLE))
 def test_run_sh_of_each_guest_is_its_golden(gid: str):
     assert _run_sh(gid, TABLE[gid]) == (_GOLDEN / f"{gid}.sh").read_text()
+
+
+_CPU = {"i386": "qemu32,vendor=GenuineIntel", "x86_64": "qemu64,vendor=AuthenticAMD"}
+
+
+@pytest.mark.parametrize("gid", list(TABLE))
+def test_with_kvm_a_guest_differs_from_its_golden_in_the_accelerator_and_the_cpu_alone(gid: str):
+    hop_ip, guest_ip, tap, port = TABLE[gid]
+    place = {"hop_ip": hop_ip, "guest_ip": guest_ip, "tap": tap, "port": port}
+    golden = (_GOLDEN / f"{gid}.sh").read_text()
+    start = f"exec {qemu_binary(gid)} \\\n"
+    cpu = _CPU[kernel_entry(load_guest_recipe(), gid)["arch"]]
+    asked = f"{start}    -accel kvm \\\n    -cpu {cpu} \\\n"
+    assert test1_run_sh(gid, **place, accel="kvm") == golden.replace(start, asked)
+    assert test1_run_sh(gid, **place, accel="tcg") == golden
+    with pytest.raises(ValueError, match="hvf"):
+        test1_run_sh(gid, **place, accel="hvf")
+
+
+def test_a_guests_accelerator_is_never_assumed():
+    hop_ip, guest_ip, tap, port = TABLE["kg2616-64"]
+    with pytest.raises(TypeError, match="accel"):
+        test1_run_sh("kg2616-64", hop_ip=hop_ip, guest_ip=guest_ip, tap=tap, port=port)
 
 
 def test_run_sh_of_every_recipe_guest_uses_its_resolved_machine():
@@ -298,7 +316,8 @@ def _cli(*args: str) -> "subprocess.CompletedProcess[str]":
 
 
 def test_the_cli_prints_and_refuses():
-    shown = _cli("run-sh", "kg2616-64", "203.0.113.65", "203.0.113.66", "kgeth-1", "2460")
+    place = ("203.0.113.65", "203.0.113.66", "kgeth-1", "2460")
+    shown = _cli("run-sh", "kg2616-64", *place, "tcg")
     assert (shown.returncode, shown.stderr) == (0, "")
     assert shown.stdout == (_GOLDEN / "kg2616-64.sh").read_text()
     listed = _cli("installed-assets", "kg515-32-gcov")
@@ -306,32 +325,43 @@ def test_the_cli_prints_and_refuses():
         0,
         "kg515-32-gcov.bzImage\ninitramfs-32.cpio.gz\n",
     )
-    wrong = _cli("run-sh", "kg2616-64")
-    assert wrong.returncode == 2
+    assert "-accel kvm" in _cli("run-sh", "kg2616-64", *place, "kvm").stdout
+    rows = _cli("test1-guests", "kg2616-64")
+    assert (rows.returncode, rows.stdout) == (
+        0,
+        (
+            "kg2616-64\t203.0.113.65\t203.0.113.66\tkgeth-1\t2460\n"
+            "kg2616-64-plain\t203.0.113.193\t203.0.113.194\tkgeth-18\t2477\n"
+        ),
+    )
+    assert len(_cli("test1-guests", "").stdout.splitlines()) == len(GUESTS)
+    strange = _cli("test1-guests", "kg999-64")
+    assert (strange.returncode, strange.stdout) == (1, "")
+    assert "kg999-64 is not a kernel" in strange.stderr
+    wrong = _cli("run-sh", "kg2616-64", *place)
+    assert wrong.returncode == 2, "no accelerator is assumed"
     assert wrong.stderr.startswith("usage: kmodcov_guests.py asset|input <name> | ")
-    unknown = _cli("run-sh", "kgX-64", "203.0.113.65", "203.0.113.66", "kgeth-1", "2460")
+    unknown = _cli("run-sh", "kgX-64", *place, "tcg")
     assert unknown.returncode == 1
     assert unknown.stderr.startswith("kgX-64: ")
 
 
-def test_the_provisioner_uses_the_helper_for_assets_and_run_sh():
-    body = _provisioner()
-    assert 'for asset in $(python3 -I "$FETCH" installed-assets "$id")' in body
-    assert (
-        'python3 -I "$FETCH" run-sh "$id" "$hip" "$gip" "$tap" "$port" > "$D/$id/run.sh.part"'
-        in body
-    )
-    assert 'python3 -I "$FETCH" installed-assets "$id" > /dev/null' in body
-    assert 'mv -f "$D/$id/run.sh.new" "$D/$id/run.sh"' in body
-    repair = body.index('chown vagrant:vagrant "$D/$id/run.sh"')
-    assert body.index('chmod 0755 "$D/$id/run.sh"') > repair > body.index("run.sh.new")
-    for gone in ("exec qemu-system", "-m 256", "*-32) word=32"):
-        assert gone not in body, gone
-    assert "systemctl daemon-reload" in body
-    assert "systemctl enable" not in body
+def test_the_script_restates_nothing_the_helper_knows():
+    """A guest's id, its addresses, its assets and its machine are all asked of the helper."""
+    text = _script()
+    for gone in (
+        "kg2616",
+        "kg6",
+        "203.0.113",
+        "kgeth",
+        "qemu-system-i386",
+        "-m 256",
+        "initramfs-64",
+    ):
+        assert gone not in text, gone
 
 
-def test_the_provisioner_boots_with_the_smoke_machine_options():
+def test_a_guest_boots_with_the_smoke_machine_options():
     """The options the images were proven with, read from the smoke itself, in its order."""
     for gid, row in TABLE.items():
         text = _run_sh(gid, row)
@@ -356,20 +386,14 @@ def test_the_console_log_keeps_every_boot_behind_a_marker():
 
 
 def test_the_template_unit_cannot_be_enabled():
-    unit = _provisioner().split("kmodcov-guest@.service <<'EOF'", 1)[1].split("\nEOF", 1)[0]
+    unit = _script().split("<<'EOF'\n[Unit]", 1)[1].split("\nEOF", 1)[0]
     assert "[Service]" in unit
     assert "[Install]" not in unit
     assert "WantedBy" not in unit
 
 
-def test_the_provisioner_updates_apt_and_installs_images_atomically():
-    body = _provisioner()
-    assert body.index("apt-get update") < body.index("install --no-upgrade qemu-system-x86")
-    assert 'mv -f "$dest.part" "$dest"' in body
-
-
 def test_the_tap_helper_refuses_a_device_that_is_not_vagrants_tap():
-    body = _provisioner()
+    body = _script()
     assert "/sys/class/net/$1/tun_flags" in body
     assert "/sys/class/net/$1/owner" in body
     assert "is not a tap device owned by vagrant" in body
@@ -388,25 +412,11 @@ def test_the_fetch_helper_imports_only_the_standard_library():
     assert names <= set(sys.stdlib_module_names), names - set(sys.stdlib_module_names)
 
 
-def test_the_provisioner_takes_every_hash_from_the_pin_file():
+def test_the_script_takes_every_hash_from_the_pin_file():
     """No second copy of a hash: the fetch helper reads and checks the pin file itself."""
-    body = _provisioner()
-    assert "FETCH=/vagrant/tests/_fixtures/kmodcov_guests.py" in body
-    assert 'python3 "$FETCH" asset' in body
+    body = _script()
+    assert "HELPER=$BED_ROOT/tests/_fixtures/kmodcov_guests.py" in body
     pins = json.loads((TESTS_ROOT / "_fixtures/kmodcov_guest_pins.json").read_text())
-    assert not set(re.findall(r"[0-9a-f]{64}", body)) & set(pins["assets"].values())
+    assert not re.findall(r"[0-9a-f]{64}", body)
     assert "kg2616-32.bzImage" in pins["assets"]
     assert "initramfs-32.cpio.gz" in pins["assets"]
-
-
-def test_the_provisioner_installs_qemu_only_when_missing_and_restarts_nothing():
-    """test1 runs the BusyBox bed's guests under the same QEMU: an upgrade restarts them."""
-    body = _provisioner()
-    install = body.index("install --no-upgrade qemu-system-x86")
-    guard = body.rindex("if ! command -v qemu-system-x86_64", 0, install)
-    assert "qemu-system-i386" in body[guard:install]
-    line_end = body.index("\n", install)
-    assert body[line_end + 1 :].lstrip().startswith("fi\n"), "the install does not end the guard"
-    assert not re.search(r"apt-get\s+(?:-\S+\s+)*(?:upgrade|dist-upgrade|full-upgrade)\b", body)
-    assert body.index("export NEEDRESTART_SUSPEND=1") < guard
-    assert body.count("apt-get -y install") == 1

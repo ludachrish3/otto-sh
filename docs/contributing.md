@@ -111,7 +111,9 @@ The Unix hosts `test1` to `test3` (and what `zephyr` shares with them) are
 provisioned by the scripts in `scripts/bed/provision/`, which the `Vagrantfile`
 runs through the `/vagrant` synced folder. The guests that run inside `test1`
 (BusyBox) and `zephyr` (the Zephyr guests and the reboot guest) are set up by the
-scripts in `scripts/bed/guests/`, run the same way. What differs per host is
+scripts in `scripts/bed/guests/`, run the same way; `kmodcov.sh` there installs the
+[old-kernel guests](architecture/subsystems/kmodcov-guests.md) in `test1` and starts none.
+What differs per host is
 `scripts/bed/hosts.json`, which the `Vagrantfile` reads with Ruby's own JSON (no
 Python is needed on the host machine) and the scripts read through
 `scripts/bed/hosts.py`; the file's fields are described in that module's
@@ -179,8 +181,9 @@ reads first, and names the one that is missing.
 | `Vagrantfile`                                                       | The provisioning definition itself                                |
 | `scripts/bed/hosts.json`, `scripts/bed/hosts.py`                    | The per-host table the `Vagrantfile` and the scripts read         |
 | `scripts/bed/provision/*.sh`                                        | What a Unix bed host is, run by the `Vagrantfile` in the guest    |
-| `scripts/bed/guests/*.sh`, `scripts/bed/guests/qemu_guest.py`       | The guests: the BusyBox bed on `test1`; the Zephyr firmware build, the Zephyr guests and the reboot guest on `zephyr`; the kernel-module guests on `test1` and `test2` (`_lib.sh` is the library of the four that start guests, `_seed.sh` of the three that take downloaded files, `_ubuntu.sh` of the two that start an Ubuntu guest) |
+| `scripts/bed/guests/*.sh`, `scripts/bed/guests/qemu_guest.py`       | The guests: the BusyBox bed on `test1`; the Zephyr firmware build, the Zephyr guests and the reboot guest on `zephyr`; the kernel-module guests on `test1` and `test2`; the old-kernel guests on `test1`, installed and not started (`_lib.sh` is the library of all five scripts that set up guests, `_kvm.sh` of the four whose guests can run on KVM, `_seed.sh` of the three that take downloaded files, `_ubuntu.sh` of the two that start an Ubuntu guest) |
 | `scripts/build_busybox_guest_images.py`, `tests/_ambient_env.py`, `tests/_fixtures/busybox.py`, `tests/_fixtures/busybox_pins.json` | The BusyBox image builder and what it imports |
+| `tests/_fixtures/kmodcov_guests.py`, `tests/_fixtures/kmodcov_guest_pins.json`, `scripts/kmodcov_guests/recipe.json` | The old-kernel guests: the helper that says what each one is and fetches its images, their hashes, and the recipe they were built from |
 | `scripts/bed/zephyr_guests.py`, `scripts/bed/zephyr_guests.json`    | The Zephyr guests' table (the `Vagrantfile` reads the JSON too) and its reader |
 | `scripts/render_chaos_guest_seed.py`                                | The Ubuntu guests' seed, unit and image pin, and the reboot guest's wrapper |
 | `tests/firmware/zephyr/common/otto-overlay.conf`                    | Shared Kconfig overlay of the four x86 builds (the ARM builds do not read it) |
@@ -408,7 +411,7 @@ guest's own module on `test1` over ssh and expects the refusal, and loads the sa
 A query that fails or answers nothing fails it, so a runner that lost the setting is not skipped.
 
 The Dockerfile has a `base` stage (systemd, the tools, `base.sh`'s packages, the login, the
-units, `boot.sh` and the setting that keeps a module from loading, below) and five targets:
+units, `boot.sh` and the setting that keeps a module from loading, below) and six targets:
 
 - `host` is `base` and every role's packages, the image above: `test1` to `test3`.
 - `busybox` is `host` and the BusyBox guest script's files and packages: `test1` when it runs that
@@ -417,6 +420,8 @@ units, `boot.sh` and the setting that keeps a module from loading, below) and fi
   and the launcher `qemu_guest.py` that its unit runs): `test1` and `test2` when the view names the
   lab `modules`. BusyBox is beside it so that `test1` can run both. A view that does not name
   `modules` builds and runs exactly the targets it always did.
+- `kmodcov` is `host` and the old-kernel guest script's files and packages (`kmodcov.sh` and
+  Ubuntu's QEMU): `test1` when the view names the lab `kmodcov` and no other lab with guests there.
 - `chaos` is `base` and the Zephyr and reboot guest scripts' files and packages, without the SDK's
   QEMU: `test4` in a view that has no Zephyr guest (`make chaos`), which has no firmware directory.
   That host has no role in `hosts.json` and so none of a role's packages: the bed reap reads a host
@@ -435,7 +440,7 @@ link, `make`, `tree`, `nc`, vi editing mode, the `vagrant` login's groups) is in
 container gets the same from the same lines.
 
 `up` and `diagnostics` read `BED_LABS` (default `unix`) and work on the hosts the view holds and the
-hosts its guests hop through: `busybox` is `test1`, `modules` is `test1` and `test2`, `chaos` and
+hosts its guests hop through: `busybox` and `kmodcov` are `test1`, `modules` is `test1` and `test2`, `chaos` and
 `embedded` are `test4`. The run file
 mounted in each container holds the host's id and the guest scripts it runs, in order, from the lab
 file's own membership (`scripts/bed/guest_scripts.py`). `boot.sh` runs each one's `install` and then
@@ -450,7 +455,15 @@ BusyBox, reboot or module guests takes `up --guest-files DIR` the same way (see 
 GitHub](#the-bed-on-github)): `up` refuses the view without it, and refuses it for a view with no
 such guest.
 
-`up` then waits for every guest, about 300 s at most: a login or shell prompt, finished cloud-init
+The old-kernel guests (the lab `kmodcov`) are on demand, as on the local bed: `kmodcov.sh` installs
+them, its `start` checks that they are there and starts none, and `up` does not wait for them. They
+run on KVM unless `BED_ACCEL=tcg` asks for emulation, with one fixed CPU and vendor for each
+architecture, so that a guest is the same on every runner. `BED_KMODCOV_KERNEL=<kernel>`, an entry of
+`kernels` in `scripts/kmodcov_guests/recipe.json` such as `kg313-64`, has `up` install that kernel's
+guests alone; empty or unset it is every guest. `up` refuses a name that is no kernel, and a kernel
+for a view that holds none of its guests, before anything starts.
+
+`up` then waits for every other guest, about 300 s at most: a login or shell prompt, finished cloud-init
 for an Ubuntu guest (read from the console file of this boot only: a module guest's unit start moves
 the old log to `console.log.N`, and the reboot guest's wrapper truncates its file), and an answer to `sysUpTime` from each declared SNMP agent. A guest that is not
 ready ends `up` naming it, with the last lines of each unit of its kind. An Ubuntu guest is watched
@@ -462,7 +475,8 @@ When every guest is ready, `up` writes `reports/bed/run/bed.json` (`scripts/bed/
 `run` passes its path to the lane as `OTTO_BED_FILE`. The conformance tests read there which
 guests have [copies](#copies-of-a-guest), and two facts: that the bed belongs to this run alone,
 so that each guest's console has a lock of its own, and whether the BusyBox and Ubuntu guests are emulated and so slow each other down on one processor.
-The Zephyr guests are emulated on every bed, and take no lock for it. Without the file, as on the
+The Zephyr guests are emulated on every bed, and take no lock for it. The file also holds the kernel
+`BED_KMODCOV_KERNEL` named, empty when it named none. Without the file, as on the
 local bed, one lock covers all consoles, and the tests of the BusyBox guests take turns.
 
 After the lane, `run` reads the unit of each BusyBox guest. One that ended or was restarted during
@@ -646,8 +660,8 @@ never turns into a skipped test.
 #### Ready-made images
 
 The workflow `bed-images.yml` makes the bed's parts and keeps them in one private package,
-`ghcr.io/ludachrish3/otto-sh-bed`. A part is one of the five image targets of
-`scripts/bed/image/Dockerfile` (`host`, `busybox`, `modules`, `chaos`, `zephyr`) or the Zephyr
+`ghcr.io/ludachrish3/otto-sh-bed`. A part is one of the six image targets of
+`scripts/bed/image/Dockerfile` (`host`, `busybox`, `modules`, `kmodcov`, `chaos`, `zephyr`) or the Zephyr
 workspaces, virtual environments and SDKs of a group that a lane builds products for
 (`workspaces-arm`). A tag is `<part>-<key>`. The key is a hash of what decides the content, and
 `scripts/bed/ready_images.py` computes it: for an image, the Dockerfile and every file it copies;

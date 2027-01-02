@@ -1,0 +1,14 @@
+[Unit]
+Description=kmodcov guest %i under QEMU on test1
+After=network.target
+
+[Service]
+Type=simple
+User=vagrant
+RuntimeDirectory=kmodcov-guests
+RuntimeDirectoryPreserve=yes
+LogsDirectory=kmodcov-guests
+EnvironmentFile=/home/vagrant/kmodcov-guests/%i/tap.env
+ExecStartPre=+/usr/local/sbin/kmodcov-guest-tap ${TAP} ${HOP_IP}
+ExecStart=/home/vagrant/kmodcov-guests/%i/run.sh
+Restart=no

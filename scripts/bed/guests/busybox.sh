@@ -85,15 +85,6 @@ busybox_guest() {
     wrapper=$GUEST_HOME/run-busybox-qemu-$key.sh
 }
 
-# busybox_choose: fill ACCEL from BED_ACCEL (unset: tcg), and with kvm check the device.
-busybox_choose() {
-    case "${BED_ACCEL:-tcg}" in
-    kvm) kvm_use "BED_ACCEL=kvm" ;;
-    tcg) ACCEL=tcg ;;
-    *) bed_fail "BED_ACCEL is '${BED_ACCEL}'; it is unset (tcg), kvm or tcg" ;;
-    esac
-}
-
 # busybox_apt_update: refresh the package lists once per run, when something has to be fetched. With
 # the guest-files directory nothing is fetched, so no list is needed.
 busybox_apt_update() {
@@ -404,7 +395,7 @@ role_fetch() {
 role_install() {
     guest_need_bed_host
     guest_seed_resolve
-    busybox_choose
+    kvm_choose
     bed_apt_install python3
     busybox_read_table
     busybox_read_pin
@@ -434,7 +425,7 @@ role_install() {
 
 role_start() {
     guest_need_bed_host
-    busybox_choose
+    kvm_choose
     kvm_access
     local row wrote names=()
     # shellcheck disable=SC2034 # the fields busybox_guest fills in; this function reads two

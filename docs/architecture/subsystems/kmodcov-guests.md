@@ -307,13 +307,20 @@ leak to the library or to the kernel, have not been run on the 3.13 to 6.17 gues
 
 ## Provisioning
 
-The Vagrantfile's `kmodcov-guests` provisioner, part of the `test1` define:
+The guest script `scripts/bed/guests/kmodcov.sh` installs the guests. The Vagrantfile's
+`kmodcov-guests` provisioner, part of the `test1` define, runs it on the VM:
 
 ```bash
 vagrant provision test1 --provision-with kmodcov-guests
 ```
 
-It installs QEMU only when `qemu-system-x86_64` or `qemu-system-i386` is missing, never
+The `test1` container of [the bed on GitHub](../../contributing.md#the-bed-on-github) runs the same
+script when it boots. There the guests run on KVM (`BED_ACCEL=kvm`) with a fixed CPU,
+`qemu32,vendor=GenuineIntel` for the i386 guests and `qemu64,vendor=AuthenticAMD` for the others,
+and the install fails, naming `/dev/kvm`, when KVM cannot be used. On the VM they are
+emulated.
+
+It installs QEMU only when the package `qemu-system-x86` is missing, never
 upgrades it, and suspends `needrestart`: `test1` also runs the
 {doc}`BusyBox guests <busybox-bed>`, and an upgrade of the QEMU packages had `needrestart`
 restart them.
@@ -323,7 +330,8 @@ sha256 from `tests/_fixtures/kmodcov_guest_pins.json` and refuses any other byte
 re-run downloads only a file whose hash is not the pin, replaces a copy only when it
 differs (written beside it under a temporary name, then renamed), adds only missing
 TAPs (and refuses a device of a TAP's name that is not a tap owned by `vagrant`), writes
-the unit and reloads systemd. It enables and starts nothing. The suite refuses to start a
+the unit and reloads systemd. It enables and starts no guest: the script's `start` checks that
+every guest is installed, for the accelerator asked for, and makes the TAPs. The suite refuses to start a
 guest whose installed kernel image is not the one its own checkout pins.
 
 These checks have three limits. The suite hashes the image before the start and again after
@@ -334,19 +342,20 @@ script for, so a tree that a run by hand prepared in that moment is cleared with
 Procedure excludes all three cases, the code does not: provision `test1` and the build trees
 by hand only as an announced change of the bed, with no suite running.
 
-The guest table lives twice, in the provisioner and in
-`tests/_fixtures/lab_data/tech1/lab.jsonnet`;
+The guest table lives twice, in the fetch helper (`TEST1_NETS`), which the script asks for it, and
+in `tests/_fixtures/lab_data/tech1/lab.jsonnet`;
 `tests/unit/host/test_kmodcov_guest_lab_entries.py` holds the two equal.
 
 ### Without `vagrant`
 
-Once Vagrant has rendered it, the provisioner is plain shell, run as root on `test1`. It
-reads three files under `/vagrant`, the checkout as `test1` mounts it: the fetch helper
-`tests/_fixtures/kmodcov_guests.py`, its pin file
-`tests/_fixtures/kmodcov_guest_pins.json`, and the guest build recipe
-`scripts/kmodcov_guests/recipe.json`. Where `vagrant` is not at hand, copy the block
-between `inline: <<-SHELL` and `SHELL` in the Vagrantfile's `provision_kmodcov_guests`
-into a file, undo Ruby's escaping (each `\\` becomes `\`),
-make sure `test1` sees those three files at the same paths, and run it with
-`sudo bash <file>`. It is idempotent, so running it again changes nothing that is already
-right.
+The script is plain shell. Where `vagrant` is not at hand, run its two verbs as root on
+`test1`, from the checkout as `test1` mounts it. Copy that checkout whole, with the two commands under
+[Files required at provision time](../../contributing.md#files-required-at-provision-time), and never
+only the files that look needed:
+
+```bash
+sudo bash /vagrant/scripts/bed/guests/kmodcov.sh install
+sudo bash /vagrant/scripts/bed/guests/kmodcov.sh start
+```
+
+The script is idempotent, so running it again changes nothing that is already right.

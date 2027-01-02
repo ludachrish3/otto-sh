@@ -92,6 +92,7 @@ def test_the_image_has_a_base_and_one_stage_for_each_target_the_runner_builds():
     assert _chain("host") == ["base", "host"]
     assert _chain("busybox") == ["base", "host", "busybox"]
     assert _chain("modules") == ["base", "host", "busybox", "modules"], "BusyBox is beside it"
+    assert _chain("kmodcov") == ["base", "host", "kmodcov"], "no other guest is beside it"
     assert _chain("chaos") == ["base", "chaos"], "test4's target has no role's stage"
     assert _chain("zephyr") == ["base", "chaos", "zephyr"], "the one with the qemu adds to it"
 
@@ -256,6 +257,7 @@ _VIEWS = {
     "full": ["unix", "busybox", "embedded", "chaos"],
     "modules": ["modules"],
     "busybox and modules": ["busybox", "modules"],
+    "kmodcov": ["kmodcov"],
 }
 _GUESTS_DIR = CHECKOUT_ROOT / "scripts" / "bed" / "guests"
 
@@ -339,11 +341,12 @@ def _vagrant_reads(*methods: str) -> "set[str]":
 
 _READS = {
     "busybox": ("provision_busybox_bed",),
+    "kmodcov": ("provision_kmodcov_guests",),
     "zephyr": ("provision_chaos_guest", "zephyr_bed_files"),
 }
 
 
-@pytest.mark.parametrize("target", ["busybox", "zephyr"])
+@pytest.mark.parametrize("target", ["busybox", "kmodcov", "zephyr"])
 def test_every_file_a_targets_guest_scripts_read_is_copied_to_the_same_place(target):
     held = next(t.scripts for t in runner_bed.TARGETS if t.name == target)
     scripts = [_GUESTS_DIR / f"{name}.sh" for name in sorted(held)]
@@ -352,6 +355,9 @@ def test_every_file_a_targets_guest_scripts_read_is_copied_to_the_same_place(tar
     wanted |= {f"scripts/bed/guests/{script.name}" for script in scripts}
     if target == "busybox":
         assert "tests/_fixtures/busybox_pins.json" in wanted, "premise: the pins are listed"
+    elif target == "kmodcov":
+        assert "tests/_fixtures/kmodcov_guest_pins.json" in wanted, "premise: the pins are listed"
+        assert "scripts/kmodcov_guests/recipe.json" in wanted, "premise: so is the recipe"
     else:
         assert "scripts/render_chaos_guest_seed.py" in wanted
         wanted |= {
@@ -543,10 +549,11 @@ def _boot(
     app: "Path | None" = None,
     accel: "str | None" = None,
     copies: "str | None" = None,
+    kernel: "str | None" = None,
 ):
     """Run the boot script of the tree *app* (the checkout's own by default) with a run file, with
-    no HOME, as systemd runs a system service. *accel* is the run file's accelerator line and
-    *copies* the line of copies after it."""
+    no HOME, as systemd runs a system service. *accel* is the run file's accelerator line,
+    *copies* the line of copies after it and *kernel* the line of the old-kernel guests'."""
     run_file = bed.root / "etc" / "otto-bed" / "run"
     run_file.parent.mkdir(parents=True, exist_ok=True)
     run_file.write_text(
@@ -554,6 +561,7 @@ def _boot(
         + "\n"
         + ("" if accel is None else f"accel={accel}\n")
         + ("" if copies is None else f"copies={copies}\n")
+        + ("" if kernel is None else f"kmodcov_kernel={kernel}\n")
     )
     env = {
         "PATH": f"{bed.stubs}:/usr/bin:/bin",
@@ -687,6 +695,23 @@ def test_the_run_files_line_of_copies_is_exported_to_the_guest_scripts(tmp_path,
     assert [line for line in done.stdout.splitlines() if line.startswith("guest ")] == [
         f"{said} install",
         f"{said} start",
+    ]
+
+
+@pytest.mark.parametrize("copies", [None, "bb1350=4"])
+@pytest.mark.parametrize("kernel", [None, "kg313-64"])
+def test_the_run_files_kernel_is_exported_to_the_guest_scripts(tmp_path, copies, kernel):
+    app = _tree_with_stub_guests(tmp_path)
+    (app / "scripts/bed/guests/kmodcov.sh").write_text(
+        '#!/bin/bash\necho "guest kernel=${BED_KMODCOV_KERNEL-unset} accel=$BED_ACCEL $1"\n'
+    )
+    table = _TABLE["host"]["test1"]
+    bed = Bed(tmp_path / "bed", data_ip=table["data_ip"], container=True)
+    done = _boot(bed, "test1", "kmodcov", app=app, accel="kvm", copies=copies, kernel=kernel)
+    assert done.returncode == 0, done.stderr
+    assert [line for line in done.stdout.splitlines() if line.startswith("guest ")] == [
+        f"guest kernel={kernel or 'unset'} accel=kvm install",
+        f"guest kernel={kernel or 'unset'} accel=kvm start",
     ]
 
 

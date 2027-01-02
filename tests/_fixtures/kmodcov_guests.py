@@ -148,6 +148,51 @@ GUEST_HOME = "/home/vagrant/kmodcov-guests"
 """Where test1 keeps each guest's kernel, initramfs, ``run.sh`` and ``tap.env``."""
 
 
+@dataclass(frozen=True)
+class GuestNet:
+    """Where one guest sits on test1: the two hosts of its /30, its TAP, its console port."""
+
+    hop_ip: str
+    guest_ip: str
+    tap: str
+    port: int
+
+
+TEST1_NETS = {
+    "kg2616-64": GuestNet("203.0.113.65", "203.0.113.66", "kgeth-1", 2460),
+    "kg2616-64-plain": GuestNet("203.0.113.193", "203.0.113.194", "kgeth-18", 2477),
+    "kg2616-32": GuestNet("203.0.113.69", "203.0.113.70", "kgeth-2", 2461),
+    "kg2616-32-plain": GuestNet("203.0.113.197", "203.0.113.198", "kgeth-19", 2478),
+    "kg2625-64": GuestNet("203.0.113.73", "203.0.113.74", "kgeth-3", 2462),
+    "kg2625-64-plain": GuestNet("203.0.113.201", "203.0.113.202", "kgeth-20", 2479),
+    "kg2625-32": GuestNet("203.0.113.77", "203.0.113.78", "kgeth-4", 2463),
+    "kg2625-32-plain": GuestNet("203.0.113.205", "203.0.113.206", "kgeth-21", 2480),
+    "kg2632-64": GuestNet("203.0.113.81", "203.0.113.82", "kgeth-5", 2464),
+    "kg2632-64-plain": GuestNet("203.0.113.209", "203.0.113.210", "kgeth-22", 2481),
+    "kg313-64": GuestNet("203.0.113.129", "203.0.113.130", "kgeth-6", 2465),
+    "kg313-64-gcov": GuestNet("203.0.113.133", "203.0.113.134", "kgeth-7", 2466),
+    "kg313-64-plain": GuestNet("203.0.113.213", "203.0.113.214", "kgeth-23", 2482),
+    "kg44-64": GuestNet("203.0.113.137", "203.0.113.138", "kgeth-8", 2467),
+    "kg44-64-gcov": GuestNet("203.0.113.141", "203.0.113.142", "kgeth-9", 2468),
+    "kg44-64-plain": GuestNet("203.0.113.217", "203.0.113.218", "kgeth-24", 2483),
+    "kg54-64": GuestNet("203.0.113.145", "203.0.113.146", "kgeth-10", 2469),
+    "kg54-64-gcov": GuestNet("203.0.113.149", "203.0.113.150", "kgeth-11", 2470),
+    "kg54-64-plain": GuestNet("203.0.113.221", "203.0.113.222", "kgeth-25", 2484),
+    "kg515-64": GuestNet("203.0.113.153", "203.0.113.154", "kgeth-12", 2471),
+    "kg515-64-gcov": GuestNet("203.0.113.157", "203.0.113.158", "kgeth-13", 2472),
+    "kg515-64-plain": GuestNet("203.0.113.225", "203.0.113.226", "kgeth-26", 2485),
+    "kg515-32": GuestNet("203.0.113.161", "203.0.113.162", "kgeth-14", 2473),
+    "kg515-32-gcov": GuestNet("203.0.113.165", "203.0.113.166", "kgeth-15", 2474),
+    "kg515-32-plain": GuestNet("203.0.113.229", "203.0.113.230", "kgeth-27", 2486),
+    "kg617-64": GuestNet("203.0.113.169", "203.0.113.170", "kgeth-16", 2475),
+    "kg617-64-gcov": GuestNet("203.0.113.173", "203.0.113.174", "kgeth-17", 2476),
+    "kg617-64-plain": GuestNet("203.0.113.233", "203.0.113.234", "kgeth-28", 2487),
+}
+"""Every guest's place on test1. The lab file has the other copy of it (``kmodcovGuests`` in
+``tests/_fixtures/lab_data/tech1/lab.jsonnet``, which this file cannot read where it runs alone);
+``tests/unit/host/test_kmodcov_guest_lab_entries.py`` holds the two equal."""
+
+
 def machine_options(kernel: dict) -> "list[str]":
     """Return :data:`MACHINE_OPTIONS` with *kernel*'s smoke memory (MB) as ``-m``."""
     options = list(MACHINE_OPTIONS)
@@ -181,6 +226,28 @@ def installed_assets(gid: str, recipe: "dict | None" = None) -> "list[str]":
     return [f"{gid}.bzImage", f"initramfs-{word_of(gid, recipe)}.cpio.gz"]
 
 
+_KVM_CPU = {"i386": "qemu32,vendor=GenuineIntel", "x86_64": "qemu64,vendor=AuthenticAMD"}
+"""The CPU and vendor a guest is given on KVM, by its kernel's architecture. Without a vendor QEMU
+passes the host's on, and the same kernel then behaves differently from one machine to the next: a
+32-bit guest on an AMD host logs a warning that its CPUs do not support SMP, and is tainted."""
+
+
+def accelerator_options(arch: str, accel: str) -> "list[str]":
+    """Return the QEMU options that run a guest of *arch* on *accel*, one option a string.
+
+    ``tcg`` is emulation, QEMU's own default: it needs none. ``kvm`` names nothing to fall back
+    to, so a guest that cannot use it does not start.
+
+    Raises:
+        ValueError: *accel* is neither.
+    """
+    if accel == "tcg":
+        return []
+    if accel == "kvm":
+        return ["-accel kvm", f"-cpu {_KVM_CPU[arch]}"]
+    raise ValueError(f"the accelerator is {accel!r}, not kvm or tcg")
+
+
 def qemu_binary(gid: str, recipe: "dict | None" = None) -> str:
     """Return the QEMU system emulator guest *gid*'s kernel runs under."""
     arch = kernel_entry(load_guest_recipe() if recipe is None else recipe, gid)["arch"]
@@ -194,6 +261,7 @@ def test1_run_sh(
     guest_ip: str,
     tap: str,
     port: int,
+    accel: str,
     recipe: "dict | None" = None,  # noqa: PT028 -- a helper named for test1, not a test
 ) -> str:
     """Return the ``run.sh`` test1's unit execs to boot guest *gid* on its TAP.
@@ -202,7 +270,9 @@ def test1_run_sh(
     with the guest on its own /30 behind *tap*. ACPI stays on, since kg2632-64
     calibrates its clock through it. The console is a telnet listener on loopback
     *port* (the console term speaks telnet), and every byte of it is also appended to
-    the serial log, each boot behind a marker line.
+    the serial log, each boot behind a marker line. *accel* is the accelerator it runs on
+    (:func:`accelerator_options`); it has no default, so no caller gets emulation without
+    asking for it.
     """
     entry = kernel_entry(load_guest_recipe() if recipe is None else recipe, gid)
     home = f"{GUEST_HOME}/{gid}"
@@ -215,6 +285,7 @@ def test1_run_sh(
         else:
             machine[-1] += f" {word}"
     lines = [
+        *accelerator_options(entry["arch"], accel),
         *machine,
         f"-kernel {home}/bzImage",
         f"-initrd {home}/initramfs",
@@ -518,7 +589,8 @@ def guest(gid: str, cache: "Path | None" = None) -> GuestImages:
 
 _USAGE = (
     "usage: kmodcov_guests.py asset|input <name> | pin <asset> | installed-assets <gid> | "
-    "run-sh <gid> <hop ip> <guest ip> <tap> <port> | provisionable-trees\n"
+    "run-sh <gid> <hop ip> <guest ip> <tap> <port> <kvm|tcg> | test1-guests <kernel> | "
+    "provisionable-trees\n"
 )
 
 
@@ -526,11 +598,14 @@ def main(argv: "list[str]") -> int:
     """The shell side's one way in: fetch a file, or describe how test1 boots a guest.
 
     ``asset|input <name>`` prints the verified local path of one file, what
-    ``scripts/provision_kmodcov_kernels.sh`` and test1's provisioner fetch through, so
+    ``scripts/provision_kmodcov_kernels.sh`` and ``scripts/bed/guests/kmodcov.sh`` fetch through, so
     the shell side has the same one source and the same pin check.
     ``pin <asset>`` prints :func:`pinned_sha256` and fetches nothing.
     ``installed-assets <gid>`` prints :func:`installed_assets`, one per line, and
-    ``run-sh <gid> <hop ip> <guest ip> <tap> <port>`` prints :func:`test1_run_sh`, and
+    ``run-sh <gid> <hop ip> <guest ip> <tap> <port> <kvm|tcg>`` prints :func:`test1_run_sh`.
+    ``test1-guests <kernel>`` prints the guests of a kernel (every guest when it is empty,
+    :func:`guests_of_kernel`) as test1 keeps them, one per line: the id and its
+    :data:`TEST1_NETS` row, tab-separated.
     ``provisionable-trees`` prints :func:`provisionable_trees`, one per line.
     """
     arity = {
@@ -538,7 +613,8 @@ def main(argv: "list[str]") -> int:
         "input": 2,
         "pin": 2,
         "installed-assets": 2,
-        "run-sh": 6,
+        "run-sh": 7,
+        "test1-guests": 2,
         "provisionable-trees": 1,
     }
     if not argv or arity.get(argv[0]) != len(argv):
@@ -552,14 +628,25 @@ def main(argv: "list[str]") -> int:
             return 1
         sys.stdout.write(text)
         return 0
-    if argv[0] in ("installed-assets", "run-sh"):
+    if argv[0] in ("installed-assets", "run-sh", "test1-guests"):
         try:
             if argv[0] == "installed-assets":
                 text = "".join(f"{name}\n" for name in installed_assets(argv[1]))
+            elif argv[0] == "test1-guests":
+                nets = [(gid, TEST1_NETS[gid]) for gid in guests_of_kernel(argv[1])]
+                text = "".join(
+                    f"{gid}\t{net.hop_ip}\t{net.guest_ip}\t{net.tap}\t{net.port}\n"
+                    for gid, net in nets
+                )
             else:
-                hop_ip, guest_ip, tap, port = argv[2:]
+                hop_ip, guest_ip, tap, port, accel = argv[2:]
                 text = test1_run_sh(
-                    argv[1], hop_ip=hop_ip, guest_ip=guest_ip, tap=tap, port=int(port)
+                    argv[1],
+                    hop_ip=hop_ip,
+                    guest_ip=guest_ip,
+                    tap=tap,
+                    port=int(port),
+                    accel=accel,
                 )
         except (KeyError, ValueError, RuntimeError, OSError) as exc:
             sys.stderr.write(f"{argv[1]}: {exc}\n")

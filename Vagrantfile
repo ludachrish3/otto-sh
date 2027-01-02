@@ -964,145 +964,17 @@ Vagrant.configure("2") do |config|
     # suite proves (from 3.13 on, each base then its kernel-gcov twin), each
     # followed by its plain build, each on its own /30 through a TAP. Booted on
     # demand by the suite through the kmodcov-guest@<id> template, never at
-    # boot, so nothing here is enabled or started. Images come from the pinned
-    # release only, through tests/_fixtures/kmodcov_guests.py, which reads and checks
-    # tests/_fixtures/kmodcov_guest_pins.json itself: no hash is restated here.
-    # Idempotent: the helper refetches only a file whose sha256 is not the pin,
-    # a copy is replaced only when it differs, and a TAP is added only if absent.
+    # boot, so nothing here is enabled or started. Everything this does to the host is in
+    # scripts/bed/guests/kmodcov.sh, which the test1 container of the bed on GitHub runs too,
+    # and everything a guest is in tests/_fixtures/kmodcov_guests.py; this only runs the script.
+    # A VM has no KVM, so the guests are emulated (the script's own choice when BED_ACCEL is unset).
     def provision_kmodcov_guests(vm)
-        vm.vm.provision "shell", name: "kmodcov-guests", keep_color: true, inline: <<-SHELL
-            set -e
-            export DEBIAN_FRONTEND=noninteractive
-            # test1 also runs the BusyBox bed's guests under QEMU: an install that
-            # upgraded the qemu packages let needrestart restart them. So qemu is
-            # installed only when a binary is missing, never upgraded, and
-            # needrestart restarts nothing.
-            export NEEDRESTART_SUSPEND=1
-            if ! command -v qemu-system-x86_64 >/dev/null 2>&1 \
-                || ! command -v qemu-system-i386 >/dev/null 2>&1; then
-                # Its own update, so `--provision-with kmodcov-guests` works alone.
-                apt-get update
-                apt-get -y install --no-upgrade qemu-system-x86
-            fi
-
-            D=/home/vagrant/kmodcov-guests
-            FETCH=/vagrant/tests/_fixtures/kmodcov_guests.py
-            install -d -o vagrant -g vagrant "$D"
-
-            # Adds the TAP only if absent and (re)states test1's address on it.
-            # A device of that name that is not a tap owned by vagrant is refused,
-            # never reused: qemu (as vagrant) could not open it anyway.
-            # The template's ExecStartPre runs it too, so a guest still starts
-            # after test1 reboots and its TAPs are gone.
-            cat > /usr/local/sbin/kmodcov-guest-tap <<'EOF'
-#!/bin/sh
-# kmodcov-guest-tap <tap> <test1 address>: the guest's TAP, owned by vagrant.
-set -e
-if ip link show "$1" >/dev/null 2>&1; then
-    # IFF_TAP is 0x0002 in tun_flags; owner is the uid the tap was made for.
-    flags=$(cat "/sys/class/net/$1/tun_flags" 2>/dev/null || echo 0)
-    owner=$(cat "/sys/class/net/$1/owner" 2>/dev/null || echo -1)
-    if [ $((flags & 2)) -eq 0 ] || [ "$owner" != "$(id -u vagrant)" ]; then
-        echo "kmodcov-guest-tap: $1 exists but is not a tap device owned by vagrant" >&2
-        exit 1
-    fi
-else
-    ip tuntap add dev "$1" mode tap user vagrant
-fi
-ip addr replace "$2/30" dev "$1"
-ip link set "$1" up
-EOF
-            chmod 0755 /usr/local/sbin/kmodcov-guest-tap
-
-            # id:test1 address:guest address:tap:console port. The lab's copy is
-            # kmodcovGuests in tests/_fixtures/lab_data/tech1/lab.jsonnet;
-            # tests/unit/host/test_kmodcov_guest_lab_entries.py holds the two equal.
-            # Everything else about a guest (its assets, QEMU binary, memory and
-            # kernel command line) the fetch helper reads from
-            # scripts/kmodcov_guests/recipe.json.
-            for entry in "kg2616-64:203.0.113.65:203.0.113.66:kgeth-1:2460" \
-                         "kg2616-64-plain:203.0.113.193:203.0.113.194:kgeth-18:2477" \
-                         "kg2616-32:203.0.113.69:203.0.113.70:kgeth-2:2461" \
-                         "kg2616-32-plain:203.0.113.197:203.0.113.198:kgeth-19:2478" \
-                         "kg2625-64:203.0.113.73:203.0.113.74:kgeth-3:2462" \
-                         "kg2625-64-plain:203.0.113.201:203.0.113.202:kgeth-20:2479" \
-                         "kg2625-32:203.0.113.77:203.0.113.78:kgeth-4:2463" \
-                         "kg2625-32-plain:203.0.113.205:203.0.113.206:kgeth-21:2480" \
-                         "kg2632-64:203.0.113.81:203.0.113.82:kgeth-5:2464" \
-                         "kg2632-64-plain:203.0.113.209:203.0.113.210:kgeth-22:2481" \
-                         "kg313-64:203.0.113.129:203.0.113.130:kgeth-6:2465" \
-                         "kg313-64-gcov:203.0.113.133:203.0.113.134:kgeth-7:2466" \
-                         "kg313-64-plain:203.0.113.213:203.0.113.214:kgeth-23:2482" \
-                         "kg44-64:203.0.113.137:203.0.113.138:kgeth-8:2467" \
-                         "kg44-64-gcov:203.0.113.141:203.0.113.142:kgeth-9:2468" \
-                         "kg44-64-plain:203.0.113.217:203.0.113.218:kgeth-24:2483" \
-                         "kg54-64:203.0.113.145:203.0.113.146:kgeth-10:2469" \
-                         "kg54-64-gcov:203.0.113.149:203.0.113.150:kgeth-11:2470" \
-                         "kg54-64-plain:203.0.113.221:203.0.113.222:kgeth-25:2484" \
-                         "kg515-64:203.0.113.153:203.0.113.154:kgeth-12:2471" \
-                         "kg515-64-gcov:203.0.113.157:203.0.113.158:kgeth-13:2472" \
-                         "kg515-64-plain:203.0.113.225:203.0.113.226:kgeth-26:2485" \
-                         "kg515-32:203.0.113.161:203.0.113.162:kgeth-14:2473" \
-                         "kg515-32-gcov:203.0.113.165:203.0.113.166:kgeth-15:2474" \
-                         "kg515-32-plain:203.0.113.229:203.0.113.230:kgeth-27:2486" \
-                         "kg617-64:203.0.113.169:203.0.113.170:kgeth-16:2475" \
-                         "kg617-64-gcov:203.0.113.173:203.0.113.174:kgeth-17:2476" \
-                         "kg617-64-plain:203.0.113.233:203.0.113.234:kgeth-28:2487"; do
-                IFS=: read -r id hip gip tap port <<< "$entry"
-                install -d -o vagrant -g vagrant "$D/$id"
-                # set -e does not see a failure inside a for list, so ask once
-                # on its own first: an unknown id stops the provisioner here.
-                python3 -I "$FETCH" installed-assets "$id" > /dev/null
-                for asset in $(python3 -I "$FETCH" installed-assets "$id"); do
-                    case "$asset" in
-                        initramfs-*) dest="$D/$id/initramfs" ;;
-                        *) dest="$D/$id/bzImage" ;;
-                    esac
-                    src=$(sudo -u vagrant python3 "$FETCH" asset "$asset")
-                    # A temp name in the same directory, then a rename: a guest never
-                    # boots a half-copied image.
-                    if ! cmp -s "$src" "$dest"; then
-                        install -m 0644 -o vagrant -g vagrant "$src" "$dest.part"
-                        mv -f "$dest.part" "$dest"
-                    fi
-                done
-
-                /usr/local/sbin/kmodcov-guest-tap "$tap" "$hip"
-                printf 'TAP=%s\\nHOP_IP=%s\\n' "$tap" "$hip" > "$D/$id/tap.env"
-
-                # The boot script is the fetch helper's test1_run_sh: the machine
-                # the images were proven with by the build smoke, on this guest's
-                # TAP, with its console on loopback and logged. Replaced the same
-                # way as an image.
-                python3 -I "$FETCH" run-sh "$id" "$hip" "$gip" "$tap" "$port" > "$D/$id/run.sh.part"
-                if ! cmp -s "$D/$id/run.sh.part" "$D/$id/run.sh"; then
-                    install -m 0755 -o vagrant -g vagrant "$D/$id/run.sh.part" "$D/$id/run.sh.new"
-                    mv -f "$D/$id/run.sh.new" "$D/$id/run.sh"
-                fi
-                rm -f "$D/$id/run.sh.part"
-                # Unchanged content skips the install, so restate owner and mode.
-                chown vagrant:vagrant "$D/$id/run.sh"
-                chmod 0755 "$D/$id/run.sh"
-            done
-
-            cat > /etc/systemd/system/kmodcov-guest@.service <<'EOF'
-[Unit]
-Description=kmodcov guest %i under QEMU on test1
-After=network.target
-
-[Service]
-Type=simple
-User=vagrant
-RuntimeDirectory=kmodcov-guests
-RuntimeDirectoryPreserve=yes
-LogsDirectory=kmodcov-guests
-EnvironmentFile=/home/vagrant/kmodcov-guests/%i/tap.env
-ExecStartPre=+/usr/local/sbin/kmodcov-guest-tap ${TAP} ${HOP_IP}
-ExecStart=/home/vagrant/kmodcov-guests/%i/run.sh
-Restart=no
-EOF
-            systemctl daemon-reload
-        SHELL
+        provision_bed_script(
+            vm, "kmodcov", nil, "kmodcov-guests", dir: "guests",
+            reads: ["scripts/bed/guests/_kvm.sh", "scripts/kmodcov_guests/recipe.json",
+                    "tests/_fixtures/kmodcov_guests.py",
+                    "tests/_fixtures/kmodcov_guest_pins.json"]
+        )
     end
 
     # The Ubuntu 24.04 chaos reboot guest behind test4 (#985): a QEMU guest whose reboot cannot

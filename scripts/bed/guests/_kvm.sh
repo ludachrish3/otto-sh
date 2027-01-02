@@ -1,7 +1,7 @@
 # shellcheck shell=bash
 # shellcheck disable=SC2034 # ACCEL and ACCEL_WHY are read by the scripts that source this file
-# The one check of /dev/kvm for the guest scripts that run a guest on it (busybox.sh, and through
-# _ubuntu.sh the Ubuntu guests); sourced after _lib.sh, never run. A file of its own, not part of
+# The one check of /dev/kvm for the guest scripts that run a guest on it (busybox.sh, kmodcov.sh, and
+# through _ubuntu.sh the Ubuntu guests); sourced after _lib.sh, never run. A file of its own, not part of
 # _lib.sh, which the Zephyr firmware's recipe hashes (scripts/bed/zephyr_guests.py RECIPE).
 #
 # On KVM a guest runs on KVM or the run fails, naming /dev/kvm, before anything is changed; there
@@ -23,6 +23,16 @@ kvm_use() {
     { : <>"$device"; } 2>/dev/null ||
         bed_fail "$ACCEL_WHY but $KVM_DEVICE cannot be opened, not even by root"
     ACCEL=kvm
+}
+
+# kvm_choose: fill ACCEL from BED_ACCEL, for the scripts whose guests are emulated when it is unset (on
+# a VM); with kvm the device is checked.
+kvm_choose() {
+    case "${BED_ACCEL:-tcg}" in
+    kvm) kvm_use "BED_ACCEL=kvm" ;;
+    tcg) ACCEL=tcg ;;
+    *) bed_fail "BED_ACCEL is '${BED_ACCEL}'; it is unset (tcg), kvm or tcg" ;;
+    esac
 }
 
 # kvm_vagrant_opens: whether the `vagrant` login can open the device. It is asked of a new process

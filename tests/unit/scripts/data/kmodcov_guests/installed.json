@@ -1,0 +1,544 @@
+{
+ "/home/vagrant/kmodcov-guests/kg2616-32/bzImage": [
+  "0o644",
+  "vagrant",
+  "a39916e5b26e18a330b0ba606b07ac7e891fd0ec1727033832cb60c03a387961"
+ ],
+ "/home/vagrant/kmodcov-guests/kg2616-32/initramfs": [
+  "0o644",
+  "vagrant",
+  "9fced6865741e6a4bde083043c206cade746784faf271badddfc1ad86bebc35e"
+ ],
+ "/home/vagrant/kmodcov-guests/kg2616-32/run.sh": [
+  "0o755",
+  "vagrant"
+ ],
+ "/home/vagrant/kmodcov-guests/kg2616-32/tap.env": [
+  "0o644",
+  "root",
+  "c0e1566789f444e63dd35956783bcaa05de883a6497dc9d6e0b498587ba22e77"
+ ],
+ "/home/vagrant/kmodcov-guests/kg2616-32-plain/bzImage": [
+  "0o644",
+  "vagrant",
+  "be5387c187df8520ad699806144467b7e7cede353e8726366390c4e16f4297c8"
+ ],
+ "/home/vagrant/kmodcov-guests/kg2616-32-plain/initramfs": [
+  "0o644",
+  "vagrant",
+  "9fced6865741e6a4bde083043c206cade746784faf271badddfc1ad86bebc35e"
+ ],
+ "/home/vagrant/kmodcov-guests/kg2616-32-plain/run.sh": [
+  "0o755",
+  "vagrant"
+ ],
+ "/home/vagrant/kmodcov-guests/kg2616-32-plain/tap.env": [
+  "0o644",
+  "root",
+  "5f6f5bc58462f41ada9b74c8b50c4e41b9d4a6597910662f88dbbce1344ebebb"
+ ],
+ "/home/vagrant/kmodcov-guests/kg2616-64/bzImage": [
+  "0o644",
+  "vagrant",
+  "8d4d0da8f0b3e4756ba176efc4d5c8d5d563fad96488f3ba0574d86bc2a6901c"
+ ],
+ "/home/vagrant/kmodcov-guests/kg2616-64/initramfs": [
+  "0o644",
+  "vagrant",
+  "1cde38fa1d341ff62cf96b7710da537ea9d069b7515a2879a1dba6d0c17d5a15"
+ ],
+ "/home/vagrant/kmodcov-guests/kg2616-64/run.sh": [
+  "0o755",
+  "vagrant"
+ ],
+ "/home/vagrant/kmodcov-guests/kg2616-64/tap.env": [
+  "0o644",
+  "root",
+  "835cf5993dc1719a785bd6ca672b234d7b0ee6a2b3fb28d8a8c62c5ded963e99"
+ ],
+ "/home/vagrant/kmodcov-guests/kg2616-64-plain/bzImage": [
+  "0o644",
+  "vagrant",
+  "e2aa224f2b508f04fe28b6d0588c66573ed469b672cce8e4fd02b39ad1cb6c21"
+ ],
+ "/home/vagrant/kmodcov-guests/kg2616-64-plain/initramfs": [
+  "0o644",
+  "vagrant",
+  "1cde38fa1d341ff62cf96b7710da537ea9d069b7515a2879a1dba6d0c17d5a15"
+ ],
+ "/home/vagrant/kmodcov-guests/kg2616-64-plain/run.sh": [
+  "0o755",
+  "vagrant"
+ ],
+ "/home/vagrant/kmodcov-guests/kg2616-64-plain/tap.env": [
+  "0o644",
+  "root",
+  "32159a5d7fbcd015edfe9d7d4368a67acaa364c90c14848942b0c256e8a1462a"
+ ],
+ "/home/vagrant/kmodcov-guests/kg2625-32/bzImage": [
+  "0o644",
+  "vagrant",
+  "ddf55e50e0334b5f4fa0f7078c21fd72b4044c28070bab53361d27e0b1f08060"
+ ],
+ "/home/vagrant/kmodcov-guests/kg2625-32/initramfs": [
+  "0o644",
+  "vagrant",
+  "9fced6865741e6a4bde083043c206cade746784faf271badddfc1ad86bebc35e"
+ ],
+ "/home/vagrant/kmodcov-guests/kg2625-32/run.sh": [
+  "0o755",
+  "vagrant"
+ ],
+ "/home/vagrant/kmodcov-guests/kg2625-32/tap.env": [
+  "0o644",
+  "root",
+  "b81f9bf07b520f7d0355d6a22d88cdbedcf9958f34eed8cc5216b1b3dd8d0db3"
+ ],
+ "/home/vagrant/kmodcov-guests/kg2625-32-plain/bzImage": [
+  "0o644",
+  "vagrant",
+  "f1b42089aa9dd0360cc035e0bf22b5eb28663ccad94710bcc6eee39cbd5181df"
+ ],
+ "/home/vagrant/kmodcov-guests/kg2625-32-plain/initramfs": [
+  "0o644",
+  "vagrant",
+  "9fced6865741e6a4bde083043c206cade746784faf271badddfc1ad86bebc35e"
+ ],
+ "/home/vagrant/kmodcov-guests/kg2625-32-plain/run.sh": [
+  "0o755",
+  "vagrant"
+ ],
+ "/home/vagrant/kmodcov-guests/kg2625-32-plain/tap.env": [
+  "0o644",
+  "root",
+  "fd9b98eb83ebf0fe8d900e826c3a137fa6a7163e195ca17bc766313578fab23c"
+ ],
+ "/home/vagrant/kmodcov-guests/kg2625-64/bzImage": [
+  "0o644",
+  "vagrant",
+  "2f5ecd684613ae97fb297f3ce530b068e419b20f374a7793570db4e487c54b2d"
+ ],
+ "/home/vagrant/kmodcov-guests/kg2625-64/initramfs": [
+  "0o644",
+  "vagrant",
+  "1cde38fa1d341ff62cf96b7710da537ea9d069b7515a2879a1dba6d0c17d5a15"
+ ],
+ "/home/vagrant/kmodcov-guests/kg2625-64/run.sh": [
+  "0o755",
+  "vagrant"
+ ],
+ "/home/vagrant/kmodcov-guests/kg2625-64/tap.env": [
+  "0o644",
+  "root",
+  "21314b9ca9e148317260f1f8f87a9622b442f6f724dbae6e040553b9679975a3"
+ ],
+ "/home/vagrant/kmodcov-guests/kg2625-64-plain/bzImage": [
+  "0o644",
+  "vagrant",
+  "e7cfb11dc3c3f9a5cb0569109cd24f5c0087ca51555ce0ca003160dd5eb2e352"
+ ],
+ "/home/vagrant/kmodcov-guests/kg2625-64-plain/initramfs": [
+  "0o644",
+  "vagrant",
+  "1cde38fa1d341ff62cf96b7710da537ea9d069b7515a2879a1dba6d0c17d5a15"
+ ],
+ "/home/vagrant/kmodcov-guests/kg2625-64-plain/run.sh": [
+  "0o755",
+  "vagrant"
+ ],
+ "/home/vagrant/kmodcov-guests/kg2625-64-plain/tap.env": [
+  "0o644",
+  "root",
+  "4b512f7f49f15ad2eb67e2387b2febfe60d405c40f3b3c580b87d39e7edec6f7"
+ ],
+ "/home/vagrant/kmodcov-guests/kg2632-64/bzImage": [
+  "0o644",
+  "vagrant",
+  "f51ecd4040e0921bddd95e6feef84d243c6133377203047af2cce01964e8b22d"
+ ],
+ "/home/vagrant/kmodcov-guests/kg2632-64/initramfs": [
+  "0o644",
+  "vagrant",
+  "1cde38fa1d341ff62cf96b7710da537ea9d069b7515a2879a1dba6d0c17d5a15"
+ ],
+ "/home/vagrant/kmodcov-guests/kg2632-64/run.sh": [
+  "0o755",
+  "vagrant"
+ ],
+ "/home/vagrant/kmodcov-guests/kg2632-64/tap.env": [
+  "0o644",
+  "root",
+  "16985c68d05b8dfb1603ebbab7613d61436cac3b2c4f1a9782870a8f6b8f1d07"
+ ],
+ "/home/vagrant/kmodcov-guests/kg2632-64-plain/bzImage": [
+  "0o644",
+  "vagrant",
+  "b49d31866f89ffd1dba762161463b1384ddd6a1d65ff510584e206622d8fb715"
+ ],
+ "/home/vagrant/kmodcov-guests/kg2632-64-plain/initramfs": [
+  "0o644",
+  "vagrant",
+  "1cde38fa1d341ff62cf96b7710da537ea9d069b7515a2879a1dba6d0c17d5a15"
+ ],
+ "/home/vagrant/kmodcov-guests/kg2632-64-plain/run.sh": [
+  "0o755",
+  "vagrant"
+ ],
+ "/home/vagrant/kmodcov-guests/kg2632-64-plain/tap.env": [
+  "0o644",
+  "root",
+  "3197d53ff5bdd3367d73357e4034f954739420001a58a2bf46869adc38a75759"
+ ],
+ "/home/vagrant/kmodcov-guests/kg313-64/bzImage": [
+  "0o644",
+  "vagrant",
+  "430b006cbca3a6f719b1ce3a62adf3486beb4246fa76968dca645910dd1a32c0"
+ ],
+ "/home/vagrant/kmodcov-guests/kg313-64/initramfs": [
+  "0o644",
+  "vagrant",
+  "1cde38fa1d341ff62cf96b7710da537ea9d069b7515a2879a1dba6d0c17d5a15"
+ ],
+ "/home/vagrant/kmodcov-guests/kg313-64/run.sh": [
+  "0o755",
+  "vagrant"
+ ],
+ "/home/vagrant/kmodcov-guests/kg313-64/tap.env": [
+  "0o644",
+  "root",
+  "81bc13e56a3a13ec093bf37d52e1e18394e49ad02a329f5533731c0fed78990f"
+ ],
+ "/home/vagrant/kmodcov-guests/kg313-64-gcov/bzImage": [
+  "0o644",
+  "vagrant",
+  "4b3694220b43a6c5033deab30c9baef3e0450c68b42b4a4abe30ae4d33ffa3cd"
+ ],
+ "/home/vagrant/kmodcov-guests/kg313-64-gcov/initramfs": [
+  "0o644",
+  "vagrant",
+  "1cde38fa1d341ff62cf96b7710da537ea9d069b7515a2879a1dba6d0c17d5a15"
+ ],
+ "/home/vagrant/kmodcov-guests/kg313-64-gcov/run.sh": [
+  "0o755",
+  "vagrant"
+ ],
+ "/home/vagrant/kmodcov-guests/kg313-64-gcov/tap.env": [
+  "0o644",
+  "root",
+  "d50f95349f3f548ec5c23e3770956323aa22d09f6964b898ddde47bb8785cc42"
+ ],
+ "/home/vagrant/kmodcov-guests/kg313-64-plain/bzImage": [
+  "0o644",
+  "vagrant",
+  "1eff799ec02af06ead573f6cb3b769404850b29974a359807514c51335ada8b7"
+ ],
+ "/home/vagrant/kmodcov-guests/kg313-64-plain/initramfs": [
+  "0o644",
+  "vagrant",
+  "1cde38fa1d341ff62cf96b7710da537ea9d069b7515a2879a1dba6d0c17d5a15"
+ ],
+ "/home/vagrant/kmodcov-guests/kg313-64-plain/run.sh": [
+  "0o755",
+  "vagrant"
+ ],
+ "/home/vagrant/kmodcov-guests/kg313-64-plain/tap.env": [
+  "0o644",
+  "root",
+  "e981643d0f2cf1f59972b638143e3b1690fe577616443e9854a256cee4dd6b11"
+ ],
+ "/home/vagrant/kmodcov-guests/kg44-64/bzImage": [
+  "0o644",
+  "vagrant",
+  "6d9113b55aa1e0b9e655455ca6f9681303714bcefa8084bb69c8f208312ba780"
+ ],
+ "/home/vagrant/kmodcov-guests/kg44-64/initramfs": [
+  "0o644",
+  "vagrant",
+  "1cde38fa1d341ff62cf96b7710da537ea9d069b7515a2879a1dba6d0c17d5a15"
+ ],
+ "/home/vagrant/kmodcov-guests/kg44-64/run.sh": [
+  "0o755",
+  "vagrant"
+ ],
+ "/home/vagrant/kmodcov-guests/kg44-64/tap.env": [
+  "0o644",
+  "root",
+  "17cb771b828d7e5cce791970ba056d5bbf9e37c1e72ebef5d3906b2e3c5a3082"
+ ],
+ "/home/vagrant/kmodcov-guests/kg44-64-gcov/bzImage": [
+  "0o644",
+  "vagrant",
+  "f978ae8f1b1c4ceace3acb19c68204416ef23ca229288ccd0a56c13d5990b538"
+ ],
+ "/home/vagrant/kmodcov-guests/kg44-64-gcov/initramfs": [
+  "0o644",
+  "vagrant",
+  "1cde38fa1d341ff62cf96b7710da537ea9d069b7515a2879a1dba6d0c17d5a15"
+ ],
+ "/home/vagrant/kmodcov-guests/kg44-64-gcov/run.sh": [
+  "0o755",
+  "vagrant"
+ ],
+ "/home/vagrant/kmodcov-guests/kg44-64-gcov/tap.env": [
+  "0o644",
+  "root",
+  "44cfaca88124c77e6e42ce15574321678f50929a0f666764b4033fcb6c615598"
+ ],
+ "/home/vagrant/kmodcov-guests/kg44-64-plain/bzImage": [
+  "0o644",
+  "vagrant",
+  "49af81d0a4768d43e5b11e0648c726b483224be4ed34bc397e552077cb8dcac5"
+ ],
+ "/home/vagrant/kmodcov-guests/kg44-64-plain/initramfs": [
+  "0o644",
+  "vagrant",
+  "1cde38fa1d341ff62cf96b7710da537ea9d069b7515a2879a1dba6d0c17d5a15"
+ ],
+ "/home/vagrant/kmodcov-guests/kg44-64-plain/run.sh": [
+  "0o755",
+  "vagrant"
+ ],
+ "/home/vagrant/kmodcov-guests/kg44-64-plain/tap.env": [
+  "0o644",
+  "root",
+  "9b2248032650c834a3a356a1d898f9cc5ffae015979327e317e03541e7132bfa"
+ ],
+ "/home/vagrant/kmodcov-guests/kg515-32/bzImage": [
+  "0o644",
+  "vagrant",
+  "ec440d3e424bebd65eeea08c06e65845a83f43c42296555b8ecceb24da928db2"
+ ],
+ "/home/vagrant/kmodcov-guests/kg515-32/initramfs": [
+  "0o644",
+  "vagrant",
+  "9fced6865741e6a4bde083043c206cade746784faf271badddfc1ad86bebc35e"
+ ],
+ "/home/vagrant/kmodcov-guests/kg515-32/run.sh": [
+  "0o755",
+  "vagrant"
+ ],
+ "/home/vagrant/kmodcov-guests/kg515-32/tap.env": [
+  "0o644",
+  "root",
+  "ff9ae003ae814637985d332a8ea2899f55f2f1788e514b0c027dd9c61eb4fd54"
+ ],
+ "/home/vagrant/kmodcov-guests/kg515-32-gcov/bzImage": [
+  "0o644",
+  "vagrant",
+  "6bf0d16d1a680eba928b72399d3c2bcb44777cd658073f2c7b48ee09e37dab02"
+ ],
+ "/home/vagrant/kmodcov-guests/kg515-32-gcov/initramfs": [
+  "0o644",
+  "vagrant",
+  "9fced6865741e6a4bde083043c206cade746784faf271badddfc1ad86bebc35e"
+ ],
+ "/home/vagrant/kmodcov-guests/kg515-32-gcov/run.sh": [
+  "0o755",
+  "vagrant"
+ ],
+ "/home/vagrant/kmodcov-guests/kg515-32-gcov/tap.env": [
+  "0o644",
+  "root",
+  "eb46ca94e7cb5af84da54596a025afc7b9931832d0bb028d4529300370529bcc"
+ ],
+ "/home/vagrant/kmodcov-guests/kg515-32-plain/bzImage": [
+  "0o644",
+  "vagrant",
+  "607c4fd6e3ceafd8bdb30e0e2aa06a6325689386a663904421e24ead1e04b360"
+ ],
+ "/home/vagrant/kmodcov-guests/kg515-32-plain/initramfs": [
+  "0o644",
+  "vagrant",
+  "9fced6865741e6a4bde083043c206cade746784faf271badddfc1ad86bebc35e"
+ ],
+ "/home/vagrant/kmodcov-guests/kg515-32-plain/run.sh": [
+  "0o755",
+  "vagrant"
+ ],
+ "/home/vagrant/kmodcov-guests/kg515-32-plain/tap.env": [
+  "0o644",
+  "root",
+  "e92a97fa65f39a49fd495782a10509095d5841b91cbe122c36a2c1a437427ddd"
+ ],
+ "/home/vagrant/kmodcov-guests/kg515-64/bzImage": [
+  "0o644",
+  "vagrant",
+  "939cb23fdc2a7ee01063d2f1033717be82f5f2633d2a68d6e31eba4f33d7650d"
+ ],
+ "/home/vagrant/kmodcov-guests/kg515-64/initramfs": [
+  "0o644",
+  "vagrant",
+  "1cde38fa1d341ff62cf96b7710da537ea9d069b7515a2879a1dba6d0c17d5a15"
+ ],
+ "/home/vagrant/kmodcov-guests/kg515-64/run.sh": [
+  "0o755",
+  "vagrant"
+ ],
+ "/home/vagrant/kmodcov-guests/kg515-64/tap.env": [
+  "0o644",
+  "root",
+  "7be5fafb2b27729705ded60d898f295f37a5c055aed4ac02c9e904f687ef1203"
+ ],
+ "/home/vagrant/kmodcov-guests/kg515-64-gcov/bzImage": [
+  "0o644",
+  "vagrant",
+  "dbf663d0d61c7e654f68777cd9e77fb9076ed8b709f7cdb26ec89b6e0a57d0fd"
+ ],
+ "/home/vagrant/kmodcov-guests/kg515-64-gcov/initramfs": [
+  "0o644",
+  "vagrant",
+  "1cde38fa1d341ff62cf96b7710da537ea9d069b7515a2879a1dba6d0c17d5a15"
+ ],
+ "/home/vagrant/kmodcov-guests/kg515-64-gcov/run.sh": [
+  "0o755",
+  "vagrant"
+ ],
+ "/home/vagrant/kmodcov-guests/kg515-64-gcov/tap.env": [
+  "0o644",
+  "root",
+  "b054d87c4ba841461b4234fe0d1e36118436c908fcfa36ab0046149591a9123e"
+ ],
+ "/home/vagrant/kmodcov-guests/kg515-64-plain/bzImage": [
+  "0o644",
+  "vagrant",
+  "fb350d5cacae4fac718fcba918327c966e47be52ffaedefef66e35b29f321a58"
+ ],
+ "/home/vagrant/kmodcov-guests/kg515-64-plain/initramfs": [
+  "0o644",
+  "vagrant",
+  "1cde38fa1d341ff62cf96b7710da537ea9d069b7515a2879a1dba6d0c17d5a15"
+ ],
+ "/home/vagrant/kmodcov-guests/kg515-64-plain/run.sh": [
+  "0o755",
+  "vagrant"
+ ],
+ "/home/vagrant/kmodcov-guests/kg515-64-plain/tap.env": [
+  "0o644",
+  "root",
+  "f7cb22e1de27bbbca8066b77280697bff10785e0738389a2584c702773a92613"
+ ],
+ "/home/vagrant/kmodcov-guests/kg54-64/bzImage": [
+  "0o644",
+  "vagrant",
+  "f5f955cadd0e50afced68c167ab850afa8c1732bcc7da59f7a6a2343c959631d"
+ ],
+ "/home/vagrant/kmodcov-guests/kg54-64/initramfs": [
+  "0o644",
+  "vagrant",
+  "1cde38fa1d341ff62cf96b7710da537ea9d069b7515a2879a1dba6d0c17d5a15"
+ ],
+ "/home/vagrant/kmodcov-guests/kg54-64/run.sh": [
+  "0o755",
+  "vagrant"
+ ],
+ "/home/vagrant/kmodcov-guests/kg54-64/tap.env": [
+  "0o644",
+  "root",
+  "e5b27ae2f1afbc80c34a55482d687017bc1e2a44408b7a289d9baff2ed73f0d8"
+ ],
+ "/home/vagrant/kmodcov-guests/kg54-64-gcov/bzImage": [
+  "0o644",
+  "vagrant",
+  "738fa3dcf0504ab386277c6cbe253c30da4ba2087f6730d468aec6d9ca039614"
+ ],
+ "/home/vagrant/kmodcov-guests/kg54-64-gcov/initramfs": [
+  "0o644",
+  "vagrant",
+  "1cde38fa1d341ff62cf96b7710da537ea9d069b7515a2879a1dba6d0c17d5a15"
+ ],
+ "/home/vagrant/kmodcov-guests/kg54-64-gcov/run.sh": [
+  "0o755",
+  "vagrant"
+ ],
+ "/home/vagrant/kmodcov-guests/kg54-64-gcov/tap.env": [
+  "0o644",
+  "root",
+  "97a513b3fecef35c10592519b3dd2984710350e675852f6a3bf0fc6cdad874da"
+ ],
+ "/home/vagrant/kmodcov-guests/kg54-64-plain/bzImage": [
+  "0o644",
+  "vagrant",
+  "c766ab7518f16fdbb32421c88a15f5c66bfed245e76ef80f343bd09bb8bd71f3"
+ ],
+ "/home/vagrant/kmodcov-guests/kg54-64-plain/initramfs": [
+  "0o644",
+  "vagrant",
+  "1cde38fa1d341ff62cf96b7710da537ea9d069b7515a2879a1dba6d0c17d5a15"
+ ],
+ "/home/vagrant/kmodcov-guests/kg54-64-plain/run.sh": [
+  "0o755",
+  "vagrant"
+ ],
+ "/home/vagrant/kmodcov-guests/kg54-64-plain/tap.env": [
+  "0o644",
+  "root",
+  "fb4eaccf9965ebbcc990822706252fd86b93707a2da94d3dbd536459502611bc"
+ ],
+ "/home/vagrant/kmodcov-guests/kg617-64/bzImage": [
+  "0o644",
+  "vagrant",
+  "da8f4a7a332197e60e3370baa81d69622308b8b5c3f9df144534f19273ff6335"
+ ],
+ "/home/vagrant/kmodcov-guests/kg617-64/initramfs": [
+  "0o644",
+  "vagrant",
+  "1cde38fa1d341ff62cf96b7710da537ea9d069b7515a2879a1dba6d0c17d5a15"
+ ],
+ "/home/vagrant/kmodcov-guests/kg617-64/run.sh": [
+  "0o755",
+  "vagrant"
+ ],
+ "/home/vagrant/kmodcov-guests/kg617-64/tap.env": [
+  "0o644",
+  "root",
+  "c984af339864dbafad15e9c6834c427e1d3dceb6a77365c4f6eb2bedb314ee2a"
+ ],
+ "/home/vagrant/kmodcov-guests/kg617-64-gcov/bzImage": [
+  "0o644",
+  "vagrant",
+  "1ea16db3e113a5f46cd4d7795f60efc17f18b52e940c4684ec7abc932b91c6ec"
+ ],
+ "/home/vagrant/kmodcov-guests/kg617-64-gcov/initramfs": [
+  "0o644",
+  "vagrant",
+  "1cde38fa1d341ff62cf96b7710da537ea9d069b7515a2879a1dba6d0c17d5a15"
+ ],
+ "/home/vagrant/kmodcov-guests/kg617-64-gcov/run.sh": [
+  "0o755",
+  "vagrant"
+ ],
+ "/home/vagrant/kmodcov-guests/kg617-64-gcov/tap.env": [
+  "0o644",
+  "root",
+  "0e69f73396c6d98809b90bfb4d91ca43b76e8bfa25b8d5fa69838c581226a398"
+ ],
+ "/home/vagrant/kmodcov-guests/kg617-64-plain/bzImage": [
+  "0o644",
+  "vagrant",
+  "bdccac9b3479e3e0570fd490eae59b1263790a088879a64b9ee7a4eb92ec6a56"
+ ],
+ "/home/vagrant/kmodcov-guests/kg617-64-plain/initramfs": [
+  "0o644",
+  "vagrant",
+  "1cde38fa1d341ff62cf96b7710da537ea9d069b7515a2879a1dba6d0c17d5a15"
+ ],
+ "/home/vagrant/kmodcov-guests/kg617-64-plain/run.sh": [
+  "0o755",
+  "vagrant"
+ ],
+ "/home/vagrant/kmodcov-guests/kg617-64-plain/tap.env": [
+  "0o644",
+  "root",
+  "14daae9079e3b11e0d50904bc1bcbcae8c2cd56d676f7b966cbf0a3ecae5933b"
+ ],
+ "/usr/local/sbin/kmodcov-guest-tap": [
+  "0o755",
+  "root",
+  "fff1c885b6b0a452607963cee209f610a58de743ac44ccf4d1047783abf380bf"
+ ],
+ "/etc/systemd/system/kmodcov-guest@.service": [
+  "0o644",
+  "root",
+  "61e95982f226e602aa5cf37785b85eb5617365ca7bb3893b9d26320c0f04c35d"
+ ]
+}

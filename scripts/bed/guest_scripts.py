@@ -1,9 +1,10 @@
 """Which guest scripts a bed host runs for a view, from the lab file's own membership.
 
-A guest script (``scripts/bed/guests/<name>.sh``) starts the guests of one lab inside the host that
-hops them: the BusyBox guests inside ``test1``, the Zephyr and reboot guests inside ``test4``, the
-kernel-module guests inside the host each is behind (``test1``, ``test2``). A
-view needs a script on a host when it holds a guest of the script's lab whose ``hop`` is that host.
+A guest script (``scripts/bed/guests/<name>.sh``) serves the guests of one lab inside the host that
+hops them: it starts the BusyBox guests inside ``test1``, the Zephyr and reboot guests inside
+``test4``, the kernel-module guests inside the host each is behind (``test1``, ``test2``), and it
+only installs the old-kernel guests inside ``test1`` (``GuestScript.on_demand``). A view needs a
+script on a host when it holds a guest of the script's lab whose ``hop`` is that host.
 What a view holds, and what a lab holds, is read through :mod:`scripts._lab_document` alone, so
 the answer is otto's own reading of the lab file and no table here repeats it.
 
@@ -22,7 +23,7 @@ from scripts.bed.guest_copies import Copy
 
 @dataclass(frozen=True)
 class GuestScript:
-    """One guest script and the lab whose guests it starts."""
+    """One guest script and the lab whose guests it serves."""
 
     name: str
     """The file's stem under ``scripts/bed/guests/``."""
@@ -40,22 +41,37 @@ class GuestScript:
     systemd restarts and that are not cloud images: a unit that ended or restarted is a failed
     guest. Empty: nothing is read of the unit."""
 
+    on_demand: bool = False
+    """Whether its guests are started by the tests that need them, and not with the bed.
+
+    The script promises that ``install`` leaves everything a start needs in the host, and that
+    ``start`` fails, naming what is missing, when a guest is not installed, and starts and enables
+    no guest. In return the bring-up (``runner_bed up``) treats the view as served once the script
+    has ended well: it waits for none of these guests to answer, watches none of their units, and
+    notes no start of them for the check after a lane, whatever ``cloud_init`` and ``unit`` say.
+
+    It tells nobody else. The script is given no sign of it, and ``scripts/lab_health.py``, which
+    the bring-up runs last, has its own way to know a guest whose normal state is stopped: one that
+    it does not know fails the bring-up there."""
+
 
 GUEST_SCRIPTS: "tuple[GuestScript, ...]" = (
     GuestScript("busybox", "busybox", unit="busybox-qemu-{key}.service"),
     GuestScript("zephyr", "embedded"),
+    GuestScript("kmodcov", "kmodcov", on_demand=True),
     GuestScript("ubuntu_modules", "modules", cloud_init=True),
     GuestScript("chaos", "chaos", cloud_init=True),
 )
 """Every guest script, in the order a host runs them. A script is run as ``install`` then ``start``
 with no argument: a host argument would be read as a group by ``zephyr.sh``. ``chaos`` is last,
 so that the reboot guest starts after the Zephyr guests on ``test4``. ``ubuntu_modules`` is before
-it: no host runs both."""
+it: no host runs both. On ``test1`` the order is the Vagrantfile's: ``busybox``, ``kmodcov``,
+``ubuntu_modules``."""
 
 
 @dataclass(frozen=True)
 class ViewGuest:
-    """One guest of a view: the script that starts it, the host it hops through, its lab entry."""
+    """One guest of a view: the script that serves it, the host it hops through, its lab entry."""
 
     script: str
     hop: str
@@ -66,13 +82,18 @@ class ViewGuest:
 
     @property
     def row(self) -> GuestScript:
-        """The record of the script that starts this guest."""
+        """The record of the script that serves this guest."""
         return next(row for row in GUEST_SCRIPTS if row.name == self.script)
 
     @property
     def cloud_init(self) -> bool:
         """Whether the script that starts this guest starts cloud images (``GuestScript``)."""
         return self.row.cloud_init
+
+    @property
+    def on_demand(self) -> bool:
+        """Whether the bed only installs this guest: the tests start it (``GuestScript``)."""
+        return self.row.on_demand
 
     @property
     def unit(self) -> str:
@@ -96,11 +117,11 @@ class BedView:
     """The ids of the hosts the view holds, and of the hosts its guests hop through."""
 
     guests: "tuple[ViewGuest, ...]"
-    """Every guest the view holds that a guest script starts, in the scripts' run order."""
+    """Every guest the view holds that a guest script serves, in the scripts' run order."""
 
     unserved: "tuple[str, ...]" = ()
-    """The ids of the guests the view holds behind a hop that no guest script starts (kmodcov's are
-    started on demand by the suite): a bed brought up for them would lack those guests."""
+    """The ids of the guests the view holds behind a hop that no guest script serves: a bed brought
+    up for them would lack those guests."""
 
     def scripts(self) -> "dict[str, list[str]]":
         """Return, per host id, its guest scripts in run order; a host with none is absent."""
