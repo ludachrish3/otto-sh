@@ -765,7 +765,40 @@ class TestOttoOption:
         out = synced.stdout + synced.stderr
         assert "installing otto failed" in out, out
         assert "otto-sh==99.0.0" in out, out
-        assert not (_the_env(home) / ".otto-env.json").exists()
+        assert _the_env(home) is None, f"a failed build left an env: {list(home.rglob('*'))}"
+
+    def test_a_failed_forced_create_leaves_the_old_env_working(self, tmp_path):
+        """#1030: the venv is built at its final path and the OLD env is what moves.
+
+        A venv's ``pyvenv.cfg`` and every console script's shebang record its
+        absolute path, so the old env, set aside and put back, must still RUN:
+        its own ``otto`` console script is executed after the failed rebuild.
+        """
+        home = tmp_path / "home"
+        wheels = tmp_path / "wheels"
+        _stand_in_otto_wheel(wheels, "0.0.1")
+        built = _run(["env", "create"], home=home, timeout=BUILD_TIMEOUT)
+        assert built.returncode == 0, built.stdout + built.stderr
+        env = _the_env(home)
+        record = (env / ".otto-env.json").read_text()
+
+        offline = ["--", "--no-index", "--find-links", str(wheels)]
+        failed = _run(
+            ["env", "create", "--force", "--otto", "99.0.0", *offline],
+            home=home,
+            timeout=BUILD_TIMEOUT,
+        )
+
+        assert failed.returncode != 0, failed.stdout
+        assert "failed" in failed.stdout + failed.stderr
+        assert (env / ".otto-env.json").read_text() == record
+        assert sorted(p.name for p in env.parent.iterdir() if "env" in p.name) == ["env"]
+        script = env / ("Scripts/otto.exe" if os.name == "nt" else "bin/otto")
+        ran = subprocess.run(
+            [str(script), "--version"], capture_output=True, text=True, timeout=60, check=False
+        )
+        assert ran.returncode == 0, ran.stdout + ran.stderr
+        assert get_version() in ran.stdout, ran.stdout
 
     def test_a_malformed_otto_is_refused_and_builds_nothing(self, tmp_path):
         home = tmp_path / "home"

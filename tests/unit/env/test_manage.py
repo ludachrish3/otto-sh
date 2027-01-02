@@ -6,6 +6,7 @@ exactly the calls the operation would make to uv.
 """
 
 import dataclasses
+import logging
 import sys
 from pathlib import Path
 from types import SimpleNamespace
@@ -286,6 +287,148 @@ def test_a_forced_env_rebuild_spares_otto_xdir(acquired, monkeypatch, tmp_path):
 
     assert not (real_env / "bin" / "stale").exists()
     assert (run / "x.log").read_text() == "kept\n"
+
+
+def _fail_the_otto_install(exec_seam, failure):
+    """Let ``uv venv`` build the env, then fail the install that follows it (#1030).
+
+    *failure* is ``"exit"`` (the installer exits non-zero, otto's own error) or
+    ``"interrupt"`` (a Ctrl-C mid-install, which is no OttoError at all).
+    """
+    makes_the_env = exec_seam.effect
+
+    def effect(argv):
+        makes_the_env(argv)
+        if argv[1] == "venv":
+            (Path(argv[2]) / "half-made").write_text("from the failed build")
+        elif "otto-sh==0" in argv:
+            if failure == "interrupt":
+                raise KeyboardInterrupt
+            exec_seam.returncode = 1
+
+    exec_seam.effect = effect
+
+
+_FAILURES = [
+    pytest.param("exit", OttoError, id="installer-exits"),
+    pytest.param("interrupt", KeyboardInterrupt, id="interrupted"),
+]
+
+
+@pytest.mark.parametrize(("failure", "raised"), _FAILURES)
+def test_a_failed_forced_create_puts_the_old_env_back(acquired, exec_seam, env, failure, raised):
+    """``--force`` moves the old env aside rather than deleting it, so a build that
+    fails after the new venv exists leaves the old env exactly where it was."""
+    marker = _env_with_marker(env)
+    _fail_the_otto_install(exec_seam, failure)
+
+    with pytest.raises(raised):
+        create_env(force=True)
+
+    assert marker.read_text() == "still here"
+    assert not (env / "half-made").exists()
+    assert sorted(p.name for p in env.parent.iterdir()) == ["env", "proj"]
+
+
+@pytest.mark.parametrize(("failure", "raised"), _FAILURES)
+@pytest.mark.parametrize("operation", [create_env, sync_env], ids=["create", "sync-no-env"])
+def test_a_failed_first_build_leaves_no_env(acquired, exec_seam, env, failure, raised, operation):
+    """With no env before it, a failed build leaves none: never a half-made one."""
+    _fail_the_otto_install(exec_seam, failure)
+
+    with pytest.raises(raised):
+        operation()
+
+    assert not env.exists()
+    assert sorted(p.name for p in env.parent.iterdir()) == ["proj"]
+
+
+def test_a_failed_venv_creation_puts_the_old_env_back(acquired, exec_seam, env):
+    """``uv venv`` itself failing after writing part of the venv is the same failure."""
+    marker = _env_with_marker(env)
+    makes_the_env = exec_seam.effect
+
+    def effect(argv):
+        makes_the_env(argv)
+        exec_seam.returncode = 1
+
+    exec_seam.effect = effect
+
+    with pytest.raises(OttoError, match="creating the venv failed"):
+        create_env(force=True)
+
+    assert marker.read_text() == "still here"
+
+
+def test_a_successful_forced_create_leaves_no_old_env_beside_it(acquired, env):
+    _env_with_marker(env)
+
+    create_env(force=True)
+
+    assert not (env / "marker").exists()
+    assert sorted(p.name for p in env.parent.iterdir()) == ["env", "proj"]
+
+
+def test_an_old_env_left_by_a_killed_run_is_cleared_before_the_next(acquired, env):
+    """A SIGKILL between the move aside and the swap leaves the old env beside the new
+    one; the next ``create --force`` drops it rather than refusing over it."""
+    _env_with_marker(env)
+    leftover = manage._set_aside(env)
+    env.mkdir()
+    (leftover / "stale").write_text("from a killed run")
+
+    create_env(force=True)
+
+    assert sorted(p.name for p in env.parent.iterdir()) == ["env", "proj"]
+
+
+@pytest.mark.parametrize("force", [False, True], ids=["create", "force"])
+@pytest.mark.parametrize("succeeds", [True, False], ids=["succeeds", "fails"])
+def test_a_create_never_touches_a_sibling_it_did_not_make(
+    acquired, exec_seam, env, force, succeeds
+):
+    """A user's own ``.env.previous`` is not otto's aside: it is never deleted, and a
+    failed build never moves it into the env's place."""
+    if force:
+        _env_with_marker(env)
+    theirs = env.with_name(".env.previous")
+    theirs.mkdir()
+    (theirs / "data").write_text("not otto's")
+    if not succeeds:
+        _fail_the_otto_install(exec_seam, "exit")
+
+    if succeeds:
+        create_env(force=force)
+    else:
+        with pytest.raises(OttoError):
+            create_env(force=force)
+
+    assert (theirs / "data").read_text() == "not otto's"
+    assert succeeds or force or not env.exists()
+
+
+def test_a_failed_undo_keeps_the_builds_error_and_names_the_kept_env(
+    acquired, exec_seam, env, monkeypatch, caplog
+):
+    """Removing the half-made env can fail too: the build's error still surfaces, and
+    the log says where the old env was kept rather than losing it silently."""
+    _env_with_marker(env)
+    _fail_the_otto_install(exec_seam, "exit")
+    real_rmtree = manage.shutil.rmtree
+
+    def rmtree(path, *args, **kwargs):
+        if Path(path) == env:
+            raise PermissionError(13, "Permission denied", str(path))
+        real_rmtree(path, *args, **kwargs)
+
+    monkeypatch.setattr(manage.shutil, "rmtree", rmtree)
+
+    with caplog.at_level(logging.ERROR), pytest.raises(OttoError):
+        create_env(force=True)
+
+    (kept,) = manage._stale_asides(env)
+    assert (kept / "env" / "marker").read_text() == "still here"
+    assert str(kept / "env") in caplog.text, caplog.text
 
 
 def _write_project(tmp_path, name, pyproject):
