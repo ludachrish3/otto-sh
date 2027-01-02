@@ -2908,7 +2908,9 @@ class BaseHost(ABC):
                 COMMANDS and nothing else: with ``sudo=True`` the userland
                 resolution below happens above this budget and can add up to
                 ``otto.host.userland._RESOLVE_BUDGET_S`` (30s) to the call on a
-                host that will not answer probes.
+                host that will not answer probes. A command with its own
+                ``timeout`` can outlive it
+                (:ref:`What the stop reaches <exec-stop-reach>`).
             sudo: If ``True``, each command is rewritten through ``_elevate`` before
                 execution, using whichever mechanism this host's userland resolved
                 (``sudo`` or ``su``). Resolving that mechanism is a real cost the
@@ -3297,7 +3299,9 @@ class BaseHost(ABC):
             expects: ``(pattern, response)`` pair(s) for interactive prompts.
             timeout: Seconds before the command is abandoned. Defaults to
                 :data:`DEFAULT_COMMAND_TIMEOUT`; ``float("inf")`` for a
-                deliberately unbounded command.
+                deliberately unbounded command. A command with its own
+                ``timeout`` can outlive it
+                (:ref:`What the stop reaches <exec-stop-reach>`).
             log: Logging disposition for this call.
             sudo: Elevate through the host's resolved mechanism. Families
                 that cannot elevate refuse; containers run as root instead.
