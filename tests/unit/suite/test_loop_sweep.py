@@ -10,7 +10,7 @@ clean shutdown flush a device's coverage data and free a single-client console.
 import pytest
 
 from tests.unit.suite._inner import FAKE_HOSTS as _FAKE
-from tests.unit.suite._inner import run_inner
+from tests.unit.suite._inner import INNER_ARGS, run_inner
 
 pytest_plugins = ["pytester"]
 
@@ -342,3 +342,49 @@ def test_runner_label_names_the_scope_that_owns_the_loop(scope, node, in_class, 
         node=_node(name, tmp_path / rel), cls=TestRouter if in_class else None
     )
     assert runner_label(scope, request) == expected  # type: ignore[arg-type]
+
+
+def test_an_interrupted_tests_own_teardown_runs_before_its_loops_hosts_close(
+    pytester, otto_plugins
+):
+    """An interrupted test's own ``finally`` runs while its loop's hosts are still open (#1893).
+
+    A test that holds a deployment (``deployed()``, ``composed()``) tears it
+    down in its own ``finally``. An interrupt leaves the test's task pending
+    on its loop; were the loop's hosts swept first, that teardown would run
+    on closed sessions and read their EOF as the parent's answer.
+    """
+    from otto.logger import management
+
+    pytester.makepyfile(fakehost=_FAKE)
+    management.apply_library_levels()
+    pytester.makepyfile(
+        test_hung=(
+            "import asyncio, logging\n"
+            "from fakehost import RecordingHost, CLOSED\n"
+            "HOST = RecordingHost('dut1')\n"
+            "def _interrupt():\n"
+            "    raise KeyboardInterrupt\n"
+            "async def test_hung():\n"
+            "    await HOST.run('true')\n"
+            "    asyncio.get_running_loop().call_soon(_interrupt)\n"
+            "    try:\n"
+            "        await asyncio.Event().wait()\n"
+            "    finally:\n"
+            "        closed = list(CLOSED)\n"
+            "        answered = (await HOST.run('echo torn-down')).is_ok\n"
+            "        logging.getLogger('fakehost').info(\n"
+            "            'teardown ran: closed before it %s, answered %s', closed, answered\n"
+            "        )\n"
+        ),
+    )
+    # run_inner's call, but the interrupt is the inner session's to report:
+    # pytester re-raises it into this one unless told not to.
+    result = pytester.runpytest_inprocess(*INNER_ARGS, plugins=otto_plugins, no_reraise_ctrlc=True)
+    assert result.ret == pytest.ExitCode.INTERRUPTED
+    result.stdout.fnmatch_lines(
+        [
+            "*teardown ran: closed before it [[][]], answered True*",
+            "*closed 1 host at end of*: dut1*",
+        ]
+    )

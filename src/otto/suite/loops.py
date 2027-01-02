@@ -7,10 +7,15 @@ runs: afterwards nothing can close them gracefully. :class:`~otto.suite.plugin.O
 names each runner's loop, holds a cleanup boundary on it for the runner's
 scope, and shuts its host registry down just before the runner closes it, and
 otto's per-test work (the ``ensure`` converge and the monitor events) runs on
-the runner of the test's own loop through :func:`runner_for`.
+the runner of the test's own loop through :func:`runner_for`. An async test an
+interrupt stops is unwound on its loop at once (:func:`unwound_on_interrupt`),
+so its own ``finally`` runs before any of those hosts is closed.
 """
 
+import asyncio
+import contextlib
 import re
+from collections.abc import Generator
 from typing import TYPE_CHECKING, Any
 
 import pytest
@@ -100,3 +105,49 @@ def sweep_runner_loop(runner: Any, label: str, boundary: "Boundary") -> None:
     from ..invocation import shut_down
 
     runner.run(shut_down(loop, label=label, deadline=boundary.deadline))
+
+
+@contextlib.contextmanager
+def unwound_on_interrupt(
+    item: pytest.Item, request: pytest.FixtureRequest
+) -> Generator[None, None, None]:
+    """Around an async test's call: on an interrupt, cancel what the test started and let it end.
+
+    A ``KeyboardInterrupt`` (the first SIGINT under
+    :func:`~otto.lifecycle.sync_phase`) stops the loop under the test and
+    leaves the test's task pending on it. pytest then finalizes its fixtures,
+    the loop's host sweep (:func:`sweep_runner_loop`) among them, and only
+    the runner's close cancels that task. The test's own ``finally``, where a
+    ``deployed()`` or ``composed()`` it holds tears its stack down, would then
+    run on hosts already closed, and read their dead sessions as answers
+    (#1893). So here, before the interrupt goes on, every task the call
+    started on the test's loop is cancelled and run to its end, bounded by
+    the run policy's teardown deadline: the test unwinds as a cancelled
+    command does, on live hosts. A task still running at the deadline is left
+    to the runner's close, as before. A sync test has no loop of its own and
+    is left as it is.
+    """
+    from pytest_asyncio import is_async_test
+
+    if not is_async_test(item):
+        yield
+        return
+    runner = runner_for(request)
+    loop = runner.get_loop()
+    before = asyncio.all_tasks(loop)
+    try:
+        yield
+    except KeyboardInterrupt:
+        started = asyncio.all_tasks(loop) - before
+        if started:
+            from ..invocation import current_policy
+
+            runner.run(_cancel_and_join(started, timeout=current_policy().teardown_deadline))
+        raise
+
+
+async def _cancel_and_join(tasks: "set[asyncio.Task[Any]]", *, timeout: float) -> None:
+    """Cancel *tasks* and wait up to *timeout* for them to end; their outcomes are their own."""
+    for task in tasks:
+        task.cancel()
+    await asyncio.wait(tasks, timeout=timeout)
