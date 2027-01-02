@@ -342,9 +342,23 @@ static const struct attribute_group kmodcov_group = {
 
 /* ---- the API ------------------------------------------------------------ */
 
+/* The registration in progress on this thread, or NULL. */
+static struct kmodcov_client *kmodcov_registering_here(void)
+{
+	return kmodcov_registering_task == current ? kmodcov_registering : NULL;
+}
+
+void kmodcov_ctor_failed(int err)
+{
+	struct kmodcov_client *c = kmodcov_registering_here();
+
+	if (c && !c->err)
+		c->err = err;
+}
+
 void kmodcov_ctor_info(struct gcov_info *info)
 {
-	struct kmodcov_client *c = kmodcov_registering_task == current ? kmodcov_registering : NULL;
+	struct kmodcov_client *c = kmodcov_registering_here();
 	struct gcov_info *acc;
 	size_t i;
 	int have, want;

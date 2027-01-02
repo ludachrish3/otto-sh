@@ -410,3 +410,32 @@ def test_a_first_unit_outside_the_module_is_refused_with_no_file_written(bed: Be
     assert len(refusals) == 1, session.log
     assert refusals[0].startswith("kmodcov[err]: otto_kmodcov: "), refusals[0]
     assert "gcov: " not in refusals[0]
+
+
+MOST_ALLOCATIONS = 60
+"""More than one load of unit.c makes with any compiler; a load that still fails here never ends."""
+
+
+def test_a_load_that_loses_any_allocation_fails_and_the_next_one_counts_exactly(bed: Bed):
+    """Each allocation of a load fails in turn, until a load makes fewer than that.
+
+    A load that reports success has every function of every unit: one whose record could not be
+    allocated must not be left out, nor its counters be taken for another function's.
+    """
+    for nth in range(1, MOST_ALLOCATIONS):
+        shutil.rmtree(bed.cov, ignore_errors=True)
+        session = bed.run(
+            f"fail-alloc:{nth}", "load", "held", "fail-alloc:0", "load", "run:10", "unload", "held"
+        )
+        first, *then = session.results["load"]
+        if first == 0:
+            break
+        assert (nth, first, then) == (nth, -errno.ENOMEM, [0])
+        assert (nth, session.results["held"]) == (nth, [0, 0])
+        assert (nth, bed.hits()) == (nth, 10)
+    else:
+        pytest.fail(f"a load still failed with its allocation {MOST_ALLOCATIONS - 1} failing")
+    # The load above made fewer than nth allocations, so none of them failed; the second was
+    # refused as a repeat.
+    assert then == [-errno.EBUSY]
+    assert nth > 5, "the sweep ended before it reached the units' own allocations"

@@ -123,6 +123,12 @@ KMODCOV_LLVM_ABI void llvm_gcda_end_file(void);
 
 static struct gcov_info *current_info;
 
+/* The function the callbacks are describing, or NULL if its record could not be allocated. */
+static struct gcov_fn_info *current_fn;
+
+/* Whether a function of current_info is missing because its record could not be allocated. */
+static bool current_info_incomplete;
+
 /*
  * current_info's window spans the writeout callback's five calls. The
  * registering thread runs constructors under otto_kmodcov's own lock, but a
@@ -140,18 +146,30 @@ static LIST_HEAD(clang_gcov_list);
 KMODCOV_LLVM_ABI void llvm_gcov_init(llvm_gcov_callback writeout, llvm_gcov_callback flush)
 {
 	struct gcov_info *info = KMODCOV_ALLOC(sizeof(*info));
+	bool incomplete;
 
-	if (!info)
+	if (!info) {
+		kmodcov_ctor_failed(-ENOMEM);
 		return;
+	}
 
 	INIT_LIST_HEAD(&info->head);
 	INIT_LIST_HEAD(&info->functions);
 
 	KMODCOV_LOCK(&llvm_gcov_writeout_lock);
 	current_info = info;
+	current_fn = NULL;
+	current_info_incomplete = false;
 	writeout();
+	incomplete = current_info_incomplete;
+	current_fn = NULL;
 	current_info = NULL;
 	KMODCOV_UNLOCK(&llvm_gcov_writeout_lock);
+	if (incomplete) {
+		gcov_info_forget(info);
+		kmodcov_ctor_failed(-ENOMEM);
+		return;
+	}
 	kmodcov_ctor_info(info);
 }
 EXPORT_SYMBOL(llvm_gcov_init);
@@ -168,8 +186,11 @@ KMODCOV_LLVM_ABI void llvm_gcda_emit_function(u32 ident, u32 func_checksum, u32 
 {
 	struct gcov_fn_info *info = KMODCOV_ALLOC(sizeof(*info));
 
-	if (!info)
+	current_fn = info;
+	if (!info) {
+		current_info_incomplete = true;
 		return;
+	}
 
 	INIT_LIST_HEAD(&info->head);
 	info->ident = ident;
@@ -181,11 +202,11 @@ EXPORT_SYMBOL(llvm_gcda_emit_function);
 
 KMODCOV_LLVM_ABI void llvm_gcda_emit_arcs(u32 num_counters, u64 *counters)
 {
-	struct gcov_fn_info *info = list_last_entry(&current_info->functions,
-			struct gcov_fn_info, head);
-
-	info->num_counters = num_counters;
-	info->counters = counters;
+	/* Without a record of their own, these counters are not another function's. */
+	if (!current_fn)
+		return;
+	current_fn->num_counters = num_counters;
+	current_fn->counters = counters;
 }
 EXPORT_SYMBOL(llvm_gcda_emit_arcs);
 

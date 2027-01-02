@@ -8,7 +8,8 @@
  *
  * ops, run in order: load, unload, run:<n> (unit.c's loop, n iterations),
  * dump, reset, fail-read:<errno> (every file read returns -errno from now
- * on; 0 stops it), version:<word> (gcc backends only: the major the gcc
+ * on; 0 stops it), fail-alloc:<n> (the n-th allocation from now on fails,
+ * once; 0 stops it), held (the allocations not freed yet), version:<word> (gcc backends only: the major the gcc
  * backend decodes from a gcov version word), built-by:<word> (gcc backends only:
  * gcov_info_built_by_this_compiler() on a unit whose version word is <word>,
  * printed as "<op> <answer> <have> <want>"). Each other op prints one line to
@@ -25,6 +26,13 @@
 struct task_struct kshim_task;
 int kshim_read_error;
 bool kshim_within_module_result = true;
+long kshim_held;
+static long kshim_fail_in; /* allocations until the one that fails; 0 for none */
+
+bool kshim_alloc_fails(void)
+{
+	return kshim_fail_in && !--kshim_fail_in;
+}
 
 void kshim_log(const char *level, const char *fmt, ...)
 {
@@ -42,11 +50,13 @@ char *kasprintf(int gfp, const char *fmt, ...)
 	char *s = NULL;
 
 	(void)gfp;
+	if (kshim_alloc_fails())
+		return NULL;
 	va_start(ap, fmt);
 	if (vasprintf(&s, fmt, ap) < 0)
 		s = NULL;
 	va_end(ap);
-	return s;
+	return kshim_hold(s);
 }
 
 struct file *filp_open(const char *path, int flags, int mode)
@@ -166,6 +176,11 @@ int main(int argc, char **argv)
 		} else if (!strncmp(op, "fail-read:", 10)) {
 			kshim_read_error = -atoi(op + 10);
 			r = 0;
+		} else if (!strncmp(op, "fail-alloc:", 11)) {
+			kshim_fail_in = atol(op + 11);
+			r = 0;
+		} else if (!strcmp(op, "held")) {
+			r = kshim_held;
 #ifndef __clang__
 		} else if (!strncmp(op, "version:", 8)) {
 			r = gcov_version_major(strtoul(op + 8, NULL, 0));

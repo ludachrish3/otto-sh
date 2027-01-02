@@ -103,6 +103,13 @@ extern int gcov_events_enabled;
 void kmodcov_ctor_info(struct gcov_info *info);
 
 /*
+ * Fail the registration in progress with ERR, for a unit the backend could not
+ * describe. Called where kmodcov_ctor_info() would be, and like it does nothing
+ * outside the registering thread's own registration. The first error stays.
+ */
+void kmodcov_ctor_failed(int err);
+
+/*
  * The gcc major a gcov version word names, or -1 for an encoding this
  * library does not know.
  */

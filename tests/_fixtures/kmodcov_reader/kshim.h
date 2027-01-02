@@ -64,22 +64,40 @@ void kshim_log(const char *level, const char *fmt, ...) __attribute__((format(pr
 /* ---- allocation ---------------------------------------------------------- */
 
 #define GFP_KERNEL 0
-static inline void *kzalloc(size_t size, int gfp) { (void)gfp; return calloc(1, size ? size : 1); }
-static inline void *kcalloc(size_t n, size_t size, int gfp) { (void)gfp; return calloc(n ? n : 1, size ? size : 1); }
-static inline char *kstrdup(const char *s, int gfp) { (void)gfp; return s ? strdup(s) : NULL; }
+/* Whether this allocation is the one the harness was told to fail; kshim_held counts the unfreed. */
+bool kshim_alloc_fails(void);
+extern long kshim_held;
+static inline void *kshim_hold(void *p) { kshim_held += p != NULL; return p; }
+static inline void *kzalloc(size_t size, int gfp)
+{
+	(void)gfp;
+	return kshim_alloc_fails() ? NULL : kshim_hold(calloc(1, size ? size : 1));
+}
+static inline void *kcalloc(size_t n, size_t size, int gfp)
+{
+	(void)gfp;
+	return kshim_alloc_fails() ? NULL : kshim_hold(calloc(n ? n : 1, size ? size : 1));
+}
+static inline void *kvmalloc(size_t size, int gfp)
+{
+	(void)gfp;
+	return kshim_alloc_fails() ? NULL : kshim_hold(malloc(size ? size : 1));
+}
 static inline void *kmemdup(const void *p, size_t size, int gfp)
 {
-	void *d = malloc(size ? size : 1);
+	void *d = kvmalloc(size, gfp);
 
-	(void)gfp;
 	if (d)
 		memcpy(d, p, size);
 	return d;
 }
+static inline char *kstrdup(const char *s, int gfp)
+{
+	return s ? kmemdup(s, strlen(s) + 1, gfp) : NULL;
+}
 char *kasprintf(int gfp, const char *fmt, ...) __attribute__((format(printf, 2, 3)));
-static inline void kfree(const void *p) { free((void *)p); }
-static inline void *kvmalloc(size_t size, int gfp) { (void)gfp; return malloc(size ? size : 1); }
-static inline void kvfree(const void *p) { free((void *)p); }
+static inline void kfree(const void *p) { kshim_held -= p != NULL; free((void *)p); }
+static inline void kvfree(const void *p) { kfree(p); }
 
 /* ---- lists: the subset the library and the clang backend use ------------ */
 
