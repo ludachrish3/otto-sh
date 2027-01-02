@@ -42,7 +42,13 @@ from ..transfer.nc_scripts import (
 )
 from ..transfer.registry import TRANSFER_BACKENDS, connection_protocol
 from ..transfer.sftp import open_sftp_or_attribute, sftp_subsystem_refused
-from ..userland import APPLET_PRESENT, VerdictState, applet_capability, elevation_unusable
+from ..userland import (
+    APPLET_PRESENT,
+    VerdictState,
+    applet_capability,
+    elevation_unusable,
+    whole_seconds,
+)
 from .dial import DialOutcome, dial_direct, dial_via_hop
 from .inventory import Inventory, Listener, run_inventory
 from .login import (
@@ -1984,9 +1990,10 @@ async def _survey_embedded(host: "RemoteHost", *, extra_ports: list[int]) -> Sur
         )
         if p != console_port
     ]
+    # A hop runs the dials one after the other, each under a limit of whole seconds.
     swept = await _bounded(
         deadline,
-        SWEEP_DIAL_TIMEOUT_S * len(ports) + 2.0,
+        whole_seconds(SWEEP_DIAL_TIMEOUT_S) * len(ports) + 2.0,
         sweep_ports(
             ports,
             dial_for(host, timeout=SWEEP_DIAL_TIMEOUT_S),

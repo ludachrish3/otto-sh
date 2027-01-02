@@ -177,11 +177,15 @@ and the inventory then runs there **unwrapped**: no per-command `sudo` or
 
 A host with no shell has no in-session inventory, so the survey dials a
 bounded set of TCP ports from the hop: the family defaults, a short list of
-common alternates, and ssh's 22 and 2222. Never a range by default; the
-sweep itself runs two dials at a time, half a second each, to spare an RTOS
-target's small socket pool. The declared console port is not among them
-— its verdict is the host's own console connection — and neither is snmp,
-whose check is the controller-issued GET described above.
+common alternates, and ssh's 22 and 2222. Never a range by default, and
+at most two dials at a time, to spare an RTOS target's small socket pool.
+A hop runs them one after the other. A port that greets or refuses takes
+only as long as its answer; one that stays silent takes half a second, or
+a whole second from a hop, where one that sends only a few bytes does too.
+The whole survey has 90 seconds: a large range of silent ports can use them
+up, and the sweep then reports none of its ports. The declared console port
+is not among them — its verdict is the host's own console connection — and
+neither is snmp, whose check is the controller-issued GET described above.
 
 `--scan-ports 2000-2010,8080` adds ports or ranges to that sweep. It is not
 embedded-only: a unix host accepts it too, adding those ports to its

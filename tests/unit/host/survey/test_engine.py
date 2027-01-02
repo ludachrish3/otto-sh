@@ -3,7 +3,9 @@
 import asyncio
 import gc
 import json
+import re
 import warnings
+from types import SimpleNamespace
 
 import pytest
 
@@ -1172,6 +1174,40 @@ async def test_an_embedded_console_transfer_row_stays_supported(monkeypatch):
     assert "console" in s.supported
     pin = menu_pin(host.valid_terms, host.valid_transfers, s)
     assert not any(line.startswith('"valid_transfers"') for line in pin)
+
+
+@pytest.mark.asyncio
+async def test_the_sweep_has_time_for_every_port_to_use_its_whole_limit_on_the_hop(monkeypatch):
+    """The hop runs one dial at a time; a sweep over its time limit loses every row."""
+    typed: list[str] = []
+    grants: list[float] = []
+    bounded = engine._bounded
+
+    async def hop_run(_hop, _timeout, cmd):
+        typed.append(cmd)
+        return CommandResult(status=Status.Success, output="OTTO_RC=124\n", command=cmd)
+
+    async def grant(deadline, timeout, coro):
+        if coro.__name__ == "sweep_ports":
+            grants.append(timeout)
+        return await bounded(deadline, timeout, coro)
+
+    async def telnet_ok():
+        return object()
+
+    monkeypatch.setattr(engine, "_hop_run", hop_run)
+    monkeypatch.setattr(engine, "_bounded", grant)
+    measured = _Userland()
+    measured.timeout_style, measured.command_frame = "coreutils", "bash"
+    hop = SimpleNamespace(userland=lambda: measured)
+    monkeypatch.setattr(EmbeddedHost, "hop_host", lambda self: hop)
+    host = _embedded(hop="test4", telnet_options=TelnetOptions(port=2325))
+    monkeypatch.setattr(type(host.connections), "telnet", lambda self: telnet_ok())
+    await engine.run_survey(host, scan_ports=None)
+    limits = [re.search(r" (\d+) bash -c ", cmd) for cmd in typed]
+    assert len(typed) == 5
+    assert all(limits), typed
+    assert grants[0] > sum(int(limit[1]) for limit in limits if limit)
 
 
 @pytest.mark.asyncio
