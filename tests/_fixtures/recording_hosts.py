@@ -16,7 +16,7 @@ from otto.host.binary_loader import LlextHexLoader
 from otto.host.command_frame import ExecInput
 from otto.host.element import Element
 from otto.host.file_ops import PosixFileOps
-from otto.host.host import BaseHost, Expect, is_dry_run, refuse_declined_elevation
+from otto.host.host import BaseHost, Expect, _LineTurn, is_dry_run, refuse_declined_elevation
 from otto.host.lab_info import LabInfo
 from otto.host.login_proxy import Cred
 from otto.host.toolchain import Toolchain
@@ -59,6 +59,7 @@ class RecordingHost(BaseHost):
         self.power_control = None
         self.toolchain = Toolchain()
         self.debug_log_globs: list[str] = []
+        self._line_lock = _LineTurn()
         # Recorders.
         self.exec_calls: list[str] = []
         self.put_calls: list[tuple] = []

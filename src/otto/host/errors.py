@@ -811,7 +811,8 @@ async def root_run(
     matching. A caller whose command is a compound script (a ``;`` list, a
     pipe, a redirection) makes it one word itself first
     (:func:`otto.check.fingerprint.one_command`). Elevated exactly when the
-    session user is not root (:func:`~otto.host.identity.is_root`). It is
+    session user is not root (:func:`~otto.host.identity.is_root`) as the
+    command's turn on the session begins. It is
     sent through :func:`~otto.host.host.run_own`, so no alias of the user's
     reaches it: the session's own-command wrapper sits outside the elevation,
     which still receives *cmd* as given. The output is the command's alone: what
@@ -825,20 +826,18 @@ async def root_run(
     Raises:
         HostUnreachableError: the transport raised. (Or *unreachable*, if given.)
     """
-    from .host import run_own  # function-local: otto.host.host imports this module
+    from .host import run_own, run_turn  # function-local: otto.host.host imports this module
 
-    elevate = not is_root(host.current_user)
-    results = await _reached(
-        host,
-        cmd if named is None else named,
-        run_own(host, cmd, sudo=elevate, timeout=timeout, log=log),
-        unreachable,
-    )
-    result = results[0]
-    without_prompt = getattr(host, "_without_elevation_prompt", None)
-    if not elevate or without_prompt is None or result.status is Status.NotRun:
-        return result
-    return replace(result, output=without_prompt(result.output))
+    async def elevated_in_turn() -> CommandResult:
+        async with run_turn(host):
+            elevate = not is_root(host.current_user)
+            result = (await run_own(host, cmd, sudo=elevate, timeout=timeout, log=log))[0]
+        without_prompt = getattr(host, "_without_elevation_prompt", None)
+        if not elevate or without_prompt is None or result.status is Status.NotRun:
+            return result
+        return replace(result, output=without_prompt(result.output))
+
+    return await _reached(host, cmd if named is None else named, elevated_in_turn(), unreachable)
 
 
 async def root_run_or_unreachable(

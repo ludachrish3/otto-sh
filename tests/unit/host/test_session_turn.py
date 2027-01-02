@@ -12,15 +12,21 @@ caller gets back says when its command ran.
 
 import asyncio
 import re
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Awaitable, Callable
+from contextlib import asynccontextmanager
+from functools import partial
 
 import pytest
 import pytest_asyncio
 
 from otto import AppShell
 from otto.host.app_shell import AppShellExitedError
+from otto.host.errors import root_run
 from otto.host.local_host import LocalHost
+from otto.host.product import root_work_results
 from otto.host.session_setup import SESSION_SETUPS, SessionSetup, register_session_setup
+from otto.utils import wait_for_async
+from tests._fixtures.elevation_shell import ElevationSession, ElevationShell, attach
 from tests.unit.host.conftest import InFlight, recording_as_user
 
 pytestmark = [pytest.mark.timeout(60)]
@@ -146,6 +152,46 @@ async def test_a_run_as_another_user_on_ssh_holds_the_turn_across_the_switch(
     monkeypatch.setattr(unix_host_ssh._live_session_mgr(), "run_cmd", probe.run_cmd)
     await asyncio.gather(unix_host_ssh.run("a", user="alice"), unix_host_ssh.run("b"))
     assert seq == ["switch:alice", "cmd:a", "switch:back", "cmd:b"]
+
+
+@pytest.mark.parametrize(
+    "as_root", [partial(root_run, timeout=5.0), root_work_results], ids=["root_run", "root_work"]
+)
+@pytest.mark.asyncio
+async def test_a_root_command_is_elevated_for_the_user_its_own_turn_finds(
+    as_root: "Callable[..., Awaitable[object]]", unix_host_ssh, monkeypatch
+) -> None:
+    """Asked for while another task is root on the session, it runs once that task has left."""
+    host = unix_host_ssh
+    session = attach(host, ElevationSession(ElevationShell(user="user")))
+
+    @asynccontextmanager
+    async def as_user(*, user: str) -> AsyncIterator[None]:
+        session.current_user = user
+        try:
+            yield
+        finally:
+            session.current_user = "user"
+
+    probe = InFlight(hold=True)
+    monkeypatch.setattr(host, "as_user", as_user)
+    monkeypatch.setattr(host, "_userland", lambda: None)
+    monkeypatch.setattr(host._live_session_mgr(), "run_cmd", probe.run_cmd)
+    other = asyncio.ensure_future(host.run("id", user="root"))
+    await probe.started.wait()
+    assert host.current_user == "root", "the premise: the other task is root now"
+    ours = asyncio.ensure_future(as_root(host, "tc qdisc show"))
+    await wait_for_async(
+        lambda: bool(host._line_lock._lock._waiters),
+        timeout=10,
+        interval=0.01,
+        on_timeout="the root command never waited for its turn",
+    )
+    probe.release()
+    await asyncio.gather(other, ours)
+    first, second = probe.seq
+    assert first == "cmd:id"
+    assert re.fullmatch(r"cmd:SUDO_PROMPT='[^']+' sudo -S tc qdisc show", second)
 
 
 @pytest.fixture

@@ -4275,7 +4275,9 @@ class BaseHost(ABC):
         the switch back, and an ``exec`` on a shared line holds one across
         its sudo probe and its command. One lock order: it is taken before
         the session manager's open locks, the userland's lock and the
-        connection manager's console lock, never inside any of them.
+        connection manager's console lock, never inside any of them. Root
+        work calls the host's ``run`` with the turn held (:func:`run_turn`), so
+        an override of ``run`` takes no lock of its own around the call it extends.
         """
         self._claim_loop()
         return self._line_lock.held()
@@ -6133,6 +6135,18 @@ async def run_own(
     only the keywords the caller passed are forwarded.
     """
     return await _own_call(host, "run", cmds, options)
+
+
+def run_turn(host: object) -> "AbstractAsyncContextManager[None]":
+    """Hold the turn a ``run`` on *host* types in, for a caller that first reads who the session is.
+
+    Another task may switch the session's user until the turn is ours, so what depends on that
+    user (whether a root command needs ``sudo``) is read inside it. The ``run`` in the block
+    enters the same turn. Nothing for a stand-in, which carries no turn of otto's.
+    """
+    if not isinstance(host, BaseHost):
+        return nullcontext()
+    return host._host_entry("run", default_session=True)  # noqa: SLF001 — run's own entry
 
 
 def own_exec_needs_shell(host: object) -> bool:
