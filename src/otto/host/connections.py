@@ -822,6 +822,7 @@ class ConnectionManager:
         self._close_lock = asyncio.Lock()
         self._telnet_conn: TelnetClient | None = None
         self._console_conn: "ConsoleClient | None" = None
+        self._unanswered = False
 
         # Per-user connections (spec 2026-09-01 §3): ``ssh_as``/``sftp_as``
         # authenticate the transport AS a given login, keyed by that login,
@@ -1499,8 +1500,17 @@ class ConnectionManager:
             options=self._telnet_options if options is None else options,
             connect_port=target.port,
             forwarded=target.forwarded,
+            answers_held=lambda: self._unanswered,
             release_quiet=self._release_quiet,
         )
+
+    def _leave_output_unanswered(self) -> None:
+        """Answer no output on any stream, open or new, until :meth:`close` has closed them all.
+
+        A wrong ``accepts_iac_nop`` changes what otto types, also what a close types,
+        so a survey measures and closes without it.
+        """
+        self._unanswered = True
 
     async def telnet(self) -> TelnetClient:
         """Return the live TelnetClient, opening it if needed.
@@ -1632,6 +1642,7 @@ class ConnectionManager:
             host=target.host,
             port=target.port,
             forwarded=target.forwarded,
+            answers_held=lambda: self._unanswered,
             user=user,
             password=password,
             options=opts,
@@ -1841,6 +1852,7 @@ class ConnectionManager:
                 await self._close_all()
         finally:
             self._closes_under_way -= 1
+            self._unanswered = False
 
     async def _close_all(self) -> None:
         """Run one :meth:`close`: take the inventory, then release each connection in turn."""

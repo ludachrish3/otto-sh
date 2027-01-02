@@ -179,3 +179,5 @@ async def test_zephyr_37_dead_ports_read_timeout_never_closed(hop_on_this_loop, 
     assert not any("closed" in o for o in s.other_listeners), s.other_listeners
     dial = await _sweep_dial(host1, _DEAD_PORT)
     assert dial.state == "timeout", dial
+    # No session of an embedded host is opened, so nothing was asked of its shell.
+    assert s.noop is None, s.noop

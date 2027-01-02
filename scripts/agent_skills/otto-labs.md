@@ -111,7 +111,7 @@ lab to match, or widen `lab_patterns` in `[project]` (regexes, whole-name match)
 
 ### 5. Probe and pin
 
-<!-- skill:derived docs/configuration/lab/probing-hosts.md#the-step sha=cc4f2fa83a5c -->
+<!-- skill:derived docs/configuration/lab/probing-hosts.md#the-step sha=018d29f83dff -->
 Once the host answers, `otto --lab bench host devbox probe` prints each capability
 it measured, then a pin to paste: JSON members such as `"command_frame": "bash"` and
 `"userland_options": {...}`. Paste them into that host's entry in the lab file, then

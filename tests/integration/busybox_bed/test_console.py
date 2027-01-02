@@ -22,6 +22,8 @@ from tests.integration.busybox_bed.conftest import _build_guest, _require_guest
 pytestmark = [pytest.mark.asyncio, pytest.mark.timeout(180)]
 
 _NE = "bb1350"
+HOP_ID = "test1"
+"""The hop ``hop_on_this_loop`` (tests/integration/conftest.py) rebuilds per test and closes."""
 _OPTS = host_data(_NE)["console_options"]
 
 
@@ -63,6 +65,25 @@ async def test_bb1350_console_login_and_run():
         assert res.output == host_data(_NE)["creds"][0]["login"]
     finally:
         await host.close()
+
+
+@pytest.mark.timeout(240)
+@pytest.mark.parametrize("declared", [False, True], ids=["off", "wrongly-on"])
+async def test_probe_sees_that_qemu_takes_more_than_the_command(hop_on_this_loop, declared: bool):
+    """QEMU takes the character after telnet's no-operation command too, so the word is changed.
+
+    With the setting on, otto's answers to output would eat what it types. The
+    whole probe goes without them, and so does the close: its logout arrives
+    whole, as the fixture sees at the line's login prompt.
+    """
+    options = {**_OPTS, "accepts_iac_nop": declared}
+    host, _version = _build_guest(_NE, term="console", console_options=options)
+    try:
+        said = [str(line) for line in (await host.probe()).value]
+    finally:
+        await host.close()
+    [line] = [line for line in said if line.startswith("console_options.accepts_iac_nop: on port")]
+    assert f"was changed; the setting is {'on' if declared else 'off'}" in line
 
 
 async def test_bb1350_console_rm_removes_with_an_alias():

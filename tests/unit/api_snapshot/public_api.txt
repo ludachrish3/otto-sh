@@ -923,6 +923,7 @@ member	otto.host.command_frame:BashFrame.END_CODE_GROUP	attribute
 member	otto.host.command_frame:BashFrame.END_FLAG_GROUP	attribute
 member	otto.host.command_frame:BashFrame.clean_output	method	sync	PK:text:-
 member	otto.host.command_frame:BashFrame.command_over	method	sync	KO:m:-
+member	otto.host.command_frame:BashFrame.compare_line	method	sync	KO:want:- KO:ready:-
 member	otto.host.command_frame:BashFrame.end_pattern	method	sync	PK:m:-
 member	otto.host.command_frame:BashFrame.errexit_restore	method	sync	-
 member	otto.host.command_frame:BashFrame.exact_output	attribute
@@ -971,6 +972,7 @@ mro	otto.host.command_frame:CommandFrame	-
 call	otto.host.command_frame:CommandFrame	sync	-
 member	otto.host.command_frame:CommandFrame.clean_output	method	sync	PK:text:-
 member	otto.host.command_frame:CommandFrame.command_over	method	sync	KO:m:-
+member	otto.host.command_frame:CommandFrame.compare_line	method	sync	KO:want:- KO:ready:-
 member	otto.host.command_frame:CommandFrame.end_pattern	method	sync	PK:m:-
 member	otto.host.command_frame:CommandFrame.exact_output	attribute
 member	otto.host.command_frame:CommandFrame.exec_baseline_present	method	sync	PK:buffer:- KO:m:-
@@ -1035,6 +1037,7 @@ mro	otto.host.command_frame:RawFrame	{otto.host.command_frame:CommandFrame,otto.
 call	otto.host.command_frame:RawFrame	sync	-
 member	otto.host.command_frame:RawFrame.clean_output	method	sync	PK:text:-
 member	otto.host.command_frame:RawFrame.command_over	method	sync	KO:m:-
+member	otto.host.command_frame:RawFrame.compare_line	method	sync	KO:want:- KO:ready:-
 member	otto.host.command_frame:RawFrame.end_pattern	method	sync	PK:m:-
 member	otto.host.command_frame:RawFrame.exact_output	attribute
 member	otto.host.command_frame:RawFrame.exec_baseline_present	method	sync	PK:buffer:- KO:m:-
@@ -1106,6 +1109,7 @@ mro	otto.host.command_frame:ZephyrFrame	{otto.host.command_frame:CommandFrame,ot
 call	otto.host.command_frame:ZephyrFrame	sync	-
 member	otto.host.command_frame:ZephyrFrame.clean_output	method	sync	PK:text:-
 member	otto.host.command_frame:ZephyrFrame.command_over	method	sync	KO:m:-
+member	otto.host.command_frame:ZephyrFrame.compare_line	method	sync	KO:want:- KO:ready:-
 member	otto.host.command_frame:ZephyrFrame.end_pattern	method	sync	PK:m:-
 member	otto.host.command_frame:ZephyrFrame.exact_output	attribute
 member	otto.host.command_frame:ZephyrFrame.exec_baseline_present	method	sync	PK:buffer:- KO:m:-
@@ -1901,6 +1905,7 @@ member	otto.host:BashFrame.END_CODE_GROUP	attribute
 member	otto.host:BashFrame.END_FLAG_GROUP	attribute
 member	otto.host:BashFrame.clean_output	method	sync	PK:text:-
 member	otto.host:BashFrame.command_over	method	sync	KO:m:-
+member	otto.host:BashFrame.compare_line	method	sync	KO:want:- KO:ready:-
 member	otto.host:BashFrame.end_pattern	method	sync	PK:m:-
 member	otto.host:BashFrame.errexit_restore	method	sync	-
 member	otto.host:BashFrame.exact_output	attribute
@@ -1949,6 +1954,7 @@ mro	otto.host:CommandFrame	-
 call	otto.host:CommandFrame	sync	-
 member	otto.host:CommandFrame.clean_output	method	sync	PK:text:-
 member	otto.host:CommandFrame.command_over	method	sync	KO:m:-
+member	otto.host:CommandFrame.compare_line	method	sync	KO:want:- KO:ready:-
 member	otto.host:CommandFrame.end_pattern	method	sync	PK:m:-
 member	otto.host:CommandFrame.exact_output	attribute
 member	otto.host:CommandFrame.exec_baseline_present	method	sync	PK:buffer:- KO:m:-
@@ -3208,6 +3214,7 @@ mro	otto.host:RawFrame	{otto.host.command_frame:CommandFrame,otto.host:CommandFr
 call	otto.host:RawFrame	sync	-
 member	otto.host:RawFrame.clean_output	method	sync	PK:text:-
 member	otto.host:RawFrame.command_over	method	sync	KO:m:-
+member	otto.host:RawFrame.compare_line	method	sync	KO:want:- KO:ready:-
 member	otto.host:RawFrame.end_pattern	method	sync	PK:m:-
 member	otto.host:RawFrame.exact_output	attribute
 member	otto.host:RawFrame.exec_baseline_present	method	sync	PK:buffer:- KO:m:-
@@ -3990,6 +3997,7 @@ mro	otto.host:ZephyrFrame	{otto.host.command_frame:CommandFrame,otto.host:Comman
 call	otto.host:ZephyrFrame	sync	-
 member	otto.host:ZephyrFrame.clean_output	method	sync	PK:text:-
 member	otto.host:ZephyrFrame.command_over	method	sync	KO:m:-
+member	otto.host:ZephyrFrame.compare_line	method	sync	KO:want:- KO:ready:-
 member	otto.host:ZephyrFrame.end_pattern	method	sync	PK:m:-
 member	otto.host:ZephyrFrame.exact_output	attribute
 member	otto.host:ZephyrFrame.exec_baseline_present	method	sync	PK:buffer:- KO:m:-

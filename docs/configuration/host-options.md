@@ -366,6 +366,32 @@ answers output with the telnet *no-operation* command (`IAC NOP`, two bytes that
 a telnet server is meant to throw away). Without a hop there is nothing to set:
 otto asks its own kernel, and sends nothing extra.
 
+**Let `probe` find out first.** Run it once for each connection that you use,
+so once with each `--term`:
+
+```bash
+otto --lab <lab> host --term telnet <id> probe
+otto --lab <lab> host --term console <id> probe
+```
+
+Each run tests the connection it uses, when that goes through a hop: otto types
+a word with the command inside it, and the shell at the far end says whether it
+read the plain word. If it did, `probe` prints the setting to paste, or that the
+setting is on already. Embedded hosts such as Zephyr are not tested, and the
+table below decides.
+
+The setting to paste names the server that was tested: its `port`, and for a
+console `server` and `dial` too. So it is never turned on for another server,
+also where the port came from an OS profile, a host class or your code. When a
+product's `[host_preferences]` set the option or the port, they win over the lab
+entry, so `probe` says to change it there instead. Turn it on there
+only for hosts that were tested.
+
+What `probe` saw is no proof. The terminal behind the server can drop the two
+bytes, and a server can misread them when the network cuts between them or when
+they arrive alone. So look your server up in the table too, and turn the setting
+off again if commands arrive damaged.
+
 **What decides is the program that answers telnet at the far end of the
 connection**, not whether the line is a serial or a network one. A host can have
 two such programs: its own telnet server on the network, and a console server
@@ -401,8 +427,8 @@ one.
 This is what the source of that version says, not a guarantee, and it says
 nothing about the versions between or about a changed build. Commands through a
 hop were also run with the setting on against BusyBox 1.36.1. For any other
-program, try it on a device you can spare: run a few hundred commands with known
-output and compare.
+program, run `probe`, then try the setting on a device you can spare: run a few
+hundred commands with known output and compare.
 
 The exception: BusyBox's own source notes that its `telnetd` cannot process a
 command that wraps around the end of its input buffer. That needs input that
@@ -414,6 +440,8 @@ a program that prints something for every one of them cannot keep an exchange
 going forever. Output that comes while otto has other bytes to send needs no
 answer and does not count.
 
+From the start of `probe` until the host is closed, otto answers no output, so it
+works also where the setting is wrong, and runs without the speed-up.
 The setting is about the server at the port you declare. When
 [`otto host <id> probe`](../cli/host/capabilities/protocols.md) finds telnet on
 another port, it does not use the setting there, and the fragment it prints for

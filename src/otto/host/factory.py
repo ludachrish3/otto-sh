@@ -355,7 +355,12 @@ def _pipeline(
         profile=profile,
         host_id=host_id,
         preferences=flat,
-        lab_entry=LabEntry(entry=host_data, spec=lab_spec, option_preferences=option_defaults),
+        lab_entry=LabEntry(
+            entry=host_data,
+            spec=lab_spec,
+            option_preferences=option_defaults,
+            preferred_spec=spec,
+        ),
     )
     return HostSpecInContext(spec=spec, context=context)
 

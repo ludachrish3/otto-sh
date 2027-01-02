@@ -16,9 +16,15 @@ from rich.table import Table
 from rich.text import Text
 
 from ..transfer.nc_scripts import LADDER_OPTION, LISTENER_OPTION, PORT_OPTION
-from ..userland import Contradiction, pin_member, pin_table, pinned_value
+from ..userland import Contradiction, pin_member, pin_table, pinned_value, withheld_lines
 from .engine import dialling_terms, port_table
-from .login import OF_THE_DECLARED_PORT, kept_on_by_a_preference, on_at_the_declared_port
+from .login import (
+    NOOP_OPTION,
+    OF_THE_DECLARED_PORT,
+    kept_on_by_a_preference,
+    on_at_the_declared_port,
+    turned_in_the_product,
+)
 
 if TYPE_CHECKING:
     from ..host import BaseHost
@@ -388,7 +394,8 @@ def menu_pin(
     host's :func:`~otto.host.lab_record.host_record`) has for its table
     (:func:`~otto.host.userland.pin_table`). What *written* or *host*
     has on for the declared port only is written as off beside a moved port
-    (:func:`_off_at_a_moved_port`).
+    (:func:`_off_at_a_moved_port`), and so is a measured one that is wrong
+    (``NoopCheck.pin``).
     """
     written = written or {}
     declared = {"valid_terms": host_terms, "valid_transfers": host_transfers}
@@ -404,6 +411,8 @@ def menu_pin(
     strategies = _measured_nc_strategies(survey)
     if strategies:
         changes.setdefault("nc", {}).update(strategies)
+    if survey.noop is not None and survey.noop.pin:
+        changes.setdefault(survey.noop.term, {}).update(survey.noop.pin)
     for proto in sorted(changes):
         key = port_table(proto)
         lines.append(pin_member(key, pin_table(written.get(key), changes[proto])))
@@ -540,12 +549,9 @@ def survey_pin_notes(host: "BaseHost", survey: "Survey") -> list[str]:
     would not keep the value off for the server at the new port.
     """
     return [
-        f"{key}: a product's [host_preferences] has {name} on for this host and wins over the "
-        f"false above; turn it off in that product's .otto/settings.toml too before you use "
-        f"port {port}"
-        for proto, port in sorted(survey.working_ports.items())
-        for key in [port_table(proto)]
-        for name in kept_on_by_a_preference(host, key)
+        f"{key}: {turned_in_the_product(host, key, on=False)}"
+        for key in map(port_table, sorted(survey.working_ports))
+        if kept_on_by_a_preference(host, key)
     ]
 
 
@@ -582,7 +588,8 @@ def survey_contradictions(host: "BaseHost", survey: "Survey") -> list[Contradict
       ``working_ports`` the pin moves it to; a default port the entry merely
       inherits is never a contradiction;
     - each declared netcat strategy that failed when run on its own, with the
-      strategy the ladder measured in its place (``None`` when none).
+      strategy the ladder measured in its place (``None`` when none);
+    - an ``accepts_iac_nop`` the entry writes as on where a word was changed.
 
     A protocol working but undeclared is drift, never a contradiction.
     """
@@ -612,7 +619,41 @@ def survey_contradictions(host: "BaseHost", survey: "Survey") -> list[Contradict
             found.append(
                 Contradiction(f"nc_options.{v.option}", v.declared, measured, detail=v.note)
             )
+    if (noop := survey.noop) and noop.by_the_entry and noop.answer.intact is False:
+        found.append(Contradiction(f"{port_table(noop.term)}.{NOOP_OPTION}", True, False))
     return found
+
+
+def noop_lines(host: "BaseHost", survey: "Survey") -> "list[str | Text]":
+    """Say what was read on this run's connection, and what to change where that is not what is set.
+
+    A setting to paste is a line of its own, as plain ``str``, so the terminal
+    never wraps it. It stands apart from the pin: it was seen, not proved.
+    """
+    if (noop := survey.noop) is None:
+        return []
+    key, intact = port_table(noop.term), noop.answer.intact
+    if intact is None:
+        return [Text(f"{key}.{NOOP_OPTION}: not measured: {noop.answer.reason}")]
+    said = (
+        f"{key}.{NOOP_OPTION}: on port {noop.server['port']} a word with telnet's no-operation "
+        f"command in it {'arrived intact' if intact else 'was changed'}; "
+        f"the setting is {'on' if noop.on else 'off'}"
+    )
+    if intact == noop.on:
+        return [Text(said)]
+    if noop.pin:
+        return [Text(f"{said}. Turn it off: the pin below does")]
+    if noop.by_a_product:
+        return [Text(f"{said}; {turned_in_the_product(host, key, on=intact)}")]
+    member = pin_member(key, pin_table(survey.record.get(key), {**noop.server, NOOP_OPTION: True}))
+    entry = getattr(getattr(host, "lab_entry", None), "entry", {})
+    return [
+        Text(f"{said}. For faster commands, paste this into the host's lab entry:"),
+        member,
+        Text("Seen, not proved: turn it off again if commands arrive damaged."),
+        *(Text(line) for line in withheld_lines(entry, survey.record, [member])),
+    ]
 
 
 def survey_report(host: "BaseHost", survey: "Survey") -> "list[str | Table | Text]":
@@ -626,6 +667,7 @@ def survey_report(host: "BaseHost", survey: "Survey") -> "list[str | Table | Tex
         *footnote_lines(survey),
         *nc_strategy_lines(survey),
         *terminal_mapping_lines(survey),
+        *noop_lines(host, survey),
         *own_command_lines(survey),
     ]
     terms, transfers = _menus(host)

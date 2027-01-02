@@ -98,6 +98,11 @@ class _OpenRecord:
     sock: Any = None
 
 
+def _never_held() -> bool:
+    """Say that answers are not held: the default of every ``answers_held``."""
+    return False
+
+
 def _owned_factory(
     factory: Any,
     *,
@@ -107,6 +112,7 @@ def _owned_factory(
     window_size: bool = True,
     forwarded: bool = False,
     accepts_iac_nop: bool = False,
+    answers_held: Callable[[], bool] = _never_held,
 ) -> Any:
     """Wrap a telnetlib3 protocol factory so the opener can always release what it builds.
 
@@ -121,7 +127,7 @@ def _owned_factory(
     On a *forwarded* connection the acknowledgement the far end waits for is the
     hop's, which that does not reach. So there output is also answered with
     bytes that carry it (:class:`OutputAnswers`), if the far end discards them
-    (*accepts_iac_nop*).
+    (*accepts_iac_nop*), and not while *answers_held* says so.
 
     With *on_answer*, the protocol's first ``data_received`` calls it before
     handing the bytes on, then puts the protocol's own method back, so only
@@ -148,7 +154,7 @@ def _owned_factory(
                 if not window_size:
                     _decline_window_size(protocol.writer)
                 if forwarded and accepts_iac_nop:
-                    _answer_output(protocol)
+                    _answer_output(protocol, held=answers_held)
             finally:
                 if single_client:
                     _register_console_transport(transport)
@@ -213,15 +219,17 @@ class OutputAnswers:
     The bound (:data:`NOOPS_BETWEEN_WRITES`) belongs to the stream, starts
     full and is renewed by each write (:func:`renew_answers`). Nothing is sent,
     and nothing used up, while bytes wait to be sent: those carry the
-    acknowledgement themselves.
+    acknowledgement themselves. The same while *held* says so, which is asked
+    for each piece.
     """
 
-    def __init__(self, writer: Any) -> None:
+    def __init__(self, writer: Any, *, held: Callable[[], bool] = _never_held) -> None:
         from telnetlib3.telopt import IAC, NOP
 
         self._writer = writer
         self._noop = IAC + NOP
         self._left = NOOPS_BETWEEN_WRITES
+        self._held = held
 
     def renew(self) -> None:
         """Have the bound start anew."""
@@ -229,7 +237,7 @@ class OutputAnswers:
 
     def answer(self) -> None:
         """Answer one piece of output. Never raises: the caller is the library's read task."""
-        if not self._left:
+        if not self._left or self._held():
             return
         try:
             if self._writer.transport.get_write_buffer_size():
@@ -258,15 +266,15 @@ def _answered_reader(reader: Any) -> AnsweredReader | None:
     return reader if isinstance(reader, AnsweredReader) else None
 
 
-def _answer_output(protocol: Any) -> None:
-    """Have *protocol*'s output answered, where the reader it made is otto's own.
+def _answer_output(protocol: Any, *, held: Callable[[], bool]) -> None:
+    """Have *protocol*'s output answered unless *held*, where the reader it made is otto's own.
 
     Called once the protocol has made its reader and writer. Any other reader
     (a ``client_factory`` of the user's) is left as it is, and nothing is sent.
     """
     reader = _answered_reader(getattr(protocol, "reader", None))
     if reader is not None:
-        reader.output_answers = OutputAnswers(protocol.writer)
+        reader.output_answers = OutputAnswers(protocol.writer, held=held)
 
 
 def renew_answers(reader: Any) -> None:
@@ -357,6 +365,7 @@ async def open_telnet_connection(
     window_size: bool = True,
     forwarded: bool = False,
     accepts_iac_nop: bool = False,
+    answers_held: Callable[[], bool] = _never_held,
     **kwargs: Any,
 ) -> Any:
     """Lazy, patchable wrapper around :func:`telnetlib3.open_connection`.
@@ -390,7 +399,7 @@ async def open_telnet_connection(
     *forwarded* says that the connection goes through a forward of an ssh hop,
     and *accepts_iac_nop* is the value of that option on this connection's own
     table. Both are otto's too: with both, output is answered
-    (``_owned_factory``).
+    (``_owned_factory``), except while *answers_held*, asked each time, is true.
 
     The library's opener runs as its own task, observed through
     ``otto.cancel_safe.await_within``, so this is a real cancellation boundary: a
@@ -422,6 +431,7 @@ async def open_telnet_connection(
         window_size=window_size,
         forwarded=forwarded,
         accepts_iac_nop=accepts_iac_nop,
+        answers_held=answers_held,
     )
     try:
         opening = await await_within(open_connection(*args, **kwargs), None)
@@ -1096,6 +1106,9 @@ class _StreamHolder:
     forwarded: bool = field(default=False, kw_only=True)
     """Whether the address dialled is a forward through an ssh hop, so the opener can tell."""
 
+    answers_held: Callable[[], bool] = field(default=_never_held, kw_only=True, repr=False)
+    """Whether output is left unanswered just now, whatever ``accepts_iac_nop`` says."""
+
     @property
     def _label(self) -> str:
         """How this client's log lines name it."""
@@ -1331,6 +1344,7 @@ class TelnetClient(_StreamHolder):
             window_size=self._sends_window_size,
             forwarded=self.forwarded,
             accepts_iac_nop=self.options.accepts_iac_nop,
+            answers_held=self.answers_held,
             **open_kwargs,  # type: ignore[arg-type]
         )
         self._install(reader, writer)

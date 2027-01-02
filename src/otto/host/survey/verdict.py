@@ -34,6 +34,8 @@ _KIND_ORDER: dict[str, int] = {"term": 0, "transfer": 1, "monitor": 2}
 # Budgets. Module constants so tests inject them; the spec names every value.
 SURVEY_BUDGET_S = 90.0
 INVENTORY_TIMEOUT_S = 5.0
+NOOP_TIMEOUT_S = 5.0
+"""Each of the up to three commands that ask about telnet's no-operation command."""
 DIAL_TIMEOUT_S = 2.0
 SWEEP_DIAL_TIMEOUT_S = 0.5
 SWEEP_CONCURRENCY = 2

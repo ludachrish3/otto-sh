@@ -703,6 +703,7 @@ class ConsoleClient(_StreamHolder):
                 window_size=self._sends_window_size,
                 forwarded=self.forwarded,
                 accepts_iac_nop=self.options.accepts_iac_nop,
+                answers_held=self.answers_held,
                 **open_kwargs,
             )
         except ConsoleError:

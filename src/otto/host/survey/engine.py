@@ -9,7 +9,7 @@ budget -- and a spent budget marks what is left ``timeout`` without running it.
 
 import asyncio
 import time
-from collections.abc import Callable, Coroutine
+from collections.abc import Callable, Coroutine, Mapping
 from dataclasses import dataclass, field, replace
 from functools import partial
 from typing import TYPE_CHECKING, Any, Literal, TypeVar, cast
@@ -23,6 +23,7 @@ from ..connections import TERM_BACKENDS, TermMetadata, teardown_step
 from ..host import exec_own, run_own
 from ..login_proxy import cred_for
 from ..options import NcOptions, SnmpOptions
+from ..session import NoopAnswer
 from ..transfer.nc import (
     NcListenerMeasurement,
     NcRungToolError,
@@ -52,6 +53,8 @@ from ..userland import (
 from .dial import DialOutcome, dial_direct, dial_via_hop
 from .inventory import Inventory, Listener, run_inventory
 from .login import (
+    NOOP_OPTION,
+    SERVER_FIELDS,
     LoginOutcome,
     attempt_console_open,
     attempt_ftp_login,
@@ -59,7 +62,10 @@ from .login import (
     classify_login_error,
     kept_on_by_a_preference,
     on_at_the_declared_port,
+    ordinary_options,
+    preferred_options,
     session_login,
+    turned_in_the_product,
 )
 from .own_commands import (
     ALIAS_CLEANUP,
@@ -85,6 +91,7 @@ from .verdict import (
     INVENTORY_TIMEOUT_S,
     LOGIN_MARGIN_S,
     LOGIN_TIMEOUT_S,
+    NOOP_TIMEOUT_S,
     SNMP_RETRIES,
     SNMP_TIMEOUT_S,
     SURVEY_BUDGET_S,
@@ -204,10 +211,34 @@ class NcRungs:
     verifications: tuple[NcVerification, ...] = ()
 
 
+@dataclass(frozen=True)
+class NoopCheck:
+    """What this run's own connection showed of ``accepts_iac_nop``, and what is set for it."""
+
+    term: str
+    server: dict[str, Any]
+    """The fields that say which server was measured (:data:`.login.SERVER_FIELDS`)."""
+    answer: NoopAnswer
+    on: bool
+    """Whether an ordinary run of the host has the option on for this server."""
+    by_a_product: bool
+    """Whether a product's preference sets the option or one of *server*'s fields."""
+    by_the_entry: bool
+    """Whether the lab entry itself is what has it on."""
+
+    @property
+    def pin(self) -> dict[str, Any]:
+        """What the pin sets: the option off for this server, where it is wrong; else nothing."""
+        wrong = self.on and self.answer.intact is False and not self.by_a_product
+        return {**self.server, NOOP_OPTION: False} if wrong else {}
+
+
 @dataclass(slots=True)
 class Survey:
     """The whole survey result: rows plus the footnotes and pins the report renders."""
 
+    record: dict[str, Any] = field(default_factory=dict, repr=False, kw_only=True)
+    """What the host's lab entry writes (:func:`~otto.host.lab_record.host_record`)."""
     verdicts: list[ProtocolVerdict] = field(default_factory=list)
     not_applicable: list[str] = field(default_factory=list)
     footnotes: list[str] = field(default_factory=list)
@@ -234,6 +265,8 @@ class Survey:
     every session at no cost, and a stale pin would corrupt output silently."""
     nc_rungs: "NcRungs | None" = None
     """The netcat strategies measured on the host; ``None`` where no unix session opened."""
+    noop: "NoopCheck | None" = field(default=None, kw_only=True)
+    """``None`` unless the run's own session is a telnet one through an ssh hop."""
     own_commands: "OwnCommandsCheck | None" = None
     """What the survey found about otto's own commands on the session it opened.
 
@@ -470,6 +503,36 @@ async def _check_own_commands(
         functions=functions,
         shadowed=shadowed,
         functions_detail=functions_detail,
+    )
+
+
+async def _check_noop(host: "RemoteHost", survey: Survey, deadline: _Deadline) -> None:
+    """Measure ``accepts_iac_nop`` on the session this survey opened; never open one for it."""
+    session = host._live_session_mgr()._live_default_session()  # noqa: SLF001 — intra-package access to the host's session manager
+    key = port_table(host.term)
+    options = getattr(host, key, None)
+    if session is None or not session._through_a_hop or not hasattr(options, NOOP_OPTION):  # noqa: SLF001 — intra-package: the session's own fact
+        return
+
+    async def ask() -> NoopAnswer:
+        async with host._host_entry("probe", default_session=True):  # noqa: SLF001 — intra-package: the host's one entry sequence
+            return await session._measure_noop(timeout=NOOP_TIMEOUT_S)  # noqa: SLF001 — intra-package: the survey's own question
+
+    try:
+        answer = await _bounded(deadline, NOOP_TIMEOUT_S * 3 + BOUND_MARGIN_S, ask())
+    except Exception as exc:  # noqa: BLE001 — a failure is the reason it was not measured, never a crash
+        answer = NoopAnswer(None, _nc_error(exc))
+    server = {name: getattr(options, name) for name in SERVER_FIELDS if hasattr(options, name)}
+    preferred = preferred_options(host, key)
+    on = ordinary_options(host, key) == {**server, NOOP_OPTION: True}
+    written = NOOP_OPTION in (survey.record.get(key) or {})
+    survey.noop = NoopCheck(
+        host.term,
+        server,
+        answer or NoopAnswer(None, _BUDGET_SPENT),
+        on=on,
+        by_a_product=any(name in preferred for name in (*server, NOOP_OPTION)),
+        by_the_entry=on and written and NOOP_OPTION not in preferred,
     )
 
 
@@ -826,16 +889,19 @@ def _has_service_port(c: Candidate) -> bool:
     return _own_service_port(c.kind, c.protocol)
 
 
-def _written_ports(host: "BaseHost", cands: list[Candidate]) -> dict[str, int]:
-    """Return each candidate's service port the host's lab entry writes, by protocol.
-
-    Read from :func:`~otto.host.lab_record.host_record` only: the keys the
-    entry wrote. A port the host merely inherits (a default, an OS profile's)
-    is not declared, so it is not here.
-    """
+def _record(host: "BaseHost") -> dict[str, Any]:
+    """Return *host*'s lab record for ``Survey.record``; empty without one."""
     from ..lab_record import host_record  # lazy: read once per survey, only by probe
 
-    record = host_record(host) or {}
+    return host_record(host) or {}
+
+
+def _written_ports(record: Mapping[str, Any], cands: list[Candidate]) -> dict[str, int]:
+    """Return each candidate's service port that *record* (``Survey.record``) writes, by protocol.
+
+    A port the host merely inherits (a default, an OS profile's) is not
+    declared, so it is not here.
+    """
     written: dict[str, int] = {}
     for c in filter(_has_service_port, cands):
         table = record.get(port_table(c.protocol))
@@ -849,16 +915,13 @@ MENU_FIELDS = ("valid_terms", "valid_transfers")
 """The host's two protocol menus, by their lab-entry key."""
 
 
-def _written_menus(host: "BaseHost") -> frozenset[str]:
+def _written_menus(record: Mapping[str, Any]) -> frozenset[str]:
     """Return which of :data:`MENU_FIELDS` the host's lab entry writes.
 
-    The ports' rule (:func:`_written_ports`) for the menus: read from
-    :func:`~otto.host.lab_record.host_record` only, so a class default or an
-    OS profile's menu, which the entry merely inherits, is not declared.
+    The ports' rule (:func:`_written_ports`) for the menus: a class
+    default or an OS profile's menu, which the entry merely inherits, is not
+    declared.
     """
-    from ..lab_record import host_record  # lazy: read once per survey, only by probe
-
-    record = host_record(host) or {}
     return frozenset(m for m in MENU_FIELDS if isinstance(record.get(m), list))
 
 
@@ -1026,12 +1089,8 @@ def _resolve(survey: Survey, host: "BaseHost") -> None:
             note = f"{proto}: supported on {joined}; choose one in {key}.port"
             if on := on_at_the_declared_port(host, key):
                 note += f" and turn {' and '.join(on)} off there until that server was checked"
-            if kept := kept_on_by_a_preference(host, key):
-                note += (
-                    f"; a product's [host_preferences] has {' and '.join(kept)} on for this host "
-                    "and wins over the lab entry, so turn it off in that product's "
-                    ".otto/settings.toml too"
-                )
+            if kept_on_by_a_preference(host, key):
+                note += f"; {turned_in_the_product(host, key, on=False)}"
             survey.footnotes.append(note)
 
 
@@ -1043,15 +1102,15 @@ class _UnixSurvey:
         self.user = user
         self.extra_ports = extra_ports
         self.deadline = _Deadline(SURVEY_BUDGET_S)
-        self.survey = Survey(user=user)
+        self.survey = Survey(user=user, record=_record(host))
         self.rows: list[ProtocolVerdict] = []
         self.session_vantage = f"session:{host.term}"
         self.cands, self.survey.not_applicable = _family_candidates(
             "unix", lambda n, k: _declared_port_unix(host, n, k)
         )
         self.survey.declared_ports = {c.protocol: c.port for c in self.cands}
-        self.survey.written_ports = _written_ports(host, self.cands)
-        self.survey.written_menus = _written_menus(host)
+        self.survey.written_ports = _written_ports(self.survey.record, self.cands)
+        self.survey.written_menus = _written_menus(self.survey.record)
         self.own_ok = False
         self.userland: "Any | None" = None
         self._nc_built: "tuple[Any, str] | None" = None
@@ -1084,6 +1143,7 @@ class _UnixSurvey:
             # of the budget.
             self.survey.nc_rungs = await self.nc_rung_tier()
             self._nc_row_from_listener()
+        await _check_noop(self.host, self.survey, self.deadline)
         self.survey.verdicts = merge_verdicts(self.rows)
         _resolve(self.survey, self.host)
         return self.survey
@@ -1939,7 +1999,7 @@ class _UnixSurvey:
 
 async def _survey_embedded(host: "RemoteHost", *, extra_ports: list[int]) -> Survey:
     deadline = _Deadline(SURVEY_BUDGET_S)
-    survey = Survey()
+    survey = Survey(record=_record(host))
     rows: list[ProtocolVerdict] = []
     console_port = host.telnet_options.port
     cands, survey.not_applicable = _family_candidates(
@@ -1953,8 +2013,8 @@ async def _survey_embedded(host: "RemoteHost", *, extra_ports: list[int]) -> Sur
         ),
     )
     survey.declared_ports = {c.protocol: c.port for c in cands}
-    survey.written_ports = _written_ports(host, cands)
-    survey.written_menus = _written_menus(host)
+    survey.written_ports = _written_ports(survey.record, cands)
+    survey.written_menus = _written_menus(survey.record)
     vantage = _vantage(host)
     # Login tier: the host's OWN console -- never a second client on a single-client console.
     telnet_c = next(c for c in cands if c.protocol == "telnet")
@@ -2123,7 +2183,7 @@ def _local_not_applicable(survey: Survey) -> Survey:
 
 async def _survey_local(host: "BaseHost") -> Survey:
     deadline = _Deadline(SURVEY_BUDGET_S)
-    survey = Survey()
+    survey = Survey(record=_record(host))
     budget = _shell_login_budget(host)
     got = await _bounded(deadline, budget, _open_own_session(host, budget))
     if got is None or got.state != "supported":
@@ -2168,8 +2228,8 @@ async def _survey_local(host: "BaseHost") -> Survey:
     return _local_not_applicable(survey)
 
 
-def _survey_docker(_host_cls: type) -> Survey:
-    survey = Survey()
+def _survey_docker(host: "BaseHost") -> Survey:
+    survey = Survey(record=_record(host))
     verdicts: list[ProtocolVerdict] = []
     for name, backend in dialling_terms().items():
         if "unix" in backend.host_families:
@@ -2207,11 +2267,21 @@ def _with_user(survey: Survey, user: "str | None") -> Survey:
     return survey
 
 
+def leave_output_unanswered(host: "BaseHost") -> None:
+    """Have *host*'s telnet streams answer no output until it is closed.
+
+    With a wrong ``accepts_iac_nop`` the answers change what otto types.
+    """
+    if (manager := getattr(host, "connections", None)) is not None:
+        manager._leave_output_unanswered()  # noqa: SLF001 — intra-package access to the host's manager
+
+
 async def run_survey(
     host: "BaseHost", *, user: "str | None" = None, scan_ports: "str | None" = None
 ) -> Survey:
     """Survey *host*: every registered protocol, on the port it really listens on."""
     extra = parse_scan_ports(scan_ports)
+    leave_output_unanswered(host)
     from ..docker_host import DockerContainerHost
     from ..embedded_host import EmbeddedHost
     from ..local_host import LocalHost
@@ -2224,8 +2294,8 @@ async def run_survey(
     if isinstance(host, LocalHost):
         return _with_user(await _survey_local(host), user)
     if isinstance(host, DockerContainerHost):
-        return _with_user(_survey_docker(type(host)), user)
-    survey = Survey(user=user)
+        return _with_user(_survey_docker(host), user)
+    survey = Survey(user=user, record=_record(host))
     reason = f"no survey for {type(host).__name__}"
     named: list[tuple[str, Kind]] = [(n, "term") for n in dialling_terms()]
     named.extend((n, "transfer") for n in TRANSFER_BACKENDS.names())

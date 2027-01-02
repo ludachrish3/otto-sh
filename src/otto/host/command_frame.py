@@ -904,6 +904,20 @@ class CommandFrame(ABC):
         """
         return ""
 
+    def compare_line(self, *, want: str, ready: str) -> str | None:  # noqa: ARG002 — read only by a frame that compares
+        """Return a command that reads one line and says whether it is the word *want*.
+
+        It prints *ready*, reads one line from the terminal exactly as it
+        arrives, and then prints ``same`` when that line is *want* and ``other``
+        when it is anything else; where the read fails, it prints neither and
+        ends with an exit status other than 0. Both are plain words: letters, digits and
+        underscores. ``otto host <id> probe`` uses it to ask whether the telnet
+        server in front of this shell throws the no-operation command away.
+        ``None`` (the default) means the dialect has no such command, and then
+        that is not measured.
+        """
+        return None
+
     def restore_interactive(self) -> str | None:
         """Line that undoes what :meth:`handshake` did to the terminal, for a human.
 
@@ -1780,6 +1794,12 @@ class BashFrame(CommandFrame):
             "bindkey \\^I self-insert;; esac; "
             "case ${KSH_VERSION:-} in *MIRBSD*|*LEGACY*) case $- in *i*) "
             "set +o vi-tabcomplete; bind \\^I=auto-insert;; esac;; esac; "
+        )
+
+    @override
+    def compare_line(self, *, want: str, ready: str) -> str | None:
+        return (
+            f"echo {ready}; IFS= read -r w && case $w in {want}) echo same;; *) echo other;; esac"
         )
 
     @override

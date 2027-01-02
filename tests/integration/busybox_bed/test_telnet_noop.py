@@ -13,6 +13,7 @@ from unittest.mock import patch
 import pytest
 
 from otto.host.factory import create_host_from_dict
+from otto.host.survey import run_survey
 from otto.host.telnet import NOOPS_BETWEEN_WRITES
 from tests._fixtures._host_pool import lease_unix_host
 from tests._fixtures.labdata import element_for, host_data
@@ -23,6 +24,8 @@ _NOP = b"\xff\xf1"
 _COMMANDS = 20
 _OLDEST, _NEWEST = "bb1161", "bb1350"
 _DIRECT = "test1"
+HOP_ID = "test1"
+"""The hop ``hop_on_this_loop`` (tests/integration/conftest.py) rebuilds per test and closes."""
 
 
 @pytest.fixture
@@ -110,3 +113,20 @@ async def test_the_output_of_each_command_behind_the_hop_is_answered(element, ac
                 left -= 1
             elif what == "sent" and not data.startswith(b"\xff"):  # no telnet command
                 left = NOOPS_BETWEEN_WRITES
+
+
+@pytest.mark.timeout(180)
+@pytest.mark.asyncio
+@pytest.mark.parametrize("element", [_OLDEST, _NEWEST], ids=["oldest", "newest"], indirect=True)
+async def test_probe_sees_that_the_word_arrives_intact(hop_on_this_loop, element):
+    """Whatever the lab entry says of the setting: the survey measures, it does not read."""
+    host, _version = _build_guest(element, term="telnet")
+    declared = host_data(element).get("telnet_options", {}).get("accepts_iac_nop", False)
+    try:
+        found = await run_survey(host)
+        assert found.noop is not None
+        assert (found.noop.term, found.noop.on) == ("telnet", declared)
+        assert found.noop.answer.intact, found.noop
+        assert (await host.run("echo fine")).only.output == "fine"
+    finally:
+        await host.close()

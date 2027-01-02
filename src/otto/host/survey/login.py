@@ -11,11 +11,12 @@ classified, and nothing is retried.
 
 import asyncio
 from dataclasses import dataclass, replace
-from typing import TYPE_CHECKING, TypeVar
+from typing import TYPE_CHECKING, Any, TypeVar
 
 from ...logger.mode import LogMode
 from ...models.base import Cred, cred_identity
 from ..connections import teardown_step
+from ..construction import _effective_default
 from ..errors import HostKeyRefusedError
 from ..login_proxy import LoginProxyError, cred_for, default_login
 from ..os_profile import copy_host
@@ -23,6 +24,8 @@ from ..transport import HopTransportTornDownError
 from .verdict import State
 
 if TYPE_CHECKING:
+    from collections.abc import Mapping
+
     from ..host import BaseHost
     from ..options import FtpOptions, SshOptions, TelnetOptions
     from ..remote_host import RemoteHost
@@ -38,44 +41,80 @@ refused password into the unroutable-host arm.
 """
 
 
-OF_THE_DECLARED_PORT = ("accepts_iac_nop",)
+NOOP_OPTION = "accepts_iac_nop"
+
+SERVER_FIELDS = ("server", "port", "dial")
+"""The option fields that say which telnet server a connection reaches."""
+
+OF_THE_DECLARED_PORT = (NOOP_OPTION,)
 """The option fields that say what the program at the declared port can take.
 
 A server found at another port is another program until it was measured, so
-there each is off: in an attempt (:func:`on_port`) and in the pin that moves
-the port (``otto.host.survey.report.menu_pin``)."""
+the pin that moves the port turns each off (``otto.host.survey.report.menu_pin``).
+An attempt dials with each off at any port (:func:`on_port`)."""
 
 _Options = TypeVar("_Options", "SshOptions", "TelnetOptions", "FtpOptions")
 
 
 def on_port(options: _Options, port: int) -> _Options:
-    """Return *options* for *port*, with what was said of the declared port's program off."""
-    if port == options.port:
-        return options
+    """Return *options* for an attempt at *port*, with :data:`OF_THE_DECLARED_PORT` off.
+
+    Also at the declared port: an attempt measures, and a wrong value would spoil it.
+    """
     off = {name: False for name in OF_THE_DECLARED_PORT if hasattr(options, name)}
     return replace(options, port=port, **off)
 
 
+def ordinary_options(host: object, key: str) -> dict[str, Any]:
+    """Return *host*'s :data:`SERVER_FIELDS` and :data:`OF_THE_DECLARED_PORT` in table *key*.
+
+    As an ordinary run of the host has them: its lab entry with the OS profile,
+    and the products' ``[host_preferences]`` over that, without what this
+    run's own code put over both (``get_host(..., telnet_options=...)``).
+    """
+    spec = getattr(getattr(host, "lab_entry", None), "preferred_spec", None)
+    if spec is None:
+        table = getattr(host, key, None)
+    else:
+        table = _effective_default(spec, type(host), key, call_factory=True)
+    names = (*SERVER_FIELDS, *OF_THE_DECLARED_PORT)
+    return {name: getattr(table, name) for name in names if hasattr(table, name)}
+
+
 def on_at_the_declared_port(host: object, key: str) -> list[str]:
-    """Return which of :data:`OF_THE_DECLARED_PORT` are on in *host*'s options table *key*.
+    """Return which of :data:`OF_THE_DECLARED_PORT` an ordinary run has on in *host*'s table *key*.
 
     Also one that its lab entry or OS profile has on and a product's preference
     hides: the entry is also read where that product is not loaded.
     """
-    spec = getattr(getattr(host, "lab_entry", None), "spec", None)
-    tables = (getattr(host, key, None), getattr(spec, key, None))
-    return [n for n in OF_THE_DECLARED_PORT if any(getattr(t, n, False) for t in tables)]
+    table = getattr(getattr(getattr(host, "lab_entry", None), "spec", None), key, None)
+    usual = ordinary_options(host, key)
+    return [n for n in OF_THE_DECLARED_PORT if usual.get(n) or getattr(table, n, False)]
 
 
-def kept_on_by_a_preference(host: object, key: str) -> list[str]:
-    """Return which of :data:`OF_THE_DECLARED_PORT` a product's preference has on in table *key*.
+def preferred_options(host: object, key: str) -> "Mapping[str, Any]":
+    """Return what products' ``[host_preferences]`` set in table *key*: they win over the entry."""
+    return getattr(getattr(host, "lab_entry", None), "option_preferences", {}).get(key, {})
 
-    ``[host_preferences]`` win over the lab entry, so turning one of these off
-    in the entry alone would not keep it off for *host*.
+
+def kept_on_by_a_preference(host: object, key: str) -> bool:
+    """Whether a product's preference has :data:`NOOP_OPTION` on in *host*'s table *key*."""
+    return NOOP_OPTION in preferred_options(host, key) and ordinary_options(host, key)[NOOP_OPTION]
+
+
+def turned_in_the_product(host: object, key: str, *, on: bool) -> str:
+    """Say that a product decides :data:`NOOP_OPTION` in *host*'s table *key*, so to turn it there.
+
+    No setting to paste: several products can set it, each for many hosts.
     """
-    preferred = getattr(getattr(host, "lab_entry", None), "option_preferences", {}).get(key, {})
-    table = getattr(host, key, None)
-    return [n for n in OF_THE_DECLARED_PORT if n in preferred and getattr(table, n, False)]
+    preferred = preferred_options(host, key)
+    names = " and ".join(n for n in (*SERVER_FIELDS, NOOP_OPTION) if n in preferred)
+    turn = "on there for this host only (other hosts need a measurement of their own)"
+    return (
+        f"a product's [host_preferences] sets {names} for this host and wins over the lab entry: "
+        f"turn {NOOP_OPTION} {turn if on else 'off there'}, beside the port it is for, then run "
+        "probe again without overrides, which shows what otto then uses"
+    )
 
 
 @dataclass(frozen=True, slots=True)

@@ -2826,6 +2826,15 @@ class ShellSession(ABC, _ReadHookGuard):
             self._needs_recovery = True
             raise
 
+    @property
+    def _through_a_hop(self) -> bool:
+        """Whether the session is a telnet stream through a forward of an ssh hop."""
+        return False
+
+    async def _measure_noop(self, *, timeout: float) -> "NoopAnswer":  # noqa: ARG002 — read by the telnet session
+        """Ask whether ``IAC NOP`` stays out of what this session's shell reads."""
+        return NoopAnswer(None, "no telnet stream")
+
     @_in_own_turn
     async def run_cmd(
         self,
@@ -5048,6 +5057,22 @@ async def write_paced(
             await asyncio.sleep(chunk_delay)
 
 
+@dataclass(frozen=True, slots=True)
+class NoopAnswer:
+    """What a shell behind telnet read of a word with ``IAC NOP`` in it (``_measure_noop``)."""
+
+    intact: bool | None
+    """Whether it read the word alone; ``None`` when that was not measured."""
+
+    reason: str = ""
+    """Why it was not measured; empty otherwise."""
+
+
+_NOOP_READY = "otto_reads"
+_NOOP_WORD = ("otto", "noop")
+"""The word the shell waits for, in the two halves that the bytes go between."""
+
+
 @final
 class _Exchange:
     """One framed command a session typed, and what its reply says of its end.
@@ -5148,6 +5173,8 @@ class TelnetSession(ShellSession):
         self._decoder = output_decoder()
         # The framed command whose reply the reads now return, if it is followed.
         self._exchange: _Exchange | None = None
+        # While _measure_noop() asks: its answer, and the very bytes that go out for it.
+        self._noop_answer: tuple[SecretStr, bytes] | None = None
         # Whether the read in progress has a reply to lose: some of its payload
         # was written, or it types nothing.
         self._write_begun = False
@@ -5255,15 +5282,79 @@ class TelnetSession(ShellSession):
         self._write_begun = True
         self._holder.forget_command()
         self._follow_only(exchange)
+        write, chunk_size = self._writer.write, self._write_chunk_size
+        if self._noop_answer is not None and data is self._noop_answer[0]:
+            # Raw (``write`` would double the ``ff``), and never cut: the two
+            # bytes always go out together, also when they answer output.
+            write, wire, chunk_size = self._writer.send_iac, self._noop_answer[1], 0
         await write_paced(
-            self._writer.write,
+            write,
             wire,
-            chunk_size=self._write_chunk_size,
+            chunk_size=chunk_size,
             chunk_delay=self._write_chunk_delay,
             progress=self._write_progress,
             written=written,
             check=before_each_write,
         )
+
+    @property
+    @override
+    def _through_a_hop(self) -> bool:
+        return self._holder.forwarded
+
+    @override
+    @_in_own_turn
+    async def _measure_noop(self, *, timeout: float) -> NoopAnswer:
+        """Ask whether ``IAC NOP`` stays out of what this session's shell reads.
+
+        In one turn, up to three times, a command of otto's own says whether the
+        line it reads is the word otto meant
+        (:meth:`~otto.host.command_frame.CommandFrame.compare_line`), each within
+        *timeout*: the plain word, the word with the two bytes in it as data, and
+        the word with the command in it. The first two show that the third one's
+        answer means something; anything unexpected ends it as not measured.
+
+        What it finds is what this shell read on this connection, no proof for the
+        server: a terminal can drop the bytes too (one whose erase character is
+        ``f1`` does), and a server may misread them cut in two or alone.
+        """
+        from telnetlib3.telopt import IAC, NOP
+
+        if not self._close_line_typable:
+            return NoopAnswer(None, "the session could not take a command")
+        head, tail = _NOOP_WORD
+        command = self._frame.compare_line(want=head + tail, ready=_NOOP_READY)
+        if command is None:
+            return NoopAnswer(None, "otto cannot ask this shell what it reads")
+        if not callable(getattr(self._writer, "send_iac", None)):
+            return NoopAnswer(None, "this connection's writer cannot send a telnet command")
+        said = ""
+        for data, between, wanted in (
+            (b"", b"", ("same",)),
+            (IAC + NOP, IAC + IAC + NOP, ("other",)),
+            (IAC + NOP, IAC + NOP, ("same", "other")),
+        ):
+            # A CredentialExpect is answered once, so no second line can follow.
+            answer = SecretStr(head + tail)
+            expect = CredentialExpect(
+                rf"(?m:^{_NOOP_READY})\r?\n", answer, user="", host=self._log_tag
+            )
+            typed = head.encode() + between + tail.encode() + TELNET_EOL.encode()
+            self._noop_answer = (answer, typed)
+            try:
+                done = await self.run_cmd(
+                    cmd=command, expects=[expect], timeout=timeout, owned=True
+                )
+            finally:
+                self._noop_answer = None
+            # A terminal that echoes (zsh's does) shows the word, with or without the bytes.
+            changed = output_decoder().decode(head.encode() + data + tail.encode())
+            echoes = ("", f"{head}{tail}\n", f"{changed}\n")
+            replies = [f"{_NOOP_READY}\n{echo}{word}" for echo in echoes for word in wanted]
+            if not done.status.is_ok or done.output not in replies:
+                return NoopAnswer(None, done.msg or "the shell did not answer as it must")
+            said = done.output.rpartition("\n")[2]
+        return NoopAnswer(said == "same")
 
     @override
     async def read_transport_match(self, *, pattern: re.Pattern[str]) -> ReadMatch:

@@ -86,6 +86,39 @@ when it opens, and a recorded value that went stale would corrupt output
 without anyone noticing. A term whose login failed opened no session, so it
 gets no line.
 
+(probe-telnet-noop)=
+
+## Faster commands through a hop
+
+Where the run's own connection is telnet or a console through an ssh hop, the
+survey also types a word with telnet's no-operation command in it and says what
+the shell read. That helps you decide on `accepts_iac_nop`. What the setting
+does, and what this check cannot show, is in {ref}`telnet-through-a-hop`. Each run
+checks the one connection it uses, so run it once with each `--term`.
+
+| The line says | What to do |
+|---|---|
+| "arrived intact" | The shell read the word intact. Check your server in {ref}`the table <telnet-through-a-hop>`, then turn the setting on. If commands arrive damaged afterwards, turn it off again |
+| "was changed" | Keep the setting off, or turn it off where it is set |
+| "not measured:" and the reason | Leave it off, or decide by hand |
+
+"The setting is on" or "off" is what an ordinary run of the host uses for that
+server, whatever your own code put over it for this one.
+
+Where that is not what was measured, `probe` also prints what to paste: after
+"arrived intact" the setting turned on, under the line, and after "was changed"
+the setting turned off, in [the pin](#the-pin). It always comes with the server
+that was measured: the `port`, and for a console the `server` and `dial` too.
+Check that this is the server your entry is meant to reach.
+
+Where a product's {ref}`[host_preferences] <host-preferences>` set the option or
+the port, they win over the entry. Then there is nothing to paste. The option and
+the port belong together in that product's `.otto/settings.toml`, and a selector
+there can match other hosts, which were not measured. Turn the setting on for this
+host only: each other host needs a measurement of its own. After the change, run
+`probe` again without overrides: its line names the port and the setting that
+otto then uses.
+
 (own-commands-survey)=
 
 ## otto's own commands and aliases
@@ -230,7 +263,10 @@ contradictions, each with one warning, toward `probe`'s
 - a written port whose protocol was found supported on exactly one other
   port;
 - a declared {ref}`netcat strategy <netcat-strategy-probe>` that fails when
-  it is run.
+  it is run;
+- a written `"accepts_iac_nop": true` where the check
+  {ref}`found a changed word <probe-telnet-noop>` on the server that an ordinary
+  run reaches, and no product's `[host_preferences]` set the option.
 
 `working-but-undeclared` and `working-on-other-port` are drift only, and so
 is a dead entry of a menu the entry inherits: they change the pin but print

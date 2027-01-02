@@ -78,10 +78,8 @@ def test_a_telnet_copy_switches_the_term():
 @pytest.mark.parametrize("accepts", [False, True])
 @pytest.mark.parametrize("port", [23, 2323])
 @pytest.mark.asyncio
-async def test_what_the_declared_port_s_telnet_server_accepts_stays_at_that_port(
-    monkeypatch, port, accepts
-):
-    """``accepts_iac_nop`` was said of the program at the declared port, not of one found elsewhere.
+async def test_an_attempt_of_the_survey_never_answers_output(monkeypatch, port, accepts):
+    """A wrong value would spoil the attempt, at the declared port too, before it is measured.
 
     Both ways a survey logs in to a telnet port, read where the connection is opened.
     """
@@ -105,9 +103,7 @@ async def test_what_the_declared_port_s_telnet_server_accepts_stays_at_that_port
     by_login = len(dialled)
     await attempt_console_open(embedded, port, timeout=5.0)
     assert 0 < by_login < len(dialled)
-    assert {(o.port, o.accepts_iac_nop, o.cols) for o in dialled} == {
-        (port, accepts and port == 23, 99)
-    }
+    assert {(o.port, o.accepts_iac_nop, o.cols) for o in dialled} == {(port, False, 99)}
     assert host.telnet_options.accepts_iac_nop is accepts
 
 
