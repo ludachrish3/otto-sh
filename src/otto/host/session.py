@@ -988,7 +988,8 @@ def render_payload(
 
     *owned* says otto wrote *cmd*: the frame is handed
     :meth:`~otto.host.command_frame.CommandFrame.own_body`'s text in its
-    place, so no alias of the session's reaches it. The identity guard and
+    place, so no alias of the session's reaches it (an ``exec`` that runs in a
+    subshell gets it without a second one). The identity guard and
     :meth:`~otto.host.command_frame.CommandFrame.typed` still wrap the result.
 
     A user's command written to a pipe (not *terminal*) is handed
@@ -998,7 +999,9 @@ def render_payload(
     no typed-line budget for the quoting to spend; at a terminal the command
     goes as written.
     """
-    if owned:
+    if owned and exec_input is not None:
+        cmd = frame._own_exec_body(cmd=cmd)  # noqa: SLF001 — not a hook for a project's frame
+    elif owned:
         cmd = frame.own_body(cmd=cmd)
     elif not terminal:
         cmd = frame.quoted_body(cmd=cmd)

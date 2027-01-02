@@ -34,6 +34,8 @@ W = (
     r"\eval '{}' )"
 )
 """The own-command wrapper, spelled out; ``{}`` is the quoted body (filled by ``replace``)."""
+_W_EXEC = W.removeprefix("( ").removesuffix(" )")
+"""The same words without the subshell, which an exec frame has around them already."""
 
 _ALIASES = "alias rm='rm -i'; alias ls='LS_COLORS=di=1 ls --color=always'\n"
 _EXEC = ExecInput(stdin_eof=True, restore=ExecRestore.BASELINE)
@@ -58,6 +60,7 @@ def test_the_bash_frames_wrap_an_own_command_in_a_quoted_eval(frame, cmd, body):
 def test_the_wrapper_costs_122_plus_3_per_quote():
     for cmd in ("x", "a'b", "''", "it's 'q'"):
         assert len(BashFrame().own_body(cmd=cmd)) - len(cmd) == 122 + 3 * cmd.count("'")
+        assert len(BashFrame()._own_exec_body(cmd=cmd)) - len(cmd) == 118 + 3 * cmd.count("'")
 
 
 @pytest.mark.parametrize("frame", [ZephyrFrame(), RawFrame()])
@@ -73,7 +76,7 @@ def test_render_payload_hands_the_wrapped_body_to_the_unchanged_frames():
     assert render_payload(
         f, "c", m=M, exec_input=_EXEC, terminal=False, owned=True
     ) == f.frame_exec(
-        f.own_body(cmd="c"),
+        _W_EXEC.replace("{}", "c"),
         m=M,
         stdin_eof=True,
         restore=ExecRestore.BASELINE,
@@ -83,6 +86,28 @@ def test_render_payload_hands_the_wrapped_body_to_the_unchanged_frames():
         assert render_payload(f, "c", m=M, exec_input=xi, terminal=True) == render_payload(
             f, "c", m=M, exec_input=xi, terminal=True, owned=False
         )  # unowned is byte-identical
+
+
+class _LoudBody(BashFrame):
+    """A project's own wrapper around otto's commands, built on the stock one."""
+
+    def own_body(self, *, cmd):
+        return f"true; {super().own_body(cmd=cmd)}"
+
+
+class _LoudExec(BashFrame):
+    """A project's own exec frame, which may need a single compound command."""
+
+    def frame_exec(self, cmd, *, m, stdin_eof, restore, credential=False):
+        return f"time {cmd}\n"
+
+
+def test_a_frame_with_its_own_wrapper_or_exec_frame_gets_own_body_whole():
+    stock = BashFrame().own_body(cmd="c")
+    loud = render_payload(_LoudBody(), "c", m=M, exec_input=_EXEC, terminal=True, owned=True)
+    assert f"true; {stock}" in loud
+    timed = render_payload(_LoudExec(), "c", m=M, exec_input=_EXEC, terminal=True, owned=True)
+    assert timed == f"time {stock}\n"
 
 
 def test_the_identity_guard_stays_outermost():

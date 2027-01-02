@@ -326,6 +326,7 @@ def test_the_answer_to_begin_is_not_the_end_of_the_command_as_well(name):
         "typed",
         "identity_guard",
         "own_body",
+        "_own_exec_body",
         "quoted_body",
         "end_pattern",
     ],

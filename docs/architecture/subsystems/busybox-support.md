@@ -649,8 +649,10 @@ types a command it wrote for itself ({ref}`otto-own-exec`) as
 named `unalias`, `trap` or `eval` from replacing those words, and `eval` reads
 the command only once the aliases are gone. `<trap>` is `OWN_INT_TRAP` in
 `otto.host.command_frame`: on ash and dash it makes the subshell wait for its
-command when otto stops it with Ctrl-C. So its line costs 122
-characters more, plus 3 for each single quote in the command. A multi-line
+command when otto stops it with Ctrl-C. An `exec` runs in a subshell already,
+so there the same words go without the outer `( )`. The line costs 122
+characters more for a `run` and 118 for an `exec`, plus 3 for each single
+quote in the command. A multi-line
 script is judged line by line, because the terminal's buffer holds one line —
 a long here-doc is fine as long as no individual line is over.
 
