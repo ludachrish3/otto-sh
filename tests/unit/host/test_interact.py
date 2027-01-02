@@ -742,7 +742,7 @@ class TestUnixHostLoginDispatch:
         fake_conn = object()
         host._connections.ssh = AsyncMock(return_value=fake_conn)  # type: ignore[method-assign]
 
-        with patch("otto.host.unix_host.run_ssh_login", new=AsyncMock()) as mock_ssh_login:
+        with patch("otto.host.interact.run_ssh_login", new=AsyncMock()) as mock_ssh_login:
             await host.run_login()
 
         mock_ssh_login.assert_awaited_once()
@@ -769,7 +769,7 @@ class TestUnixHostLoginDispatch:
         fake_client.close = AsyncMock()
         with (
             patch("otto.host.connections.TelnetClient", return_value=fake_client) as mock_cls,
-            patch("otto.host.unix_host.run_telnet_login", new=AsyncMock()) as mock_login,
+            patch("otto.host.interact.run_telnet_login", new=AsyncMock()) as mock_login,
         ):
             await host.run_login()
 
@@ -810,7 +810,7 @@ class TestUnixHostLoginUser:
         fake_conn = object()
         host._connections.ssh = AsyncMock(return_value=fake_conn)  # type: ignore[method-assign]
 
-        with patch("otto.host.unix_host.run_ssh_login", new=AsyncMock()) as mock_ssh_login:
+        with patch("otto.host.interact.run_ssh_login", new=AsyncMock()) as mock_ssh_login:
             await host.run_login(user="mysql")
 
         mock_ssh_login.assert_awaited_once()
@@ -845,7 +845,7 @@ class TestUnixHostLoginUser:
         host._connections.ssh = AsyncMock(return_value=object())  # type: ignore[method-assign]
 
         with (
-            patch("otto.host.unix_host.run_ssh_login", new=AsyncMock()) as mock_ssh_login,
+            patch("otto.host.interact.run_ssh_login", new=AsyncMock()) as mock_ssh_login,
             pytest.raises(LoginProxyError, match=r"other.*admin"),
         ):
             await host.run_login(user="admin")
@@ -872,7 +872,7 @@ class TestUnixHostLoginUser:
         fake_client.close = AsyncMock()
         with (
             patch("otto.host.connections.TelnetClient", return_value=fake_client),
-            patch("otto.host.unix_host.run_telnet_login", new=AsyncMock()) as mock_login,
+            patch("otto.host.interact.run_telnet_login", new=AsyncMock()) as mock_login,
         ):
             await host.run_login(user="mysql")
 
@@ -920,7 +920,7 @@ class TestUnixHostLoginUser:
         fake_client = AsyncMock()
         with (
             patch("otto.host.connections.TelnetClient", return_value=fake_client) as built,
-            patch("otto.host.unix_host.run_telnet_login", new=AsyncMock()) as mock_login,
+            patch("otto.host.interact.run_telnet_login", new=AsyncMock()) as mock_login,
         ):
             await host.run_login()
 
@@ -946,7 +946,7 @@ class TestUnixHostLoginUser:
 
         with (
             patch("otto.host.connections.TelnetClient") as mock_cls,
-            patch("otto.host.unix_host.run_telnet_login", new=AsyncMock()) as mock_login,
+            patch("otto.host.interact.run_telnet_login", new=AsyncMock()) as mock_login,
             pytest.raises(LoginProxyError, match=r"other.*admin"),
         ):
             await host.run_login(user="admin")

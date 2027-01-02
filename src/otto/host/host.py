@@ -82,7 +82,6 @@ from .construction import RuntimeOnly
 from .identity import ROOT_LOGIN
 from .inventory_ref import InventoryRef
 from .lab_info import LabInfo
-from .log_haul import haul_globs
 from .options import DEFAULT_COMMAND_TIMEOUT as _DEFAULT_COMMAND_TIMEOUT
 from .options import DEPTH_OPT, RebootOptions, _validate_timeout
 from .toolchain import Toolchain, toolchain_removal_command
@@ -4864,6 +4863,8 @@ class BaseHost(ABC):
         skipped, because a skipped log set looks exactly like a host that had
         no logs.
         """
+        from .log_haul import haul_globs  # a haul only: off the startup graph
+
         target = layout.host_debug_dir(self._log_base(dest), self.id)
         target.mkdir(parents=True, exist_ok=True)
         return await haul_globs(self, self.debug_log_globs, target, who=f"host {self.id}")

@@ -3422,7 +3422,7 @@ def telnet_host(monkeypatch) -> UnixHost:
     _FakeInteractiveTelnetClient.connect_error = None
     _FakeInteractiveTelnetClient.close_error = None
     monkeypatch.setattr("otto.host.connections.TelnetClient", _FakeInteractiveTelnetClient)
-    monkeypatch.setattr("otto.host.unix_host.run_telnet_login", AsyncMock())
+    monkeypatch.setattr("otto.host.interact.run_telnet_login", AsyncMock())
     return UnixHost(
         ip="10.0.0.1",
         element=Element(name="box"),
@@ -4070,7 +4070,7 @@ async def test_login_force_resets_before_the_scripted_login(monkeypatch, console
         order.append(("bridge", kw["transport_label"]))
 
     monkeypatch.setattr("otto.host.console.ConsoleClient", _Client)
-    monkeypatch.setattr("otto.host.unix_host.run_telnet_login", fake_bridge)
+    monkeypatch.setattr("otto.host.interact.run_telnet_login", fake_bridge)
     await console_unix_host.login(force=True)
     assert order == [("open", True), "reset", "login", ("bridge", "console"), "close"]
 
@@ -4139,7 +4139,7 @@ async def test_login_force_closes_the_client_on_every_failure(
     of the interactive login closes the client, and no path reaches the bridge."""
     instances = recording_console(fail_at)
     bridge = AsyncMock()
-    monkeypatch.setattr("otto.host.unix_host.run_telnet_login", bridge)
+    monkeypatch.setattr("otto.host.interact.run_telnet_login", bridge)
     from otto.host.errors import ConsoleError
 
     with pytest.raises(ConsoleError, match=f"{fail_at} failed"):
@@ -4156,7 +4156,7 @@ async def test_login_bridge_failure_still_closes_the_client(
 ):
     instances = recording_console()
     monkeypatch.setattr(
-        "otto.host.unix_host.run_telnet_login", AsyncMock(side_effect=RuntimeError("bridge died"))
+        "otto.host.interact.run_telnet_login", AsyncMock(side_effect=RuntimeError("bridge died"))
     )
     with pytest.raises(RuntimeError, match="bridge died"):
         await console_unix_host.login()
@@ -4170,7 +4170,7 @@ async def test_login_without_force_never_resets_and_hands_the_client_to_the_brid
 ):
     instances = recording_console()
     bridge = AsyncMock()
-    monkeypatch.setattr("otto.host.unix_host.run_telnet_login", bridge)
+    monkeypatch.setattr("otto.host.interact.run_telnet_login", bridge)
     await console_unix_host.login()
     (client,) = instances
     assert client.calls == ["open", "login", "close"]
@@ -4201,7 +4201,7 @@ async def test_login_force_reports_what_the_reset_found_through_the_bridge(
 
     recording_console(found=ConsoleState[found])
     bridge = AsyncMock()
-    monkeypatch.setattr("otto.host.unix_host.run_telnet_login", bridge)
+    monkeypatch.setattr("otto.host.interact.run_telnet_login", bridge)
     await console_unix_host.login(force=True)
     assert bridge.await_args.kwargs["notice"] == f"test2: console test1:4001 {outcome}"
 
@@ -4234,7 +4234,7 @@ async def test_login_force_on_a_loginless_console_resets_but_types_no_credential
     h = _loginless_console_host(monkeypatch, [Cred(login="test", password="Password1")])
     instances = recording_console()
     bridge = AsyncMock()
-    monkeypatch.setattr("otto.host.unix_host.run_telnet_login", bridge)
+    monkeypatch.setattr("otto.host.interact.run_telnet_login", bridge)
     await h.login(force=True)
     (client,) = instances
     assert client.calls == ["open", "reset", "close"]
@@ -4255,7 +4255,7 @@ async def test_a_loginless_console_with_a_proxied_login_target_keeps_its_hop_cha
     assert h._connections.login_target == "root"
     recording_console()
     bridge = AsyncMock()
-    monkeypatch.setattr("otto.host.unix_host.run_telnet_login", bridge)
+    monkeypatch.setattr("otto.host.interact.run_telnet_login", bridge)
     await h.login()
     kw = bridge.await_args.kwargs
     assert [hop.login for hop in kw["proxy_hops"]] == ["root"]
@@ -4271,7 +4271,7 @@ async def test_a_credless_loginless_console_bridges_without_a_cred_chain(
     h = _loginless_console_host(monkeypatch, [])
     instances = recording_console()
     bridge = AsyncMock()
-    monkeypatch.setattr("otto.host.unix_host.run_telnet_login", bridge)
+    monkeypatch.setattr("otto.host.interact.run_telnet_login", bridge)
     await h.login()
     (client,) = instances
     assert client.calls == ["open", "close"]
@@ -4324,7 +4324,7 @@ async def test_the_console_verbs_release_otto_s_own_session_before_dialling(
         return TelnetTarget("localhost", 4001)
 
     monkeypatch.setattr(console_unix_host._connections, "console_target", target)
-    monkeypatch.setattr("otto.host.unix_host.run_telnet_login", AsyncMock())
+    monkeypatch.setattr("otto.host.interact.run_telnet_login", AsyncMock())
     recording_console(events=events)
     if verb == "logout":
         await console_unix_host.logout()
