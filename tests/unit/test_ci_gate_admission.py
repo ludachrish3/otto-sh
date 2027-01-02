@@ -16,6 +16,7 @@ import pytest
 import yaml
 
 from scripts import local_gate_status
+from scripts.bed.hosted import NIGHTS
 from scripts.import_budget_delta import INSTRUMENT_PATHS
 from tests._fixtures.gha_matrix import expand_names as _expand
 from tests._fixtures.gha_matrix import matrix_rows, render
@@ -298,13 +299,66 @@ def test_nightly_has_a_dashboard_soak_job_the_failure_report_watches():
     assert "dashboard-soak" in NIGHTLY["jobs"]["report-failure"]["needs"]
 
 
-def test_nightly_calls_the_bed_workflow_for_the_nightly_lanes_and_nothing_waits_for_it():
-    """No lane is named in nightly.yml (`nightly` is hosted.py's word for them), no other job
-    waits for the called run, and the failure report waits for it, so that a red lane files the
-    issue."""
+def _days_of(cron: str) -> "set[int]":
+    """The days of the week *cron* runs on, Sunday being 0: a list of days and of ranges."""
+    days = cron.split()[4]
+    found: "set[int]" = set()
+    for part in ("0-6" if days == "*" else days).split(","):
+        first, _, last = part.partition("-")
+        found |= {day % 7 for day in range(int(first), int(last or first) + 1)}
+    return found
+
+
+def _word_for(schedule: str) -> str:
+    """What `bed-lanes` asks for in a run that the line *schedule* started; empty is no line."""
+    said = NIGHTLY["jobs"]["bed-lanes"]["with"]["lanes"]
+    found = re.fullmatch(
+        r"\$\{\{ github\.event\.schedule == '([^']+)' && '(\w+)' \|\| '(\w+)' \}\}", said
+    )
+    assert found, said
+    return found[2] if schedule == found[1] else found[3]
+
+
+def test_every_day_has_one_line_of_the_schedule_and_one_day_the_weekly_lanes():
+    """Two lines on one day are two whole runs; a day without one, or a line that `bed-lanes`
+    spells otherwise, is a night that runs nothing or never the weekly lanes, and says nothing."""
+    lines = [entry["cron"] for entry in NIGHTLY[True]["schedule"]]
+    days = [day for line in lines for day in sorted(_days_of(line))]
+    assert sorted(days) == list(range(7))
+    assert {tuple(line.split()[:4]) for line in lines} == {("0", "6", "*", "*")}
+    asked = {line: _word_for(line) for line in lines}
+    assert sorted(asked.values()) == ["nightly", "weekly"]
+    weekly = next(line for line, word in asked.items() if word == "weekly")
+    assert len(_days_of(weekly)) == 1
+    assert _word_for("") == "nightly", "a run by hand"
+    assert set(asked.values()) == set(NIGHTS)
+
+
+def test_no_other_nightly_job_reads_which_line_started_the_run():
+    """Each of them runs on all seven nights."""
+    for name, job in NIGHTLY["jobs"].items():
+        assert name == "bed-lanes" or "github.event.schedule" not in str(job), name
+
+
+def test_the_nightly_asks_github_for_the_old_kernels_releases_and_nothing_waits_for_it():
+    """The jobs that use those files have them from a cache, so this is the only check of them."""
+    job = NIGHTLY["jobs"]["kmodcov-releases"]
+    assert job["permissions"] == {"contents": "read"}
+    assert any("python -m scripts.audit_kmodcov_releases" in s.get("run", "") for s in job["steps"])
+    assert "actions/cache" not in str(job)
+    assert "continue-on-error" not in str(job)
+    assert [n for n, j in NIGHTLY["jobs"].items() if "kmodcov-releases" in j.get("needs", [])] == [
+        "report-failure"
+    ]
+
+
+def test_nightly_calls_the_bed_workflow_for_its_lanes_and_nothing_waits_for_it():
+    """No lane is named in nightly.yml (`nightly` and `weekly` are hosted.py's words for them), no
+    other job waits for the called run, and the failure report waits for it, so that a red lane
+    files the issue."""
     called = NIGHTLY["jobs"]["bed-lanes"]
     assert called["uses"] == "./.github/workflows/bed.yml"
-    assert called["with"] == {"lanes": "nightly"}
+    assert list(called["with"]) == ["lanes"]
     assert called["permissions"] == {"contents": "read", "packages": "read", "statuses": "read"}
     assert "needs" not in called
     for name, job in NIGHTLY["jobs"].items():

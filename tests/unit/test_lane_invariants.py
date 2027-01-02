@@ -2719,6 +2719,7 @@ VIEW_SUITE_LANES = {
     "chaos": " ".join(needed_labs("CHAOS_LABS")),
     "chaos-embedded": " ".join(needed_labs("CHAOS_EMBEDDED_LABS")),
     "console-release-bed": " ".join(needed_labs("CONSOLE_RELEASE_LABS")),
+    "kmodcov-nightly-job": "kmodcov",
     "docs-captures": "$(CAPTURES_LABS)",
     "docs-captures-check": "$(CAPTURES_LABS)",
 }
@@ -2762,6 +2763,7 @@ BED_TARGETS_DIRECT = [
     "conformance-bed-guests",
     "kmodcov",
     "kmodcov-nightly",
+    "kmodcov-nightly-job",
     "stability-unix",
     "stability-tunnel",
     "stability-embedded",
@@ -2819,6 +2821,7 @@ HOSTLESS_TARGETS = [
     "check-vocabulary",
     "conformance",
     "conformance-results",
+    "kmodcov-nightly-job-legs",
     "busybox",
     "busybox-cache",
     "busybox-drift",

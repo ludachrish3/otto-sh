@@ -3,21 +3,24 @@
 A kernel (an entry of the guests' build recipe) has three jobs: its ordinary guest tests, and the
 stability and chaos lanes with each compiler of ``kmodcov_routes.ROUTES``. :func:`jobs` lists them
 for a night, or for the weekly night, which boots the debug guests twice and judges the memory of
-the guests in ``MEMORY_BOOTS``. The job rows, their time limits and the collection of the tests
-all come from here.
+the guests in ``MEMORY_BOOTS``. The job rows, their time limits, what ``make kmodcov-nightly-job``
+runs (:func:`main`) and the collection of the tests all come from here.
 
 Collection asks for its job by two variables, ``OTTO_KMODCOV_JOB=<kernel>/<part>`` and
-``OTTO_KMODCOV_WEEKLY=1`` (:func:`asked_job`). Two things keep a job to its own tests and to all of
-them: a module that has nothing to run in the job is an error when it is collected
-(:meth:`Job.guests_of`), never a run with no test, and so is a run whose modules are not exactly
-those of one of :attr:`Job.legs` (:meth:`Job.leg_of`, asked by ``tests/e2e/cov/conftest.py``).
+``OTTO_KMODCOV_WEEKLY=1`` (:func:`asked_job`). Three things keep a job to its own tests and to all
+of them. A module that has nothing to run in the job is an error when it is collected
+(:meth:`Job.guests_of`), never a run with no test. So is a run whose modules are not exactly
+those of one of :attr:`Job.legs` (:meth:`Job.leg_of`), or that was told to take some of their tests.
+And a test of a job that is skipped fails. ``tests/e2e/cov/conftest.py`` asks for the last two.
 
 The script that writes the job rows runs without the project's environment, so this file and all
 it imports need the standard library alone.
 """
 
+import argparse
 import math
-from collections.abc import Callable, Iterable
+import sys
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
 
 from tests._ambient_env import ambient
@@ -166,8 +169,6 @@ MEMORY_BOOT_MIN = 10
 """A boot of ``MEMORY_BOOTS`` and its control boot: 20 minutes for both compilers together."""
 LEAK_PROOF_MIN = 7
 """The proof of the memory check: two boots on a plain guest, of 2 to 3.5 minutes each."""
-SET_UP_MIN = 4
-"""From the start of a job to the step that runs its tests."""
 
 # The limits below are room for what happens around the tests, not measured times.
 OPEN_S = 120
@@ -180,10 +181,32 @@ STOP_S = 180
 TEARDOWN_S = 120
 """From a test's own limit to its leg's, for the first test of a leg: it fails by itself, keeps
 its evidence and stops its guest, and the leg goes on to report it."""
+# The limits of the workflow's steps around the one that runs the tests (``guests-lane`` in
+# .github/workflows/bed.yml). A step that hangs ends at its own, and the job still saves what it
+# has. The set-up took 1 to 3 minutes where it was measured: these are no estimate of it.
+CACHE_RESTORE_MIN = 5
+"""The kernel's files from the cache, 100 to 260 MB."""
+CACHE_SAVE_MIN = 5
+"""The same files into the cache, after a night that downloaded them."""
+FILES_MIN = 10
+"""The download of the kernel's files."""
+STAGING_MIN = 10
+"""The build trees and the compilers."""
+BRING_UP_MIN = 20
+"""The bed."""
+OTHER_SET_UP_MIN = 5
+"""Every step before the tests that has no limit there, all together: the checkout, the tools,
+the base images, and the checks of the kernel's files. It is room and no limit: one of them that
+hangs is ended by the job's."""
+SET_UP_MIN = (
+    CACHE_RESTORE_MIN + FILES_MIN + CACHE_SAVE_MIN + STAGING_MIN + BRING_UP_MIN + OTHER_SET_UP_MIN
+)
 DIAGNOSTICS_MIN = 5
-"""The limit of the workflow's diagnostics step, which runs after the tests."""
-UPLOAD_MIN = 3
-"""The uploads after it, which have no limit of their own there."""
+RESULTS_MIN = 5
+"""The upload of every job's results."""
+EVIDENCE_MIN = 5
+"""The upload of a failed job's evidence."""
+UPLOAD_MIN = RESULTS_MIN + EVIDENCE_MIN
 
 
 @dataclass(frozen=True)
@@ -328,8 +351,10 @@ class Job:
     def test_limit_s(self) -> int:
         """The most one test may take, in any leg of the job.
 
-        It is sized for a leg's first test. A later one that hangs may meet the leg's limit
-        first: pytest is then told to end, which stops the run and names no failed test.
+        It comes from the shorter leg, the chaos lane's, and still has to hold the longest test: the
+        stability lane's first, with the control boot that it runs before its own. A later one
+        that hangs may meet the leg's limit first: pytest is then told to end, which stops the run
+        and names no failed test.
         """
         return min(leg.limit_s for leg in self.legs) - TEARDOWN_S
 
@@ -341,8 +366,8 @@ class Job:
 
     @property
     def limit_minutes(self) -> int:
-        """The limit of the whole job, rounded up to ten minutes."""
-        around = 2 * SET_UP_MIN + DIAGNOSTICS_MIN + UPLOAD_MIN
+        """The limit of the whole job, rounded up to ten minutes: every step's own, added up."""
+        around = SET_UP_MIN + DIAGNOSTICS_MIN + UPLOAD_MIN
         return math.ceil((self.step_minutes + around) / 10) * 10
 
 
@@ -422,3 +447,30 @@ def guests_asked(module: str) -> "tuple[str, ...] | None":
     """Return the guests *module* runs on in the job this process collects for; None for no job."""
     asked = asked_job()
     return None if asked is None else asked.guests_of(module)
+
+
+def main(argv: "Sequence[str] | None" = None) -> int:
+    """Print the legs of the job the two variables name, one a line; return the exit status.
+
+    The fields of a line are the leg's name, its limit in seconds, its markers and its modules,
+    with a tab between two of them. A job the plan does not have, or none, is refused on stderr.
+    """
+    parser = argparse.ArgumentParser(description=main.__doc__.splitlines()[0])  # type: ignore[union-attr]
+    parser.add_argument("verb", choices=["legs"])
+    parser.parse_args(argv)
+    why = f"{JOB_VARIABLE} names no job"
+    try:
+        asked = asked_job()
+    except ValueError as exc:
+        asked, why = None, str(exc)
+    if asked is None:
+        sys.stderr.write(f"kmodcov_nightly_plan: {why}\n")
+        return 2
+    for leg in asked.legs:
+        fields = (leg.name, str(leg.limit_s), leg.markers, " ".join(leg.modules))
+        sys.stdout.write("\t".join(fields) + "\n")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

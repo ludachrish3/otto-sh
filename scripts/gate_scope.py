@@ -259,6 +259,7 @@ UNIT_TREES = {
         "tests/unit/test_kmodcov_log_watch.py",
         "tests/unit/test_kmodcov_matrix.py",
         "tests/unit/test_kmodcov_methods_data.py",
+        "tests/unit/test_kmodcov_nightly_plan.py",
         # the stub kernel headers that test preprocesses the demo against
         "tests/unit/data/kmod_stub",
         "tests/unit/test_kmodcov_nokbuild_example.py",
@@ -269,8 +270,11 @@ UNIT_TREES = {
         "tests/unit/test_kmodcov_toolchain.py",
         "tests/unit/test_kmodcov_toolchains_control.py",
         "tests/unit/test_provision_kmodcov_kernels.py",
+        "tests/unit/scripts/test_audit_kmodcov_releases.py",
+        "tests/unit/scripts/test_bed_guest_kmodcov.py",
         "tests/unit/scripts/test_build_kmodcov_guest_images.py",
         "tests/unit/scripts/test_build_kmodcov_guest_cli.py",
+        "tests/unit/scripts/test_stage_kmodcov_inputs.py",
         # a module under another package's tree, not found by name: it tests the
         # kmod tool kind `kmodcov` builds (the standalone-name pin cannot see it)
         "tests/unit/host/test_kmod_tool_kind.py",
@@ -533,7 +537,9 @@ The guests' files and `gate_tip.py` (its ``LANE_KNOBS``) are here because
 ``scripts/bed/runner_bed.py`` imports them whatever bed it starts; the pins, because the
 `guest-files` job downloads by them; and the staging script, because the lane job runs it for an
 old kernel. Such a change reaches the bed
-(:attr:`Plan.reaches_bed`), so no stamp of a bed lane is carried across it."""
+(:attr:`Plan.reaches_bed`), so no stamp of a bed lane is carried across it. The old kernels'
+tables in ``tests/_fixtures``, which those scripts import too, are left out: the unit tests load
+them on every pull request, so one that does not load is red there."""
 GUARD_RIDERS = [
     "tests/unit/test_error_base.py",
     "tests/unit/test_declared_additions.py",

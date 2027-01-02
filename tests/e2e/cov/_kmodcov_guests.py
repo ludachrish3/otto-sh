@@ -32,7 +32,15 @@ from scripts.bed import module_guests
 from scripts.bed.common import BedError
 from tests._ambient_env import ambient
 from tests._fixtures import module_hosts
-from tests._fixtures.kmodcov_guests import GUEST_HOME, GUESTS, pinned_sha256, release_of, tree_id
+from tests._fixtures.kmodcov_guests import (
+    GUEST_HOME,
+    GUESTS,
+    installed_assets,
+    installed_name,
+    pinned_sha256,
+    release_of,
+    tree_id,
+)
 from tests._fixtures.kmodcov_nightly_plan import guests_asked
 from tests._fixtures.labdata import element_for, host_data
 from tests._fixtures.paths import CHECKOUT_ROOT
@@ -201,10 +209,10 @@ def guest_session(guest_id: str, *, results_dir: Path) -> Iterator[GuestSession]
     boot time would not be this boot's, and it is not this session's to stop.
     It is refused too while a module guest runs, or cannot be asked whether it does
     (:class:`ModuleGuestRunning`): the two kinds of guest never run side by side on one machine's
-    memory. An installed kernel image that is not the pinned one is refused before the start
-    (:class:`GuestImageMismatch`). It is hashed again once the guest has logged in, when
-    QEMU has long read it: a provisioner may have replaced it between the first hash and
-    the start, so an image that is no longer the pin fails the same way, and the unit is stopped.
+    memory. An installed kernel image or initramfs that is not the pinned one is refused before the
+    start (:class:`GuestImageMismatch`). Both are hashed again once the guest has logged in, when
+    QEMU has long read them: a provisioner may have replaced one between the first hash and
+    the start, so a file that is no longer its pin fails the same way, and the unit is stopped.
     """
     if guest_id not in GUESTS:
         raise ValueError(f"{guest_id} is not a kmodcov guest; expected one of {', '.join(GUESTS)}")
@@ -216,9 +224,9 @@ def guest_session(guest_id: str, *, results_dir: Path) -> Iterator[GuestSession]
     if state.strip() == "active":
         raise GuestAlreadyRunning(f"{unit} is already active on {HOP}; refusing to reuse it")
     _refuse_beside_module_guests(guest_id)
-    # Read once: both checks hold the image to one pin, whatever happens to the pin file.
-    pinned = pinned_sha256(f"{guest_id}.bzImage")
-    _verify_image(guest_id, pinned, "not started")
+    # Read once: both checks hold a file to one pin, whatever happens to the pin file.
+    pinned = {installed_name(asset): pinned_sha256(asset) for asset in installed_assets(guest_id)}
+    _verify_installed(guest_id, pinned, "not started")
     try:
         rc, out = _hop(f"sudo -n systemctl start {shlex.quote(unit)}")
         if rc != 0:
@@ -243,12 +251,13 @@ def guest_session(guest_id: str, *, results_dir: Path) -> Iterator[GuestSession]
                 "NOSSH": f"gave a telnet login but refused ssh for {LOGIN_BUDGET_S:.0f} s",
             }.get(verdict[0] if verdict else "", f"could not be probed (rc={rc} {out!r})")
             raise GuestStopped(guest_id, why, console_log)
-        _verify_image(guest_id, pinned, "refused, its image changed while the guest was starting")
+        changed = "refused, a file it boots from changed while it was starting"
+        _verify_installed(guest_id, pinned, changed)
         yield GuestSession(
             host_id=f"{guest_id}-qemu",
             console_log=console_log,
             boot_to_login_s=float(verdict[1]),
-            image_sha256=pinned,
+            image_sha256=pinned["bzImage"],
         )
     finally:
         _tear_down(guest_id, unit, console_log, in_flight=sys.exc_info()[1])
@@ -308,29 +317,30 @@ def _refuse_beside_module_guests(guest_id: str) -> None:
 
 
 class GuestImageMismatch(AssertionError):  # noqa: N818 -- reads as the state it reports
-    """The kernel image installed on test1 is not the one this checkout pins."""
+    """The kernel image or the initramfs installed on test1 is not the one this checkout pins."""
 
 
-def _verify_image(guest_id: str, pinned: str, refusal: str) -> None:
-    """Refuse *guest_id* unless its kernel image on test1 has the sha256 *pinned*.
+def _verify_installed(guest_id: str, pinned: "dict[str, str]", refusal: str) -> None:
+    """Refuse *guest_id* unless each file test1 boots it from has its sha256 in *pinned*.
 
-    *refusal* says in the error what the guest is refused for.
+    *pinned* is by the file's name there. *refusal* says in the error what the guest is refused for.
 
-    test1 holds one image per guest id, installed by whichever checkout provisioned it
-    last, so it may be another release's.
+    test1 holds one set of files per guest id, installed by whichever checkout provisioned it
+    last, so they may be another release's.
     """
-    image = f"{GUEST_HOME}/{guest_id}/bzImage"
-    rc, out = _hop(f"sha256sum {shlex.quote(image)}")
-    found = out.split()[0] if rc == 0 and out.strip() else f"unreadable (rc={rc} {out!r})"
-    if found != pinned:
-        raise GuestImageMismatch(
-            f"kmodcov guest {guest_id} {refusal}: the sha256 of {HOP}:{image} is {found}, "
-            f"this checkout pins {pinned}; install the pinned image with `vagrant provision "
-            f"{HOP} --provision-with kmodcov-guests`, run on the Vagrant host from a checkout "
-            f"with these pins ({HOP} reads them from /vagrant); this replaces the image for "
-            "every checkout using the bed. Its build tree comes from "
-            f"`scripts/provision_kmodcov_kernels.sh {tree_id(guest_id)}`"
-        )
+    for name, pin in pinned.items():
+        path = f"{GUEST_HOME}/{guest_id}/{name}"
+        rc, out = _hop(f"sha256sum {shlex.quote(path)}")
+        found = out.split()[0] if rc == 0 and out.strip() else f"unreadable (rc={rc} {out!r})"
+        if found != pin:
+            raise GuestImageMismatch(
+                f"kmodcov guest {guest_id} {refusal}: the sha256 of {HOP}:{path} is {found}, "
+                f"this checkout pins {pin}; install the pinned files with `vagrant provision "
+                f"{HOP} --provision-with kmodcov-guests`, run on the Vagrant host from a checkout "
+                f"with these pins ({HOP} reads them from /vagrant); this replaces them for "
+                "every checkout using the bed. Its build tree comes from "
+                f"`scripts/provision_kmodcov_kernels.sh {tree_id(guest_id)}`"
+            )
 
 
 class GuestTeardownFailed(AssertionError):  # noqa: N818 -- reads as the state it reports

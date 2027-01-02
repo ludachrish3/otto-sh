@@ -3,8 +3,8 @@
 ``up`` writes the **bed file** last, and ``run`` names it to the lane as ``OTTO_BED_FILE``. The
 tests read from it which of the local bed's locks this bed does not need, and the copies of a
 guest (``scripts/bed/guest_copies.py``); ``run`` reads which start
-of each guest it has to find again after the lane. It also says which kernel's old-kernel guests
-were asked for. The local bed has no bed file.
+of each guest it has to find again after the lane, and whether the bed is the one that an old
+kernel's lane asks for. The local bed has no bed file.
 """
 
 from __future__ import annotations
@@ -46,6 +46,9 @@ class BedFile:
     kmodcov_kernel: str = ""
     """The one kernel whose old-kernel guests ``BED_KMODCOV_KERNEL`` asked for, or empty when it
     named none: then the bed has those of every kernel, if its view holds them at all."""
+
+    accel: str = ""
+    """What the guests that can run on KVM were asked to run on: ``kvm`` or ``tcg``."""
 
 
 def write(path: Path, bed: BedFile) -> None:

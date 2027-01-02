@@ -4,12 +4,17 @@ The cell is the real ``tech1`` lab file. ``flat_hosts(with_labs=True)`` reads th
 memberships without loading a lab, so the oracle below shares no decision with the code under test.
 """
 
+import fnmatch
+import re
+from pathlib import Path
+
 import pytest
 
 from otto.labs.errors import LabRepositoryError
 from scripts.bed import guest_scripts as module
 from scripts.bed.guest_files import READERS, RECIPE, takes_files
 from scripts.bed.guest_scripts import GUEST_SCRIPTS, GuestScript, bed_view
+from tests._fixtures.kmodcov_guests import test1_run_sh
 from tests._fixtures.labdata import flat_hosts, lab_data_path
 from tests._fixtures.paths import CHECKOUT_ROOT
 
@@ -237,3 +242,17 @@ def test_a_script_has_a_fetch_verb_exactly_when_the_recipe_says_it_downloads_fil
     for script in GUEST_SCRIPTS:
         text = (CHECKOUT_ROOT / "scripts" / "bed" / "guests" / f"{script.name}.sh").read_text()
         assert ("\nrole_fetch() {\n" in text) is (f"{script.name}.sh" in RECIPE), script.name
+
+
+def test_the_on_demand_guests_units_and_serial_logs_are_where_the_row_says():
+    """The diagnostics read them by these two facts, and would save nothing for a wrong one."""
+    (row,) = [script for script in GUEST_SCRIPTS if script.on_demand]
+    template = Path(__file__).parent / "data" / "kmodcov_guests" / "kmodcov-guest@.service"
+    assert template.is_file()
+    for gid in ("kg313-64", "kg313-64-plain"):
+        assert fnmatch.fnmatchcase(template.name.replace("@", f"@{gid}"), row.demand_units)
+        run_sh = test1_run_sh(
+            gid, hop_ip="10.0.0.1", guest_ip="10.0.0.2", tap="t0", port=1, accel="kvm"
+        )
+        (log,) = re.findall(r"logfile=([^,]+),", run_sh)
+        assert fnmatch.fnmatchcase(log, row.serial_logs)

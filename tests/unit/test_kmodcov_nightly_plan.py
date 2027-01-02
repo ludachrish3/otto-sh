@@ -8,16 +8,19 @@ import os
 import re
 import subprocess
 import sys
+from pathlib import Path
 
 import pytest
-import yaml
 
+from otto.config.env import without_otto_env
 from tests._ambient_env import AMBIENT_OPT_INS
 from tests._fixtures import kmodcov_guests, kmodcov_routes
 from tests._fixtures import kmodcov_nightly_plan as plan
+from tests._fixtures.conformance_child import conformance_child_env
 from tests._fixtures.make_recipes import makefile_live_recipe
 from tests._fixtures.paths import CHECKOUT_ROOT
 from tests.e2e.cov import _kmodcov_lanes as lanes
+from tests.e2e.cov._kmodcov_lane_records import LANE_MARKERS
 
 # It tests the kernel-coverage lanes' helpers, which run on one Python only.
 pytestmark = pytest.mark.interpreter_agnostic
@@ -194,8 +197,9 @@ def test_the_weekly_run_is_a_job_or_it_is_refused(monkeypatch):
 def test_every_variable_of_these_lanes_is_a_choice_or_known_not_to_be_one():
     """A new one that chooses tests must be refused beside a job, or it would change it unseen."""
     no_choice = {
-        # Where the kernels are, and whether and how their trees get there.
+        # Where the kernels and the guests' files are, and whether and how they get there.
         "OTTO_KMODCOV_KERNELS_DIR",
+        "OTTO_KMODCOV_GUEST_CACHE",
         "OTTO_KMODCOV_STAGE_TREES",
         "OTTO_KMODCOV_NO_PULL",
         # Passed by a test to the otto run it starts.
@@ -266,25 +270,185 @@ def test_a_lane_refuses_a_job_that_does_not_run_it(monkeypatch):
             cases()
 
 
+# What `make` is told.
+
+
+@pytest.mark.parametrize("weekly", [False, True])
+def test_the_command_line_prints_the_legs_of_the_job_the_variables_name(
+    monkeypatch, capsys, weekly
+):
+    for job in plan.jobs(weekly):
+        _ask(monkeypatch, job)
+        assert plan.main(["legs"]) == 0
+        printed = [line.split("\t") for line in capsys.readouterr().out.splitlines()]
+        assert printed == [
+            [leg.name, str(leg.limit_s), leg.markers, " ".join(leg.modules)] for leg in job.legs
+        ]
+
+
+@pytest.mark.parametrize(
+    ("asked", "why"),
+    [("", "names no job"), ("/gcc", "names no kernel"), ("kg9-64/gcc", "kg9-64 is not a kernel")],
+)
+def test_the_command_line_prints_no_leg_of_a_job_the_plan_does_not_have(
+    monkeypatch, capsys, asked, why
+):
+    monkeypatch.setenv(plan.JOB_VARIABLE, asked)
+    assert plan.main(["legs"]) == 2
+    said = capsys.readouterr()
+    assert said.out == ""
+    assert why in said.err
+
+
+# What the targets do with them: the real recipes, with `uv` a stub that writes down each call.
+
+UV_STUB = """#!/bin/sh
+case "$*" in
+*"kmodcov_nightly_plan legs") shift 2; exec {python} "$@" ;;
+*pytest*)
+  printf '%s|%s' "$OTTO_KMODCOV_JOB" "$OTTO_KMODCOV_WEEKLY" >> {log}
+  for word; do printf '|%s' "$word" >> {log}; done
+  printf '\\n' >> {log}
+  case "$*" in *"$RED_LEG"*) exit 3 ;; esac ;;
+*) printf '%s\\n' "$*" >> {log} ;;
+esac
+"""
+TIMEOUT_STUB = """#!/bin/sh
+while case "$1" in -*) true ;; *) false ;; esac; do
+  case "$1" in --kill-after=*) after=$1 ;; esac
+  shift
+done
+printf '%s %s ' "$after" "$1" >> {log}
+shift
+exec "$@"
+"""
+
+
+def _make(tmp_path, *words: str, red_leg: str = "no leg") -> "tuple[int, list[str], str]":
+    """Run `make` *words* on the stubs; return its status, the calls and what it said.
+
+    It runs in a directory of its own: the recipes remove the records of the run before, and the
+    checkout's are somebody's results.
+    """
+    stubs, log = tmp_path / "bin", tmp_path / "calls"
+    stubs.mkdir(exist_ok=True)
+    log.write_text("")
+    for name, text in {"uv": UV_STUB, "timeout": TIMEOUT_STUB}.items():
+        (stubs / name).write_text(text.format(python=sys.executable, log=log))
+        (stubs / name).chmod(0o755)
+    inherited = without_otto_env(os.environ)
+    env = {k: v for k, v in inherited.items() if not k.startswith(("MAKE", "KMODCOV_"))}
+    env |= {"PATH": f"{stubs}:{env['PATH']}", "RED_LEG": red_leg}
+    env["PYTHONPATH"] = str(CHECKOUT_ROOT)
+    old = tmp_path / "reports/kmodcov-nightly/records/of-the-run-before.json"
+    old.parent.mkdir(parents=True, exist_ok=True)
+    old.touch()
+    makefile, junit = str(CHECKOUT_ROOT / "Makefile"), f"JUNIT_DIR={tmp_path}/junit"
+    run = subprocess.run(
+        ["make", "--no-print-directory", "-f", makefile, *words, junit],
+        cwd=tmp_path,
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=60,
+        check=False,
+    )
+    return run.returncode, log.read_text().splitlines(), run.stdout + run.stderr
+
+
+def _legs_as_run(job: plan.Job, junit: str) -> "list[str]":
+    """The calls of *job*'s legs, spelled from the plan."""
+    return [
+        "|".join(
+            [
+                f"--kill-after={plan.STOP_S}s {leg.limit_s} {job.selector}",
+                "1" if job.weekly else "",
+                *("run", "pytest", *leg.modules, "-m", leg.markers, "-n0"),
+                *("--randomly-dont-reorganize", "--no-cov"),
+                f"--junitxml={junit}/kmodcov-{leg.name}/kmodcov-{leg.name}.xml",
+            ]
+        )
+        for leg in job.legs
+    ]
+
+
+@pytest.mark.parametrize(
+    "job",
+    [
+        plan.job("kg313-64", "ordinary"),
+        plan.job("kg313-64", "clang21"),
+        plan.job("kg54-64", "gcc", weekly=True),
+    ],
+    ids=lambda job: job.name,
+)
+def test_the_target_runs_the_legs_of_the_plan_between_a_lease_and_its_return(tmp_path, job):
+    status, calls, said = _make(tmp_path, *job.command.split()[1:])
+    assert status == 0, said
+    taken, reaped, *legs, reaped_again, returned = calls
+    assert "bed_lease.py" in taken
+    assert "acquire --needs-lab kmodcov" in taken
+    assert "bed_reap.py" in reaped
+    assert "bed_reap.py" in reaped_again
+    assert " release " in returned
+    assert legs == _legs_as_run(job, f"{tmp_path}/junit")
+    assert not list(tmp_path.glob("reports/kmodcov-nightly/records/*")), "a run's records are its"
+
+
+@pytest.mark.parametrize("red", ["stability", "chaos"])
+@pytest.mark.parametrize(
+    "words", [["kmodcov-nightly"], ["kmodcov-nightly-job", "KERNEL=kg313-64", "PART=gcc"]]
+)
+def test_a_failed_leg_fails_the_target_and_keeps_no_other_from_running(tmp_path, words, red):
+    status, calls, _ = _make(tmp_path, *words, red_leg=f"kmodcov-{red}.xml")
+    assert status == 2
+    legs = [call for call in calls if "pytest" in call]
+    assert [call.rpartition("/")[2] for call in legs] == [
+        "kmodcov-stability.xml",
+        "kmodcov-chaos.xml",
+    ]
+    assert " release " in calls[-1], "a failed run gives the lease back"
+
+
+@pytest.mark.parametrize(
+    ("words", "why"),
+    [
+        (["PART=gcc"], "names no kernel"),
+        (["KERNEL=kg313-64"], "'' is no part"),
+        (["KERNEL=kg9-64", "PART=gcc"], "kg9-64 is not a kernel"),
+        (["KERNEL=kg313-64", "PART=icc"], "'icc' is no part"),
+        (["KERNEL=kg313-64", "PART=gcc", "WEEKLY=yes"], "WEEKLY"),
+    ],
+)
+def test_a_job_the_plan_does_not_have_fails_before_the_lease_is_taken(tmp_path, words, why):
+    status, calls, said = _make(tmp_path, "kmodcov-nightly-job", *words)
+    assert (status, calls) == (2, []), said
+    assert why in said
+
+
 # What a job collects, in a process of its own.
 
 
-def _collect(variables: "dict[str, str]", *arguments: str) -> "subprocess.CompletedProcess[str]":
-    env = {
-        name: value
-        for name, value in os.environ.items()
-        if not name.startswith(("OTTO_", "PYTEST_"))
-    }
-    options = ("--collect-only", "-q", "-n0", "--no-cov", "-p", "no:cacheprovider")
+COLLECT = ("--collect-only", "-q", "-n0", "--no-cov")
+
+
+def _pytest(
+    variables: "dict[str, str]", *arguments: str, cwd: Path = CHECKOUT_ROOT
+) -> "subprocess.CompletedProcess[str]":
+    inherited = without_otto_env(conformance_child_env())
+    env = {name: value for name, value in inherited.items() if not name.startswith("PYTEST_")}
     return subprocess.run(
-        [sys.executable, "-m", "pytest", *options, *arguments],
-        cwd=CHECKOUT_ROOT,
+        [sys.executable, "-m", "pytest", *arguments],
+        cwd=cwd,
         env={**env, **variables},
         capture_output=True,
         text=True,
         timeout=120,
         check=False,
     )
+
+
+def _collect(variables: "dict[str, str]", *arguments: str) -> "subprocess.CompletedProcess[str]":
+    return _pytest(variables, *COLLECT, "-p", "no:cacheprovider", *arguments)
 
 
 def _ids(run: "subprocess.CompletedProcess[str]") -> "list[str]":
@@ -434,21 +598,104 @@ def test_a_run_that_is_no_leg_of_its_job_is_an_error(selector, arguments, collec
     assert said in run.stderr
 
 
+@pytest.mark.parametrize(
+    ("given", "named"),
+    [
+        (["-k", "writers"], "-k"),
+        (["--deselect", f"{CHAOS}::test_the_library_survives"], "--deselect"),
+        (["--lf"], "--last-failed"),
+        (["--ff"], "--failed-first"),
+        (["--nf"], "--new-first"),
+        (["--sw"], "--stepwise"),
+        (["--sw-skip"], "--stepwise"),
+        ([f"{CHAOS}::test_the_library_survives_and_keeps_its_counts"], "a test's id"),
+    ],
+    ids=["k", "deselect", "last-failed", "failed-first", "new-first", "stepwise", "skip", "id"],
+)
+def test_a_run_told_to_take_some_tests_of_its_job_is_an_error(tmp_path, given, named):
+    """The modules are all there, so nothing else would say that tests are missing."""
+    module = [] if "::" in given[0] else [CHAOS]
+    # Not `_collect`: it turns off the cache, and with it the options of the last run's failures.
+    options = (*COLLECT, "-o", f"cache_dir={tmp_path}", *module, "-m", plan.LEGS["chaos"], *given)
+    job = plan.job("kg313-64", "clang21")
+    run = _pytest(_variables(job), *options)
+    assert run.returncode == pytest.ExitCode.USAGE_ERROR, run.stdout[-3000:] + run.stderr
+    assert f"ERROR: {plan.JOB_VARIABLE} {job.selector}: {named} " in run.stderr
+    # By hand the same run is a choice like any other.
+    if named == "-k":
+        _ids(_pytest({}, *options))
+
+
+@pytest.mark.parametrize("markers", ["", f"{plan.LEGS['chaos']} and not slow"])
+def test_a_run_that_selects_by_other_markers_than_its_leg_is_an_error(markers):
+    """Every module keeps a test, so the modules alone would not show it."""
+    job = plan.job("kg313-64", "clang21")
+    run = _collect(_variables(job), CHAOS, "-m", markers)
+    assert run.returncode == pytest.ExitCode.USAGE_ERROR, run.stdout[-3000:] + run.stderr
+    assert f"ERROR: {plan.JOB_VARIABLE} {job.selector}: -m {markers!r} is not how" in run.stderr
+
+
+@pytest.mark.parametrize(
+    ("selector", "status"),
+    [("kg54-64/gcc", pytest.ExitCode.TESTS_FAILED), ("", pytest.ExitCode.OK)],
+    ids=["job", "by-hand"],
+)
+def test_a_skipped_test_makes_a_job_red_and_is_named(tmp_path, selector, status):
+    """Run with the lanes' own hook, over tests that start no guest."""
+    hook = "from tests.e2e.cov.conftest import pytest_runtest_makereport\n"
+    empty = "".join(
+        f"@pytest.mark.{marker}\n"
+        "@pytest.mark.parametrize('case', [])\n"
+        f"def test_no_case_of_{marker}(case): pass\n"
+        for marker in LANE_MARKERS
+    )
+    (tmp_path / "conftest.py").write_text(hook)
+    (tmp_path / "test_some.py").write_text(
+        "import pytest\n"
+        "def test_runs(): pass\n"
+        "@pytest.mark.skip(reason='by a mark')\n"
+        "def test_marked(): pass\n"
+        "def test_inside(): pytest.skip('in its body')\n"
+        f"{empty}"
+    )
+    (tmp_path / "pytest.ini").write_text("[pytest]\n")
+    # Wide enough that no reason is cut.
+    environment = {
+        plan.JOB_VARIABLE: selector,
+        "PYTHONPATH": str(CHECKOUT_ROOT),
+        "COLUMNS": "200",
+    }
+    run = _pytest(environment, "-p", "no:cacheprovider", "-rA", cwd=tmp_path)
+    assert run.returncode == status, run.stdout + run.stderr
+    # A skip by a mark happens before the test starts, which pytest reports as an error.
+    failed = dict(re.findall(r"^(?:FAILED|ERROR) \S+::(\S+) - (.*)$", run.stdout, re.MULTILINE))
+    if not selector:
+        assert failed == {}
+        return
+    of_the_lanes = {f"test_no_case_of_{marker}[NOTSET]" for marker in LANE_MARKERS}
+    assert set(failed) == {"test_marked", "test_inside", *of_the_lanes}
+    for why in failed.values():
+        assert f"{plan.JOB_VARIABLE} {selector} runs all its tests, and this one" in why
+    assert "1 passed" in run.stdout
+    assert "by a mark" in run.stdout
+    assert "in its body" in run.stdout
+
+
 # The limits.
 
 LIMITS = {
     # Minutes: ordinary; GCC and Clang of a night; GCC and Clang of the weekly night.
-    "kg2616-64": (30, 70, 70, 80, 80),
-    "kg2616-32": (40, 70, 80, 80, 90),
-    "kg2625-64": (30, 80, 80, 90, 90),
-    "kg2625-32": (40, 80, 80, 90, 90),
-    "kg2632-64": (30, 90, 90, 100, 100),
-    "kg313-64": (40, 80, 80, 110, 110),
-    "kg44-64": (40, 80, 80, 90, 100),
-    "kg54-64": (40, 100, 90, 110, 100),
-    "kg515-64": (40, 90, 90, 100, 100),
-    "kg515-32": (40, 80, 80, 90, 90),
-    "kg617-64": (40, 120, 100, 130, 110),
+    "kg2616-64": (90, 130, 130, 140, 140),
+    "kg2616-32": (90, 130, 130, 140, 140),
+    "kg2625-64": (90, 130, 130, 140, 140),
+    "kg2625-32": (90, 130, 140, 140, 150),
+    "kg2632-64": (90, 140, 140, 150, 150),
+    "kg313-64": (90, 130, 130, 160, 160),
+    "kg44-64": (90, 140, 140, 150, 150),
+    "kg54-64": (90, 160, 140, 170, 150),
+    "kg515-64": (90, 150, 150, 160, 160),
+    "kg515-32": (90, 140, 140, 150, 150),
+    "kg617-64": (90, 170, 150, 180, 160),
 }
 
 
@@ -479,14 +726,14 @@ def test_every_leg_has_twice_its_planned_time_and_each_limit_lies_inside_the_nex
     weekly, pytestconfig
 ):
     suites_own = int(pytestconfig.getini("timeout"))
-    after = plan.DIAGNOSTICS_MIN + plan.UPLOAD_MIN
+    around = plan.SET_UP_MIN + plan.DIAGNOSTICS_MIN + plan.UPLOAD_MIN
     for job in plan.jobs(weekly):
         legs = job.legs
         for leg in legs:
             assert leg.limit_s >= round(2 * 60 * leg.planned_minutes, 3), (job.name, leg.name)
             assert job.test_limit_s + plan.TEARDOWN_S <= leg.limit_s, (job.name, leg.name)
         assert sum(leg.limit_s for leg in legs) + _room_s(job) <= job.step_minutes * 60, job.name
-        assert job.step_minutes + 2 * plan.SET_UP_MIN + after <= job.limit_minutes, job.name
+        assert job.step_minutes + around <= job.limit_minutes, job.name
         assert job.limit_minutes % 10 == 0, job.name
         # The ordinary tests name no limit of their own, so the suite's must come first.
         assert job.test_limit_s >= suites_own + 60, job.name
@@ -513,15 +760,6 @@ def test_the_plan_holds_what_was_measured_and_what_came_since():
 
 def test_a_leg_that_is_told_to_stop_has_the_time_the_makefile_gives_it():
     assert f"\nKMODCOV_STOP := --kill-after={plan.STOP_S}s\n" in MAKEFILE
-
-
-def test_the_time_after_the_tests_is_what_the_workflow_gives_its_last_steps():
-    workflow = yaml.safe_load((CHECKOUT_ROOT / ".github/workflows/bed.yml").read_text())
-    steps = workflow["jobs"]["guests-lane"]["steps"]
-    last = steps[[step.get("name") for step in steps].index("Run the lane") + 1 :]
-    limits = {step["name"]: step["timeout-minutes"] for step in last if "timeout-minutes" in step}
-    # The uploads have no limit there. One that gets one must be counted with it.
-    assert limits == {"Diagnostics, peak memory and disk": plan.DIAGNOSTICS_MIN}
 
 
 def test_a_lane_test_has_the_smaller_of_its_guests_limit_and_the_jobs(monkeypatch):

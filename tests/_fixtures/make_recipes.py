@@ -4,6 +4,8 @@ import functools
 import re
 from collections.abc import Callable
 
+from tests._fixtures import kmodcov_nightly_plan
+
 
 def is_commented_recipe(line: str) -> bool:
     """A recipe line make hands to the shell as a no-op comment.
@@ -27,7 +29,7 @@ def is_say_recipe(line: str) -> bool:
     return body.startswith("$(SAY)")
 
 
-RECIPE_MACROS = ("conformance_run",)
+RECIPE_MACROS = ("conformance_run", "kmodcov_leg")
 """The Makefile macros that hold a lane's pytest command, so a target that only CALLS one
 (`@$(call conformance_run,unix,all,)`) has no pytest line of its own for a reader to find."""
 
@@ -41,6 +43,25 @@ def macro_definition(text: str, name: str) -> "re.Match[str] | None":
     return re.search(rf"^{name} = (.*?)(?=\n[^\t])", text, re.MULTILINE | re.DOTALL)
 
 
+_PLANNED_LEG = "$(call kmodcov_leg,$$leg,$$limit,$$markers,$$modules)"
+"""The one call that takes its arguments from the plan of the old-kernel jobs, in a shell loop."""
+
+
+def _with_the_plans_legs(text: str) -> str:
+    """*text* with :data:`_PLANNED_LEG` written as a call for each leg the plan can give it.
+
+    So a reader of the Makefile sees the commands that run, with real markers and modules, and not
+    the names of shell variables.
+    """
+    calls = [
+        f"$(call kmodcov_leg,{leg},1,{markers},"
+        + " ".join(m.path for m in kmodcov_nightly_plan.MODULES.values() if m.leg == leg)
+        + ")"
+        for leg, markers in kmodcov_nightly_plan.LEGS.items()
+    ]
+    return text.replace(_PLANNED_LEG, "; \\\n\t    ".join(calls))
+
+
 def expand_macro_calls(text: str, names: "tuple[str, ...]" = RECIPE_MACROS) -> str:
     """*text* with each `$(call NAME,ARGS)` of the macros *names* replaced by NAME's body.
 
@@ -50,6 +71,7 @@ def expand_macro_calls(text: str, names: "tuple[str, ...]" = RECIPE_MACROS) -> s
     is dropped from the text (its body would otherwise read as a lane of its own). Calls to
     any other macro, such as `junitxml`, are left for the readers that already skip a make function.
     """
+    text = _with_the_plans_legs(text)
     for name in names:
         found = macro_definition(text, name)
         if found is None:

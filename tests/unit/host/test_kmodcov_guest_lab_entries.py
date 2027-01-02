@@ -26,6 +26,7 @@ from tests._fixtures.kmodcov_guests import (
     GUESTS,
     guest_ids,
     installed_assets,
+    installed_name,
     kernel_cmdline,
     kernel_entry,
     load_guest_recipe,
@@ -298,6 +299,7 @@ def test_run_sh_of_every_recipe_guest_uses_its_resolved_machine():
 
 def test_installed_assets_follow_the_word_size():
     assert installed_assets("kg515-32-gcov") == ["kg515-32-gcov.bzImage", "initramfs-32.cpio.gz"]
+    assert [installed_name(a) for a in installed_assets("kg515-32")] == ["bzImage", "initramfs"]
     assert installed_assets("kg515-32") == ["kg515-32.bzImage", "initramfs-32.cpio.gz"]
     assert installed_assets("kg617-64-gcov")[1] == "initramfs-64.cpio.gz"
     for gid in guest_ids(load_guest_recipe()):
@@ -323,7 +325,7 @@ def test_the_cli_prints_and_refuses():
     listed = _cli("installed-assets", "kg515-32-gcov")
     assert (listed.returncode, listed.stdout) == (
         0,
-        "kg515-32-gcov.bzImage\ninitramfs-32.cpio.gz\n",
+        "kg515-32-gcov.bzImage\tbzImage\ninitramfs-32.cpio.gz\tinitramfs\n",
     )
     assert "-accel kvm" in _cli("run-sh", "kg2616-64", *place, "kvm").stdout
     rows = _cli("test1-guests", "kg2616-64")

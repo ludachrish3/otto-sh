@@ -270,6 +270,8 @@ MAINTAINER_TARGETS = frozenset(
         "kmodcov",
         "kmodcov-matrix",
         "kmodcov-nightly",
+        "kmodcov-nightly-job",
+        "kmodcov-nightly-job-legs",
         "lab-reachability",
         "land",
         "lint-arch",

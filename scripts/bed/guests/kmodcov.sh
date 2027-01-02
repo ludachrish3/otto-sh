@@ -66,13 +66,11 @@ kmodcov_run_sh() {
 # kmodcov_put_images: the guest's kernel and initramfs, each copied only when it differs, under a
 # temporary name in the same directory and then renamed: a guest never boots a half-copied image.
 kmodcov_put_images() {
-    local assets asset src dest
-    assets=$(python3 -I "$HELPER" installed-assets "$id")
-    for asset in $assets; do
-        case $asset in
-        initramfs-*) dest=$dir/initramfs ;;
-        *) dest=$dir/bzImage ;;
-        esac
+    local table assets row asset src dest
+    table=$(python3 -I "$HELPER" installed-assets "$id")
+    mapfile -t assets <<<"$table"
+    for row in "${assets[@]}"; do
+        asset=${row%%$'\t'*} dest=$dir/${row#*$'\t'}
         # As vagrant, whose cache it is. A file that is not the pinned one fails here. sudo drops the
         # caller's variables, and a dropped refusal of downloads would download, so it is named again,
         # with the directory that takes the cache's place.

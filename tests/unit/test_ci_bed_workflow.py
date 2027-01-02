@@ -25,11 +25,13 @@ import yaml
 from xdist.plugin import pytest_xdist_auto_num_workers
 
 from scripts.bed import ready_images
-from scripts.bed.hosted import RUNNER_LANES, job_name
-from scripts.bed.runner_bed import asked_copies
+from scripts.bed.hosted import NIGHTS, RUNNER_LANES, job_name, lanes_for
+from scripts.bed.runner_bed import asked_copies, asked_kernel
 from scripts.release_bed import RESULTS_FILE, results_artifact
 from tests._ambient_env import AMBIENT_OPT_INS
 from tests._fixtures import kmodcov_guests
+from tests._fixtures import kmodcov_nightly_plan as plan
+from tests._fixtures.gha_matrix import minutes_for
 from tests._fixtures.paths import CHECKOUT_ROOT
 
 pytestmark = pytest.mark.interpreter_agnostic
@@ -264,8 +266,11 @@ def test_the_admission_job_says_which_lanes_run_by_the_one_table():
     [lanes] = [s for s in admission["steps"] if s.get("id") == "lanes"]
     assert lanes["run"] == (
         "uv run --no-project --with tomli python scripts/bed/hosted.py lanes"
-        ' --event "$GITHUB_EVENT_NAME" --called "$CALLED_LANES" >> "$GITHUB_OUTPUT"'
+        ' --event "$GITHUB_EVENT_NAME" --called "$CALLED_LANES" --copies "$RUNS"'
+        ' >> "$GITHUB_OUTPUT"'
     )
+    [copies] = [s for s in admission["steps"] if s.get("id") == "copies"]
+    assert 'seq -s, 1 "$RUNS"' in copies["run"], "the same number makes the list of copies"
     assert "if" not in lanes, "every event has a lanes step"
     assert admission["steps"][-1] is lanes
 
@@ -352,6 +357,15 @@ def test_the_guests_job_asks_the_bed_for_the_copies_of_its_record(monkeypatch):
     (name,) = [n for n, v in GUESTS_JOB["env"].items() if v == "${{ matrix.record.copies }}"]
     monkeypatch.setenv(name, "bb1350=4")
     assert len(asked_copies()["bb1350"]) == 4
+
+
+def test_the_guests_job_asks_the_bed_for_the_kernel_of_its_record(monkeypatch):
+    """The name is the job's and not one step's: `up` reads it, and `run` to refuse another bed."""
+    where = "${{ matrix.record.kmodcov_kernel }}"
+    (name,) = [n for n, v in GUESTS_JOB["env"].items() if v == where]
+    monkeypatch.setenv(name, "kg313-64")
+    assert asked_kernel() == "kg313-64"
+    assert not [s["name"] for s in GUESTS_STEPS if name in s.get("env", {})]
 
 
 def test_the_view_and_the_python_are_the_local_beds():
@@ -606,26 +620,8 @@ def test_the_guests_lane_takes_the_firmware_and_brings_the_bed_up_with_it_before
     assert lane["run"].strip() == LANE_RUNS
     assert "if" not in lane
     assert "continue-on-error" not in lane
-    assert up["env"] == {
-        "GH_TOKEN": "${{ github.token }}",
-        "BED_KMODCOV_KERNEL": "${{ matrix.record.kmodcov_kernel }}",
-    }
-    bounded = (
-        _guests_step("Bring the bed up")["timeout-minutes"]
-        + lane["timeout-minutes"]
-        + _guests_step("Diagnostics")["timeout-minutes"]
-    )
-    preparation = _guests_step("Fetch the Zephyr workspaces")["timeout-minutes"]
-    others, with_products = _guests_timeouts()
-    headers = _guests_step("The headers, the compiler and kmod")["timeout-minutes"]
-    assert bounded + headers < others, "the module lane's packages are budgeted"
-    assert bounded + preparation < with_products, "the products lane's preparation is budgeted"
-    kept = _guests_step("Keep the results")
-    assert kept["continue-on-error"] is True
-    assert (
-        kept["with"]["name"]
-        == "bed-${{ matrix.record.lane }}-copy${{ matrix.copy }}-${{ github.run_attempt }}"
-    )
+    assert up["env"] == {"GH_TOKEN": "${{ github.token }}"}
+    assert _guests_step("Keep the results")["continue-on-error"] is True
 
 
 def test_the_guests_lane_shares_the_unix_jobs_setup_and_tree_check_and_the_copies():
@@ -854,17 +850,23 @@ def _kernel_steps() -> "list[dict[str, Any]]":
     return [s for s in GUESTS_STEPS if KERNEL_IF in s.get("if", "")]
 
 
-def test_a_lane_with_no_kernel_runs_none_of_a_kernels_steps_and_fetches_what_it_did():
-    """No record of the table names a kernel today: the field is then absent, which is empty."""
-    from scripts.bed.hosted import _record
+def _kernel_files_steps() -> "list[dict[str, Any]]":
+    """The steps that get an old kernel's files and stage them: all but the two on artifacts."""
+    processor, *files, evidence = _kernel_steps()
+    assert (processor["id"], evidence["uses"].split("@")[0]) == (
+        "processor",
+        "actions/upload-artifact",
+    )
+    return files
 
+
+def test_a_lane_with_no_kernel_runs_none_of_a_kernels_steps_and_fetches_what_it_did():
+    """The record of another lane has no such field, and GitHub reads that as an empty one."""
     fetch = _guests_step("Fetch the guest files")
     assert fetch["if"] == (
         "matrix.record.guest_files == 'true' && matrix.record.kmodcov_kernel == ''"
     )
     assert fetch["with"] == {"name": "guest-files", "path": KERNEL_FILES}
-    for key in RUNNER_LANES:
-        assert "kmodcov_kernel" not in _record(key), key
     for step in _kernel_steps():
         assert step["if"].startswith(KERNEL_IF), step["name"]
         assert "||" not in step["if"], step["name"]
@@ -872,7 +874,7 @@ def test_a_lane_with_no_kernel_runs_none_of_a_kernels_steps_and_fetches_what_it_
 
 def test_a_kernels_files_are_cached_by_kernel_and_pins_with_no_fallback():
     """A key that misses a part would give back another kernel's files, or old ones."""
-    key, restore, *_, save, _stage = _kernel_steps()
+    key, restore, *_, save, _stage = _kernel_files_steps()
     assert 'guest_files names --kernel "$KMODCOV_KERNEL" | sha256sum' in key["run"]
     for part in ("${RUNNER_ARCH}", "${KMODCOV_KERNEL}", "${hash}"):
         assert part in key["run"]
@@ -881,7 +883,7 @@ def test_a_kernels_files_are_cached_by_kernel_and_pins_with_no_fallback():
 
 
 def test_a_kernels_files_are_mended_and_verified_after_a_hit_too_and_before_any_use():
-    key, restore, fill, verify, save, stage = _kernel_steps()
+    key, restore, fill, verify, save, stage = _kernel_files_steps()
     assert fill["if"] == verify["if"] == stage["if"] == KERNEL_IF, "whether it was a hit or not"
     assert f"steps.{restore['id']}.outputs.cache-hit != 'true'" in save["if"]
     assert " fill " in fill["run"]
@@ -899,15 +901,108 @@ def test_a_kernels_files_are_mended_and_verified_after_a_hit_too_and_before_any_
 def test_the_lane_finds_a_kernels_trees_and_files_and_downloads_nothing():
     """A name that is not read, or that the suite's own conftest drops, would leave the tests with
     their defaults: another directory, and a download in the middle of a run."""
-    told = re.findall(r'echo "(\w+)=(\S+)" >> "\$GITHUB_ENV"', _kernel_steps()[-1]["run"])
+    told = re.findall(r'echo "(\w+)=(\S+)" >> "\$GITHUB_ENV"', _kernel_files_steps()[-1]["run"])
     assert dict(told) == {
         "KMODCOV_KERNELS_DIR": "$kernels",
         "OTTO_KMODCOV_KERNELS_DIR": "$kernels",
         kmodcov_guests.CACHE_VARIABLE: "$RUNNER_TEMP/guest-files",
         "OTTO_KMODCOV_NO_PULL": "1",
+        "KMODCOV_STAGE_TREES": "0",
     }
-    assert {name for name, _ in told if name.startswith("OTTO_")} <= set(AMBIENT_OPT_INS)
-    assert "KMODCOV_KERNELS_DIR ?=" in (CHECKOUT_ROOT / "Makefile").read_text()
+    makes_own = {"KMODCOV_KERNELS_DIR", "KMODCOV_STAGE_TREES"}
+    assert {name for name, _ in told} - makes_own <= set(AMBIENT_OPT_INS)
+    makefile = (CHECKOUT_ROOT / "Makefile").read_text()
+    for name in makes_own:
+        assert f"\n{name} ?=" in makefile, name
+
+
+_ALL_GUESTS_RECORDS = lanes_for("workflow_dispatch", json.dumps(list(RUNNER_LANES)))["guests"]
+"""The record of every lane this job can run."""
+_KERNEL_RECORDS = [r for r in _ALL_GUESTS_RECORDS if "kmodcov_kernel" in r]
+
+
+def _filled(text: str, record: "dict[str, str]", **contexts: str) -> str:
+    """*text* with each ``${{ name }}`` of it filled in: the record's fields, and *contexts*."""
+    known = {f"matrix.record.{k}": v for k, v in record.items()}
+    known |= {name.replace("__", "."): value for name, value in contexts.items()}
+    return re.sub(r"\$\{\{ ([\w.]+) \}\}", lambda m: known[m[1]], text)
+
+
+def _steps_of(record: "dict[str, str]") -> "list[dict[str, Any]]":
+    """The steps a job of *record* may run: those whose conditions on the record hold."""
+
+    def holds(condition: str) -> bool:
+        asked = re.findall(r"matrix\.record\.(\w+) (==|!=) '(\w*)'", condition)
+        return all((record.get(f, "") == value) is (op == "==") for f, op, value in asked)
+
+    return [step for step in GUESTS_STEPS if holds(step.get("if", ""))]
+
+
+def _limits_of(record: "dict[str, str]") -> "dict[str, int]":
+    return {
+        step["name"]: minutes_for(step["timeout-minutes"], record)
+        for step in _steps_of(record)
+        if "timeout-minutes" in step
+    }
+
+
+def test_every_limit_of_an_old_kernels_job_is_the_plans_and_they_fit_into_the_jobs():
+    """A limit that only the workflow knows is not in the job's, which then ends the job before
+    its own steps do: nothing of what explains it is kept."""
+    assert len(_KERNEL_RECORDS) == 66
+    for record in _KERNEL_RECORDS:
+        limits = _limits_of(record)
+        assert limits == {
+            "Restore the old kernel's files of these names": plan.CACHE_RESTORE_MIN,
+            "Keep the old kernel's files for the next run of these names": plan.CACHE_SAVE_MIN,
+            "Download the old kernel's files, or those the cache gave back damaged": plan.FILES_MIN,
+            "The build trees and the compilers of the old kernel's modules": plan.STAGING_MIN,
+            "Bring the bed up": plan.BRING_UP_MIN,
+            "Run the lane": int(record["lane_minutes"]),
+            "Diagnostics, peak memory and disk": plan.DIAGNOSTICS_MIN,
+            "Keep the results": plan.RESULTS_MIN,
+            "Keep the evidence of an old kernel's job that failed": plan.EVIDENCE_MIN,
+        }, record["lane"]
+        whole = minutes_for(GUESTS_JOB["timeout-minutes"], record)
+        assert sum(limits.values()) + plan.OTHER_SET_UP_MIN <= whole, record["lane"]
+
+
+def test_no_two_artifacts_of_a_run_or_of_its_attempts_have_one_name():
+    """The second upload of a name fails, and with it goes what one of the two jobs left."""
+    for event in NIGHTS:
+        names = [
+            _filled(
+                step["with"]["name"],
+                record,
+                matrix__copy=copy,
+                github__run_attempt=attempt,
+                job__status="failure",
+                steps__processor__outputs__suffix="-One-Model" * ("kmodcov_kernel" in record),
+            )
+            for record in lanes_for("schedule", event, 3)["guests"]
+            for step in _steps_of(record)
+            if step.get("uses", "").startswith("actions/upload-artifact@")
+            for copy in ("1", "2", "3")
+            for attempt in ("1", "2")
+        ]
+        assert len(names) > 2 * 33 * 6
+        assert len(set(names)) == len(names), event
+        assert not [name for name in names if not re.fullmatch(r"[\w.-]+", name)]
+
+
+def test_an_old_kernels_artifacts_name_its_processor_and_a_failed_job_keeps_the_evidence():
+    """Times of two processor models do not compare, and one night's jobs get several models."""
+    processor = _kernel_steps()[0]
+    assert "runner_bed processor)" in processor["run"]
+    assert 'echo "suffix=-$model" >> "$GITHUB_OUTPUT"' in processor["run"]
+    kept, evidence = GUESTS_STEPS[-2:]
+    assert "!success()" in evidence["if"], "a cancelled job's too"
+    for step in (kept, evidence):
+        assert "${{ steps.processor.outputs.suffix }}" in step["with"]["name"]
+    assert kept["if"].startswith("always()")
+    records = ["reports/kmodcov-nightly/records", "reports/kmodcov-observations"]
+    assert kept["with"]["path"].split() == ["reports/junit", "reports/bed", *records]
+    assert evidence["with"]["path"].split() == ["reports/kmodcov-nightly", "reports/kmodcov-guests"]
 
 
 # --- the jobs of ci.yml that choose, call and judge the hosted lanes ------------------------
@@ -1123,20 +1218,6 @@ def test_both_jobs_make_and_check_their_workspace_with_the_same_steps():
     assert CI_JOBS["bed"]["env"] == CI_JOBS["bed-scope"]["env"]
 
 
-# --- what a lane needs of the jobs it depends on, by its own record ---------------------------
-
-
-def _guests_timeouts() -> "tuple[int, int]":
-    """The guests job's time limit for a lane with no products and for one with: the two numbers
-    of the expression the job gives."""
-    found = re.fullmatch(
-        r"\$\{\{ matrix\.record\.products != '' && (\d+) \|\| (\d+) \}\}",
-        GUESTS_JOB["timeout-minutes"],
-    )
-    assert found, GUESTS_JOB["timeout-minutes"]
-    return int(found.group(2)), int(found.group(1))
-
-
 # --- the lane that builds the coverage products ----------------------------------------------
 
 PRODUCTS_IF = "matrix.record.products != ''"
@@ -1163,19 +1244,17 @@ def test_the_workspaces_are_fetched_or_made_by_the_script_for_the_group_of_the_l
         assert name not in [s.get("name") for s in GUESTS_STEPS], "the script does both"
 
 
-def test_the_guests_jobs_limit_covers_the_longest_lane_and_leaves_ten_minutes():
-    """Every step's limit of the longest lane, added up, and the 8 minutes of fetching."""
-    others, with_products = _guests_timeouts()
-    fixed = {
-        name: _guests_step(name)["timeout-minutes"]
-        for name in ("Bring the bed up", "Run the lane", "Diagnostics")
-    }
+def test_the_guests_jobs_limit_covers_every_other_lane_and_leaves_ten_minutes():
+    """Every step's limit of a lane, added up, and the 8 minutes of fetching."""
     products = _product_steps()[0]["timeout-minutes"]
-    headers = _guests_step("The headers, the compiler and kmod")["timeout-minutes"]
-    assert fixed["Bring the bed up"] * 60 == 30 * 60 + ready_images.IMAGES_LIMIT_S
     assert products * 60 >= 30 * 60 + ready_images.WORKSPACES_LIMIT_S
-    for key, lane in RUNNER_LANES.items():
-        steps = sum(fixed.values()) + products * bool(lane.products) + headers * lane.headers
-        assert steps + 10 <= (with_products if lane.products else others), key
-    kernel = sum(step.get("timeout-minutes", 0) for step in _kernel_steps())
-    assert sum(fixed.values()) + kernel + 10 <= others, "a lane of one old kernel"
+    for record in _ALL_GUESTS_RECORDS:
+        if record in _KERNEL_RECORDS:
+            continue
+        limits = _limits_of(record)
+        assert limits.pop("Keep the results") == 360, "GitHub's own: it has no limit here"
+        assert limits["Bring the bed up"] * 60 == 30 * 60 + ready_images.IMAGES_LIMIT_S
+        assert limits["Run the lane"] == _step("Run the lane")["timeout-minutes"]
+        whole = minutes_for(GUESTS_JOB["timeout-minutes"], record)
+        assert whole == (190 if record["products"] else 153), record["lane"]
+        assert sum(limits.values()) + 10 <= whole, record["lane"]

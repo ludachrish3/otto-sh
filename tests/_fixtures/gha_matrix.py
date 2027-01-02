@@ -3,10 +3,13 @@
 One renderer for every test that reads a workflow: the check-run names a job
 produces (``tests/unit/test_ci_gate_admission.py``) and the ``run:`` text each
 matrix row executes (``tests/unit/host/test_busybox_artifacts.py``) both
-substitute ``${{ matrix.<key> }}`` from the same rows.
+substitute ``${{ matrix.<key> }}`` from the same rows. A time limit that a job's record
+decides is read here too (:func:`minutes_for`).
 """
 
 import itertools
+import json
+import re
 
 
 def _axes(job: dict) -> dict:
@@ -54,6 +57,19 @@ def render(text: str, row: dict) -> str:
     for key, value in row.items():
         text = text.replace("${{ matrix." + key + " }}", str(value))
     return text
+
+
+def minutes_for(limit: "int | str", record: "dict[str, str]") -> int:
+    """A ``timeout-minutes`` for the job of *record* (``matrix.record``), as GitHub works it out.
+
+    A field the record lacks is empty.
+    """
+    if isinstance(limit, int):
+        return limit
+    body = limit.removeprefix("${{ ").removesuffix(" }}")
+    body = re.sub(r"matrix\.record\.(\w+)", lambda m: repr(record.get(m[1], "")), body)
+    body = body.replace("&&", "and").replace("||", "or")
+    return eval(body, {"__builtins__": {}, "fromJSON": json.loads})  # noqa: S307 -- our own file
 
 
 def expand_names(job_id: str, job: dict) -> list[str]:

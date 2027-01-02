@@ -57,7 +57,8 @@ and every command it runs has a time limit.
 ``up`` also reads ``BED_COPIES`` (``element=count``: ``scripts/bed/guest_copies.py``), asks the
 guest's script for the copies in its host's run file, and waits for and watches every copy. And it
 reads ``BED_KMODCOV_KERNEL``, the one kernel whose old-kernel guests the bed installs (empty: every
-one), and names it in the run file of the host that has them and in the bed file.
+one), and names it in the run file of the host that has them and in the bed file. ``run`` reads it
+too: a lane of one old kernel starts only on the bed of that kernel, with guests on KVM.
 
 ``up``'s last act is to write :data:`BED_FILE` (``scripts/bed/bed_file.py``), what the tests are
 told about this bed; ``up`` removes it before anything else, and so does ``down``.
@@ -237,6 +238,11 @@ QUEUE_LENGTH = "1000"
 """The transmit queue length of the lab VMs' network cards: the kernel's default for Ethernet."""
 MODULES = ("sch_netem", "sch_prio", "cls_u32", "8021q", "tun")
 """The kernel modules the link-impairment, VLAN and tunnel tests need on the runner."""
+BED_ROOT = "/opt/otto-bed"
+"""Where a host's image has the bed's scripts."""
+
+CPUINFO = Path("/proc/cpuinfo")
+
 ROLES_UNIT = "otto-bed.service"
 ROLES_TIMEOUT_S = 300
 """How long every host's roles may take: 5 to 9 s measured on a runner, the pulls of ``images``
@@ -1022,6 +1028,27 @@ def _journal_command(container: str, globs: "Sequence[str]", lines: int) -> "lis
     return ["docker", "exec", container, "sh", "-c", _UNIT_TAILS, "sh", str(lines), *globs]
 
 
+_DEMAND_TAILS = (
+    "n=$1; journalctl --no-pager -F UNIT | sort | while read -r unit; do "
+    'case $unit in $2) echo "== $unit"; journalctl --no-pager -n "$n" -u "$unit" </dev/null ;; '
+    "esac; done"
+)
+"""Prints the last lines of each unit that matches the pattern, by the names in the journal: systemd
+forgets a stopped instance of a template unit, and ``list-units`` then has none of a failed test."""
+
+_SERIAL_TAILS = 'for log in $2; do echo "== $log"; tail -n "$1" "$log"; done'
+
+
+def _demand_journal_command(container: str, units: str, lines: int) -> "list[str]":
+    """Return the command that prints the last *lines* of each unit of the pattern *units*."""
+    return ["docker", "exec", container, "sh", "-c", _DEMAND_TAILS, "sh", str(lines), units]
+
+
+def _serial_command(container: str, logs: str, lines: int) -> "list[str]":
+    """Return the command that prints the last *lines* of each file of the pattern *logs*."""
+    return ["docker", "exec", container, "sh", "-c", _SERIAL_TAILS, "sh", str(lines), logs]
+
+
 _CONSOLE_TAILS = ubuntu_ready.CONSOLE_TAILS
 
 
@@ -1269,6 +1296,7 @@ def up(
         starts=starts,
         copies=tuple(guest.copy for guest in copied if guest.copy is not None),
         kmodcov_kernel=asked_kernel(),
+        accel=accel,
     )
     bed_file.write(BED_FILE, bed)
 
@@ -1327,8 +1355,9 @@ def diagnostics(shell: Shell, out: Path) -> None:
 
     The runner's own come first, since a wedged host costs time. Per host: the boot journal, every
     process with what it waits for, failed units, the container's own log, addresses, peak memory
-    and disk, for a host that runs guests the last lines of its guest units' journal, and for each
-    Ubuntu guest the end of every file its console is written to (one a boot).
+    and disk, for a host that runs guests the last lines of its guest units' journal, for each
+    Ubuntu guest the end of every file its console is written to (one a boot), and for guests that
+    the tests start the end of each one's journal and serial log.
     Nothing here opens a host's console or logs in over its serial line.
     """
     _save(shell, out / "runner" / "ip-addr.txt", ["ip", "addr"])
@@ -1374,6 +1403,14 @@ def diagnostics(shell: Shell, out: Path) -> None:
                     where / f"guest-console-{ubuntu.element}.txt",
                     _console_command(name, ubuntu, 500),
                 )
+        here = {guest.script: guest.row for guest in view.guests if guest.hop == key}
+        for script in here.values():
+            if script.demand_units:
+                command = _demand_journal_command(name, script.demand_units, 500)
+                _save(shell, where / f"on-demand-units-{script.name}.txt", command)
+            if script.serial_logs:
+                command = _serial_command(name, script.serial_logs, 500)
+                _save(shell, where / f"on-demand-serial-{script.name}.txt", command)
 
 
 @dataclass(frozen=True)
@@ -1493,6 +1530,56 @@ def broken_guests(shell: Shell, starts: "Sequence[bed_file.GuestStart]") -> "lis
     return found
 
 
+def _kvm_command(container: str) -> "list[str]":
+    """Return the command that succeeds when *container*'s guests can use KVM.
+
+    It asks the guest scripts' own check, which `install` and `start` of a guest make too.
+    """
+    guests = f"{BED_ROOT}/scripts/bed/guests"
+    sourced = f". {BED_ROOT}/scripts/bed/provision/_lib.sh; . {guests}/_kvm.sh"
+    return ["docker", "exec", container, "bash", "-c", f"{sourced}; kvm_vagrant_opens"]
+
+
+def check_kernels_bed(shell: Shell, bed: bed_file.BedFile) -> None:
+    """Refuse *bed* for a lane that is not of the old kernel the bed was brought up for.
+
+    The lane's kernel is ``BED_KMODCOV_KERNEL``, as for :func:`up`. Such a lane runs on KVM alone:
+    its limits are measured there.
+
+    Raises:
+        BedError: The kernels differ, the guests were asked to run emulated, or the login that
+            runs them cannot open /dev/kvm.
+    """
+    asked = asked_kernel()
+    if bed.kmodcov_kernel != asked:
+        raise BedError(
+            f"the lane is {asked or 'no one kernel'}'s (BED_KMODCOV_KERNEL), and the bed was "
+            f"brought up for {bed.kmodcov_kernel or 'no one kernel'}"
+        )
+    if not asked:
+        return
+    if bed.accel != "kvm":
+        raise BedError(f"the lane of {asked} runs on kvm, and the bed's run on {bed.accel}")
+    table = hosts_table.read_hosts()
+    for hop in kernel_by_host(bed_view(view_labs())):
+        name = table["host"][hop]["name"]
+        opened = shell.run(_kvm_command(name), check=False, timeout_s=GUEST_PROBE_TIMEOUT_S)
+        if opened.returncode != 0:
+            why = opened.stderr.strip() or f"exit {opened.returncode}"
+            raise BedError(f"{name}: the login vagrant cannot open /dev/kvm ({why})")
+
+
+def processor_name() -> str:
+    """Return this machine's processor model, as a part of an artifact's name.
+
+    GitHub gives each job one of several models, and times from two of them do not compare. Only
+    letters, digits, points and hyphens are left: GitHub refuses a name with some of the others.
+    """
+    found = re.search(r"^model name\s*:(.*)$", CPUINFO.read_text(encoding="utf-8"), re.MULTILINE)
+    model = re.sub(r"[^A-Za-z0-9.]+", "-", found[1]).strip("-") if found else ""
+    return model or "unknown-processor"
+
+
 def run(
     shell: Shell, command: Sequence[str], *, init: "str | None" = None, log: "Path | None" = None
 ) -> int:
@@ -1503,16 +1590,18 @@ def run(
     (:func:`broken_guests`): one that is not intact is named, and the status is then not 0.
 
     Raises:
-        BedError: There is no command, no bed is up, or its bed file cannot be read.
+        BedError: There is no command, no bed is up, its bed file cannot be read, or it is not
+            the bed of the lane's old kernel (:func:`check_kernels_bed`).
     """
     if not command:
         raise BedError("run needs a command: runner_bed run -- COMMAND...")
     if not BED_FILE.is_file():
         raise BedError(f"no bed is up: {BED_FILE} is missing, which `up` writes last")
     try:
-        starts = bed_file.read(BED_FILE).starts
+        bed = bed_file.read(BED_FILE)
     except (OSError, ValueError) as exc:
         raise BedError(f"the bed file cannot be read: {exc}") from exc
+    check_kernels_bed(shell, bed)
     wrapped = isolated_command(
         command,
         user=getpass.getuser(),
@@ -1521,7 +1610,7 @@ def run(
         init=init or shutil.which("docker-init") or DOCKER_INIT,
     )
     status = shell.stream(wrapped, privileged=True, log=log)
-    broken = broken_guests(shell, starts)
+    broken = broken_guests(shell, bed.starts)
     for line in broken:
         print(f"runner_bed: a guest did not last the lane: {line}", file=sys.stderr)
     return status or int(bool(broken))
@@ -1542,7 +1631,7 @@ def main(argv: "list[str] | None" = None) -> int:
     """Run the command line; return its exit status."""
     parser = argparse.ArgumentParser(prog="runner_bed", description=__doc__.splitlines()[0])
     sub = parser.add_subparsers(dest="command", required=True)
-    for name in ("preflight", "down", "setup"):
+    for name in ("preflight", "down", "setup", "processor"):
         sub.add_parser(name)
     up_parser = sub.add_parser("up")
     up_parser.add_argument(
@@ -1584,6 +1673,8 @@ def main(argv: "list[str] | None" = None) -> int:
             )
         elif args.command == "down":
             down(shell)
+        elif args.command == "processor":
+            print(processor_name())
         elif args.command == "diagnostics":
             diagnostics(shell, args.out)
         elif args.command == "run":

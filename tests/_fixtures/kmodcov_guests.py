@@ -244,6 +244,14 @@ def installed_assets(gid: str, recipe: "dict | None" = None) -> "list[str]":
     return [f"{gid}.bzImage", f"initramfs-{word_of(gid, recipe)}.cpio.gz"]
 
 
+def installed_name(asset: str) -> str:
+    """Return the name test1 keeps *asset* of :func:`installed_assets` under, in its guest's home.
+
+    The same for every guest, whose ``run.sh`` then differs in the directory alone.
+    """
+    return "initramfs" if asset.startswith("initramfs-") else "bzImage"
+
+
 def config_asset(gid: str) -> str:
     """Return the asset that is guest *gid*'s kernel configuration.
 
@@ -303,6 +311,7 @@ def test1_run_sh(
     """
     entry = kernel_entry(load_guest_recipe() if recipe is None else recipe, gid)
     home = f"{GUEST_HOME}/{gid}"
+    kernel, initramfs = (f"{home}/{installed_name(a)}" for a in installed_assets(gid, recipe))
     log = f"/var/log/kmodcov-guests/{gid}.serial"
     # One line per option, its value (if any) on the same line.
     machine: "list[str]" = []
@@ -314,8 +323,8 @@ def test1_run_sh(
     lines = [
         *accelerator_options(entry["arch"], accel),
         *machine,
-        f"-kernel {home}/bzImage",
-        f"-initrd {home}/initramfs",
+        f"-kernel {kernel}",
+        f"-initrd {initramfs}",
         f'-append "{kernel_cmdline(gid, entry, ip=guest_ip, mask="255.255.255.252", gw=hop_ip)}"',
         f"-netdev tap,id=n0,ifname={tap},script=no,downscript=no",
         f"-device {GUEST_NIC},netdev=n0",
@@ -745,7 +754,8 @@ def main(argv: "list[str]") -> int:
     the shell side has the same one source and the same pin check.
     ``input-of-sha256 <sha256>`` does the same for the input :func:`input_named` finds.
     ``pin <asset>`` prints :func:`pinned_sha256` and fetches nothing.
-    ``installed-assets <gid>`` prints :func:`installed_assets`, one per line, and
+    ``installed-assets <gid>`` prints :func:`installed_assets`, one per line, each with a tab and
+    its :func:`installed_name`, and
     ``run-sh <gid> <hop ip> <guest ip> <tap> <port> <kvm|tcg>`` prints :func:`test1_run_sh`.
     ``test1-guests <kernel>`` prints the guests of a kernel (every guest when it is empty,
     :func:`guests_of_kernel`) as test1 keeps them, one per line: the id and its
@@ -778,7 +788,8 @@ def main(argv: "list[str]") -> int:
     if argv[0] in ("installed-assets", "run-sh", "test1-guests", "kernel-trees"):
         try:
             if argv[0] == "installed-assets":
-                text = "".join(f"{name}\n" for name in installed_assets(argv[1]))
+                found = installed_assets(argv[1])
+                text = "".join(f"{asset}\t{installed_name(asset)}\n" for asset in found)
             elif argv[0] == "kernel-trees":
                 text = "".join(f"{tree}\n" for tree in trees_of_kernel(argv[1]))
             elif argv[0] == "test1-guests":

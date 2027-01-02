@@ -12,8 +12,9 @@ three decisions it takes:
   two such lists and says which still have to run;
 * ``verdict``: the pure judgement of a run's jobs against that list.
 
-It is stdlib only, bar ``scripts.gate_scope`` and ``scripts.local_gate_status``, because CI runs it
-with ``uv run --no-project --with tomli python``, possibly from another checkout than the one it
+It is stdlib only, bar ``scripts.gate_scope``, ``scripts.local_gate_status`` and the plan of the
+old-kernel jobs (``tests/_fixtures/kmodcov_nightly_plan.py``), because CI runs it with
+``uv run --no-project --with tomli python``, possibly from another checkout than the one it
 judges: it puts its OWN checkout on ``sys.path`` and reads the judged one through ``--repo``.
 """
 
@@ -33,6 +34,7 @@ from scripts import gate_scope  # noqa: E402 -- path set up above
 from scripts.gate_stamp_common import GateError  # noqa: E402
 from scripts.local_gate_status import bed_evidence, gh_api, run_jobs  # noqa: E402
 from scripts.render_chaos_guest_seed import module_kernel_release  # noqa: E402
+from tests._fixtures import kmodcov_nightly_plan  # noqa: E402
 
 
 @dataclass(frozen=True)
@@ -48,12 +50,16 @@ class RunnerLane:
     that release (``render_chaos_guest_seed.module_kernel_release``). *by_hand* is a lane only a
     manual run (or a caller that asks) has: a pull request never runs it.
     *name* is the lane's job name when its goal does not say it (:func:`job_name`): a soak of a
-    target another row runs once. *nightly* is a lane the nightly run asks for
-    (:data:`NIGHTLY_LANES`); a manual run without a list leaves it out.
+    target another row runs once. *nightly* is a lane the nightly run asks for on six nights of the
+    week and *weekly* one it asks for on the seventh (:data:`NIGHTS`); a manual run without a list
+    leaves both out.
     *copies* is what the lane's bed takes more than one of, as ``runner_bed up`` reads it from
     ``BED_COPIES`` (``element=count``, ``scripts/bed/guest_copies.py``), or empty.
     *workers* is how many pytest workers a lane that leaves it to ``-n auto`` runs, or empty for
     one per processor: more, for a lane whose workers mostly wait for a guest to answer.
+    *kmodcov_kernel* is the one old kernel whose guests and files a lane needs (*guest_files* then
+    means that kernel's), *job_minutes* the limit of its job and *lane_minutes* that of the step
+    that runs it. Only such a lane has limits of its own; 0 is the workflow's.
     *records* is a lane whose job must keep one record of each item for the judge, and *judges*
     is the judge: it has no labs and no bed, and runs after the lanes that leave records.
     """
@@ -66,15 +72,24 @@ class RunnerLane:
     by_hand: bool = False
     name: str = ""
     nightly: bool = False
+    weekly: bool = False
     records: bool = False
     judges: bool = False
     copies: str = ""
     workers: str = ""
+    kmodcov_kernel: str = ""
+    job_minutes: int = 0
+    lane_minutes: int = 0
 
     @property
     def guests(self) -> bool:
         """Whether the lane's view holds guests: the lane takes a download of them."""
         return self.firmware or self.guest_files
+
+    @property
+    def scheduled(self) -> bool:
+        """Whether a night asks for the lane, and only a night or a list by hand runs it."""
+        return self.nightly or self.weekly
 
 
 RUNNER_LANES: "dict[str, RunnerLane]" = {
@@ -103,14 +118,20 @@ RUNNER_LANES: "dict[str, RunnerLane]" = {
     ),
     gate_scope.STABILITY_UNIX: RunnerLane("unix,busybox", guest_files=True),
     gate_scope.STABILITY_EMBEDDED: RunnerLane("embedded", firmware=True),
-    "make chaos": RunnerLane("unix,busybox,chaos", guest_files=True, by_hand=True, nightly=True),
-    "make chaos-embedded": RunnerLane("embedded", firmware=True, by_hand=True, nightly=True),
-    "make console-release-bed": RunnerLane("embedded", firmware=True, by_hand=True, nightly=True),
+    "make chaos": RunnerLane(
+        "unix,busybox,chaos", guest_files=True, by_hand=True, nightly=True, weekly=True
+    ),
+    "make chaos-embedded": RunnerLane(
+        "embedded", firmware=True, by_hand=True, nightly=True, weekly=True
+    ),
+    "make console-release-bed": RunnerLane(
+        "embedded", firmware=True, by_hand=True, nightly=True, weekly=True
+    ),
 }
-"""Lane key (the oracle's exact line, or a soak's own) to what ``bed.yml`` runs it on: the ONE
-table of what a runner can run. The command a job runs is the key itself. Every lane is hosted, as
-the rows of ``HOSTED_LANES`` say, but the six of :data:`NIGHTLY_LANES`: they report only and start
-by hand or by a caller, and no pull request gets them."""
+"""Lane key (the oracle's exact line, a soak's own or an old kernel's job's) to what ``bed.yml``
+runs it on: the ONE table of what a runner can run. The command a job runs is the key itself. Every
+lane is hosted, as the rows of ``HOSTED_LANES`` say, but those a night asks for (:data:`NIGHTS`):
+they report only and start by hand or by a caller, and no pull request gets them."""
 
 _SOAKS = (
     # (the single pass it repeats, its own line, its job name)
@@ -124,7 +145,23 @@ _SOAKS = (
 )
 for _once, _key, _name in _SOAKS:
     RUNNER_LANES[_key] = dataclasses.replace(
-        RUNNER_LANES[_once], by_hand=True, name=_name, nightly=True
+        RUNNER_LANES[_once], by_hand=True, name=_name, nightly=True, weekly=True
+    )
+
+for _job in (
+    *kmodcov_nightly_plan.jobs(weekly=False),
+    *kmodcov_nightly_plan.jobs(weekly=True),
+):
+    RUNNER_LANES[_job.command] = RunnerLane(
+        "kmodcov",
+        guest_files=True,
+        by_hand=True,
+        name=_job.name,
+        nightly=not _job.weekly,
+        weekly=_job.weekly,
+        kmodcov_kernel=_job.kernel,
+        job_minutes=_job.limit_minutes,
+        lane_minutes=_job.step_minutes,
     )
 
 GITHUB_ONLY = frozenset(
@@ -133,12 +170,18 @@ GITHUB_ONLY = frozenset(
 """The lane keys that only a job of the run can pass: a local run's result never stands in for
 one. The expected results are judged against what GitHub's own bed measured."""
 
-NIGHTLY_LANES: "tuple[str, ...]" = tuple(key for key, lane in RUNNER_LANES.items() if lane.nightly)
-"""The lane keys the nightly run asks ``bed.yml`` for, as ``lanes: nightly``: the three soaks, the
-two chaos lanes and the console-release proof."""
-
 NIGHTLY = "nightly"
-"""The word that names :data:`NIGHTLY_LANES` where a JSON list of lane keys is asked for."""
+WEEKLY = "weekly"
+NIGHTS: "dict[str, tuple[str, ...]]" = {
+    NIGHTLY: tuple(key for key, lane in RUNNER_LANES.items() if lane.nightly),
+    WEEKLY: tuple(key for key, lane in RUNNER_LANES.items() if lane.weekly),
+}
+"""The lanes the nightly run asks ``bed.yml`` for, by the word that names them where a JSON list of
+lane keys is asked for. Both nights have the three soaks, the two chaos lanes, the console-release
+proof and every job of the old-kernel guests; the weekly one has the longer form of those jobs."""
+
+MATRIX_LIMIT = 256
+"""The most jobs GitHub makes of one matrix; it refuses the whole run above it."""
 
 EVENTS = ("pull_request", "workflow_dispatch", "push")
 """The events :func:`lanes_for` answers for."""
@@ -189,31 +232,35 @@ def _record(key: str) -> "dict[str, str]":
         record["copies"] = lane.copies
     if lane.workers:
         record["workers"] = lane.workers
+    if lane.kmodcov_kernel:
+        record["kmodcov_kernel"] = lane.kmodcov_kernel
+        record["job_minutes"] = str(lane.job_minutes)
+        record["lane_minutes"] = str(lane.lane_minutes)
     if lane.headers:
         # Only for a lane that needs it: the other lanes' records are as they were.
         record["kernel_release"] = module_kernel_release()
     return record
 
 
-def lanes_for(event: str, called: str = "") -> "dict[str, list[dict[str, str]]]":
+def lanes_for(event: str, called: str = "", copies: int = 1) -> "dict[str, list[dict[str, str]]]":
     """Return the ``unix``, ``guests`` and ``results`` matrix records of a run of *event*.
 
     *called* is the JSON list of keys a calling workflow asks for: exactly those, in the table's
-    order, whatever the event; or the word :data:`NIGHTLY`, for the lanes of
-    :data:`NIGHTLY_LANES`. Otherwise a pull request runs every lane no CI job already hosts
+    order, whatever the event; or a word of :data:`NIGHTS`, for that night's lanes. *copies* is how
+    often the run has each lane. Otherwise a pull request runs every lane no CI job already hosts
     (``gate_scope.HOSTED_LANES``, so that no lane runs twice) and none that starts by hand
-    (``RunnerLane.by_hand``), a manual run runs every lane but the nightly ones, and a push runs
-    none (it only fills the caches). An unknown key, an empty list or an unknown event
-    raises :class:`HostedError`.
+    (``RunnerLane.by_hand``), a manual run runs every lane but those of the nights, and a push runs
+    none (it only fills the caches). An unknown key, an empty list, an unknown event or more jobs
+    than one matrix may have (:data:`MATRIX_LIMIT`) raises :class:`HostedError`.
     """
-    if called.strip() == NIGHTLY:
-        chosen = list(NIGHTLY_LANES)
+    if called.strip() in NIGHTS:
+        chosen = list(NIGHTS[called.strip()])
     elif called.strip():
         keys = _json_list(called, "the lanes asked for")
         if not keys:
             raise HostedError(
                 "the lanes asked for are an empty list: nothing to run (name lane keys or the word "
-                "nightly, or leave the list out for the run's own lanes)"
+                "nightly or weekly, or leave the list out for the run's own lanes)"
             )
         if not all(isinstance(k, str) for k in keys):
             raise HostedError("the lanes asked for are not a list of strings")
@@ -228,7 +275,7 @@ def lanes_for(event: str, called: str = "") -> "dict[str, list[dict[str, str]]]"
             if k not in gate_scope.HOSTED_LANES and not lane.by_hand
         ]
     elif event == "workflow_dispatch":
-        chosen = [k for k, lane in RUNNER_LANES.items() if not lane.nightly]
+        chosen = [k for k, lane in RUNNER_LANES.items() if not lane.scheduled]
     elif event == "push":
         chosen = []
     else:
@@ -239,6 +286,13 @@ def lanes_for(event: str, called: str = "") -> "dict[str, list[dict[str, str]]]"
         grouped["results" if lane.judges else "guests" if lane.guests else "unix"].append(
             _record(key)
         )
+    for group, records in grouped.items():
+        jobs = len(records) * copies
+        if jobs > MATRIX_LIMIT:
+            raise HostedError(
+                f"{len(records)} lanes of the {group} group in {copies} copies are {jobs} jobs, "
+                f"and GitHub takes at most {MATRIX_LIMIT} in one matrix: ask for fewer of either"
+            )
     return grouped
 
 
@@ -405,7 +459,11 @@ def _parser() -> argparse.ArgumentParser:
     lanes.add_argument(
         "--called",
         default="",
-        help="JSON list of the lane keys a caller asks for, or `nightly`; empty is no call",
+        help="JSON list of the lane keys a caller asks for, or `nightly` or `weekly`; "
+        "empty is no call",
+    )
+    lanes.add_argument(
+        "--copies", type=int, default=1, help="how often the run has each lane (bed.yml's `runs`)"
     )
     need = verbs.add_parser("needed", help="print the hosted lanes base..tip reaches, as JSON")
     need.add_argument("--repo", type=Path, default=Path.cwd())
@@ -482,7 +540,7 @@ def main(argv: "Sequence[str] | None" = None) -> int:
     args = _parser().parse_args(argv)
     try:
         if args.verb == "lanes":
-            chosen = lanes_for(args.event, args.called)
+            chosen = lanes_for(args.event, args.called, args.copies)
             for group in GROUPS:
                 print(f"{group}={json.dumps(chosen[group])}")
         elif args.verb == "needed":

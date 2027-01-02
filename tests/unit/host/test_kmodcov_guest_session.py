@@ -1,4 +1,4 @@
-"""A kmodcov guest starts only on the kernel image this checkout pins.
+"""A kmodcov guest starts only on the kernel image and the initramfs this checkout pins.
 
 test1 is a fake here: it answers the commands the session sends it, in order.
 """
@@ -14,14 +14,16 @@ from tests._fixtures import kmodcov_guests, module_hosts
 from tests.e2e.cov import _kmodcov_guests as guests
 
 GUEST = "kg54-64"
+INITRAMFS = "initramfs-64.cpio.gz"
 UNIT = f"kmodcov-guest@{GUEST}.service"
 OTHER = "0" * 64
 
 
 class _Hop:
-    """test1 with *installed* as the answer to ``sha256sum``, recording every command.
+    """test1 with *installed* as the answer to ``sha256sum`` of the image, recording every command.
 
-    *replaced*, when given, is the answer once the unit has been started.
+    *replaced*, when given, is the answer once the unit has been started. *initramfs* is the
+    answers for that file, before the start and after it; without it they are the pin.
     """
 
     def __init__(
@@ -29,7 +31,10 @@ class _Hop:
         installed: "tuple[int, str]",
         state: str = "inactive",
         replaced: "tuple[int, str] | None" = None,
+        initramfs: "tuple[tuple[int, str], tuple[int, str]] | None" = None,
     ) -> None:
+        pinned = _hashed(kmodcov_guests.pinned_sha256(INITRAMFS), "initramfs")
+        self.initramfs = (pinned, pinned) if initramfs is None else initramfs
         self.installed = installed
         self.replaced = installed if replaced is None else replaced
         self.state = state
@@ -39,6 +44,8 @@ class _Hop:
         self.calls.append(cmd)
         if cmd.startswith("systemctl is-active"):
             return (0 if self.state == "active" else 3), f"{self.state}\n"
+        if cmd.startswith("sha256sum") and cmd.endswith("/initramfs"):
+            return self.initramfs[self.started]
         if cmd.startswith("sha256sum"):
             return self.replaced if self.started else self.installed
         if cmd.startswith("python3 -c"):
@@ -73,8 +80,12 @@ def _bed(monkeypatch, installed: "tuple[int, str]", **kw: Any) -> _Hop:
     return hop
 
 
+def _hashed(digest: str, name: str) -> "tuple[int, str]":
+    return 0, f"{digest}  {kmodcov_guests.GUEST_HOME}/{GUEST}/{name}\n"
+
+
 def _image(digest: str) -> "tuple[int, str]":
-    return 0, f"{digest}  {kmodcov_guests.GUEST_HOME}/{GUEST}/bzImage\n"
+    return _hashed(digest, "bzImage")
 
 
 def _boot(results: Path) -> guests.GuestSession:
@@ -82,26 +93,30 @@ def _boot(results: Path) -> guests.GuestSession:
         return session
 
 
-def test_the_pinned_image_is_checked_before_the_start_and_yielded(monkeypatch, tmp_path):
-    pin = kmodcov_guests.pinned_sha256(f"{GUEST}.bzImage")
+def test_both_pinned_files_are_checked_before_the_start_and_before_the_guest_is_yielded(
+    monkeypatch, tmp_path
+):
+    pins = {n: kmodcov_guests.pinned_sha256(n) for n in (f"{GUEST}.bzImage", INITRAMFS)}
+    pin = pins[f"{GUEST}.bzImage"]
     hop = _bed(monkeypatch, _image(pin))
     asked: "list[str]" = []
 
     def pin_of(name: str) -> str:
         asked.append(name)
-        return pin
+        return pins[name]
 
     monkeypatch.setattr(guests, "pinned_sha256", pin_of)
-    hashing = f"sha256sum {kmodcov_guests.GUEST_HOME}/{GUEST}/bzImage"
+    home = f"{kmodcov_guests.GUEST_HOME}/{GUEST}"
     with guests.guest_session(GUEST, results_dir=tmp_path) as session:
         assert session.image_sha256 == pin
-        assert hop.calls.count(hashing) == 2, "yielded before the second check"
-    assert asked == [f"{GUEST}.bzImage"], "both checks compare with one reading of the pin"
-    check = hop.calls.index(hashing)
-    start = hop.calls.index(f"sudo -n systemctl start {UNIT}")
-    login = next(i for i, c in enumerate(hop.calls) if c.startswith("python3 -c"))
-    again = len(hop.calls) - 1 - hop.calls[::-1].index(hashing)
-    assert check < start < login < again
+        before_the_yield = list(hop.calls)
+    assert asked == list(pins), "both checks compare with one reading of the pins"
+    hashing = [f"sha256sum {home}/bzImage", f"sha256sum {home}/initramfs"]
+    start = before_the_yield.index(f"sudo -n systemctl start {UNIT}")
+    login = next(i for i, c in enumerate(before_the_yield) if c.startswith("python3 -c"))
+    assert start < login
+    assert before_the_yield[start - 2 : start] == hashing
+    assert before_the_yield[login + 1 :] == hashing
 
 
 def test_another_image_is_refused_and_the_unit_never_touched(monkeypatch, tmp_path):
@@ -142,11 +157,26 @@ def test_an_image_replaced_while_the_guest_starts_stops_the_unit_and_fails(
     ):
         pytest.fail("unverified guest was yielded")
     message = str(caught.value)
-    assert f"{GUEST} refused, its image changed while the guest was starting" in message
+    assert f"{GUEST} refused, a file it boots from changed while it was starting" in message
     assert (OTHER if replaced[0] == 0 else "unreadable") in message
     assert pin in message
     assert "vagrant provision test1 --provision-with kmodcov-guests" in message
     assert hop.started
+    assert hop.calls[-1] == f"sudo -n systemctl stop {UNIT}"
+
+
+def test_another_initramfs_is_refused_as_another_image_is(monkeypatch, tmp_path):
+    image = _image(kmodcov_guests.pinned_sha256(f"{GUEST}.bzImage"))
+    mine, other = (
+        _hashed(d, "initramfs") for d in (kmodcov_guests.pinned_sha256(INITRAMFS), OTHER)
+    )
+    hop = _bed(monkeypatch, image, initramfs=(other, other))
+    with pytest.raises(guests.GuestImageMismatch, match=rf"not started: .*/initramfs is {OTHER}"):
+        _boot(tmp_path)
+    assert not hop.started
+    hop = _bed(monkeypatch, image, initramfs=(mine, other))
+    with pytest.raises(guests.GuestImageMismatch, match=rf"refused, .*/initramfs is {OTHER}"):
+        _boot(tmp_path)
     assert hop.calls[-1] == f"sudo -n systemctl stop {UNIT}"
 
 

@@ -586,10 +586,16 @@ def test_the_bed_workflows_lane_steps_outlast_the_conformance_bed_cap() -> None:
     """
     import yaml
 
+    from scripts.bed.hosted import RUNNER_LANES
+    from tests._fixtures.gha_matrix import minutes_for
+
     cap = makefile_session_cap((CHECKOUT_ROOT / "Makefile").read_text(), "CONFORMANCE_BED_TIMEOUT")
     workflow = yaml.safe_load((CHECKOUT_ROOT / ".github/workflows/bed.yml").read_text())
+    record: "dict[str, str]" = {}  # neither half's record names a limit of its own
+    for key in ("make conformance-bed-unix", "make conformance-bed-guests"):
+        assert not RUNNER_LANES[key].lane_minutes, key
     steps = [
-        ("bed.yml", name, step["timeout-minutes"], "conformance-bed")
+        ("bed.yml", name, minutes_for(step["timeout-minutes"], record), "conformance-bed")
         for name, job in workflow["jobs"].items()
         for step in job.get("steps", [])
         if step.get("name") == "Run the lane" and name != "conformance-results"

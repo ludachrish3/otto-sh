@@ -2511,9 +2511,10 @@ def test_release_invokes_the_kmodcov_matrix_stage_which_runs_the_lane():
         f"`make release` does not invoke `{stage}`"
     )
     missing = _marker_lanes_a_stage_misses(stage, "kmodcov")
-    # The nightly lanes carry `kmodcov` and are no release stage: this one target, and in
-    # it these two selectors, which `make kmodcov` deselects.
-    assert missing == ["kmodcov-nightly"], (
+    # The nightly lanes carry `kmodcov` and are no release stage: the target that runs both
+    # lanes, with these two selectors, which `make kmodcov` deselects, and the one that runs
+    # one old kernel's share of them and of `make kmodcov`, as a job of its own.
+    assert missing == ["kmodcov-nightly", "kmodcov-nightly-job"], (
         f"`make {stage}` does not invoke the kmodcov lane(s) {missing}"
     )
     selectors = re.findall(r'-m\s+"([^"]*)"', _makefile_recipes()["kmodcov-nightly"])

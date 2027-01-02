@@ -15,7 +15,7 @@ rather than swallow.
 
 import pytest
 
-from tests._fixtures.kmodcov_nightly_plan import asked_job
+from tests._fixtures.kmodcov_nightly_plan import JOB_VARIABLE, Job, Leg, asked_job
 from tests.e2e.cov._kmodcov_cells import (
     CellBuildCache,
     TreeStager,
@@ -30,9 +30,56 @@ from tests.e2e.cov._kmodcov_observation import observations_dir, record_phase
 @pytest.hookimpl(wrapper=True)
 def pytest_runtest_makereport(item, call):
     report = yield
+    _fail_a_skip_in_a_job(report)
     record_phase(item, report, observations_dir())
     record_lane_phase(item, report, records_dir())
     return report
+
+
+def _fail_a_skip_in_a_job(report) -> None:
+    """Make a skipped test of a GitHub job a failed one: nobody looks for skips in a green night."""
+    job = asked_job()
+    if job is None or not report.skipped or hasattr(report, "wasxfail"):
+        return
+    why = report.longrepr[2] if isinstance(report.longrepr, tuple) else report.longreprtext
+    report.outcome = "failed"
+    report.longrepr = (
+        f"{JOB_VARIABLE} {job.selector} runs all its tests, and this one was skipped: {why}"
+    )
+
+
+TAKE_SOME = {
+    "keyword": "-k",
+    "deselect": "--deselect",
+    "lf": "--last-failed",
+    "failedfirst": "--failed-first",
+    "newfirst": "--new-first",
+    "stepwise": "--stepwise",
+}
+"""pytest's options, by the name it keeps each under, that leave out tests of a module by what they
+are called or by how the last run of them ended."""
+
+
+def _refuse_some_tests(job: Job, config) -> None:
+    """Raise ValueError when the command line asks for some tests of *job*'s modules only."""
+    given = [option for name, option in TAKE_SOME.items() if config.getoption(name, None)]
+    if any("::" in argument for argument in config.args):
+        given.append("a test's id")
+    if given:
+        raise ValueError(
+            f"{JOB_VARIABLE} {job.selector}: {', '.join(given)} asks for some of its tests, and a "
+            "job runs them all"
+        )
+
+
+def _refuse_other_markers(job: Job, leg: Leg, config) -> None:
+    """Raise ValueError when the run selects by other markers than *leg* of *job* does."""
+    given = config.getoption("markexpr")
+    if given != leg.markers:
+        raise ValueError(
+            f"{JOB_VARIABLE} {job.selector}: -m {given!r} is not how its {leg.name} tests are "
+            f"selected, which is {leg.markers!r}"
+        )
 
 
 def _loads_in_module_guests(item) -> bool:
@@ -72,18 +119,20 @@ def pytest_collection_modifyitems(items):
 
 
 def pytest_collection_finish(session):
-    """Refuse a run that a GitHub job started with other modules than one of its legs has.
+    """Refuse a run that a GitHub job started with other tests than one of its legs has.
 
-    A command that names too few of them would end green with tests missing. Asked after every
-    selection, so a marker expression that leaves a module no test is seen too. A module that
-    failed to collect fails the run by itself, with its own reason.
+    A command that names too few modules, or asks for some of their tests, would end green with
+    tests missing. Asked after every selection, so a marker expression that leaves a module no test
+    is seen too. A module that failed to collect fails the run by itself, with its own reason.
     """
     if session.testsfailed:
         return
     try:
         job = asked_job()
         if job is not None:
-            job.leg_of(item.nodeid.partition("::")[0] for item in session.items)
+            _refuse_some_tests(job, session.config)
+            leg = job.leg_of(item.nodeid.partition("::")[0] for item in session.items)
+            _refuse_other_markers(job, leg, session.config)
     except ValueError as exc:
         raise pytest.UsageError(str(exc)) from exc
 

@@ -23,6 +23,7 @@ from scripts import gate_scope
 from scripts.bed import hosted
 from scripts.local_gate_status import lane_context, lane_description, run_jobs
 from scripts.render_chaos_guest_seed import module_kernel_release
+from tests._fixtures import kmodcov_nightly_plan as plan
 from tests._fixtures.gitrepo import git_env
 from tests._fixtures.paths import CHECKOUT_ROOT
 from tests.unit.scripts._gate_repos import _git, _repo, _write
@@ -507,15 +508,67 @@ def test_the_table_is_the_runner_contract_each_lane_has_labs_downloads_and_produ
         gate_scope.STABILITY_UNIX: lane("unix,busybox", guest_files=True),
         gate_scope.STABILITY_EMBEDDED: lane("embedded", firmware=True),
     }
-    assert {k: v for k, v in hosted.RUNNER_LANES.items() if not v.nightly} == expected
-    assert sorted(hosted.NIGHTLY_LANES) == [
-        "make chaos",
-        "make chaos-embedded",
-        "make console-release-bed",
-        "make stability-embedded COUNT=5",
-        "make stability-tunnel COUNT=1 CYCLES=5",
-        "make stability-unix COUNT=10",
+    assert {k: v for k, v in hosted.RUNNER_LANES.items() if not v.scheduled} == expected
+
+
+ON_EVERY_NIGHT = [
+    "make chaos",
+    "make chaos-embedded",
+    "make console-release-bed",
+    "make stability-embedded COUNT=5",
+    "make stability-tunnel COUNT=1 CYCLES=5",
+    "make stability-unix COUNT=10",
+]
+
+
+@pytest.mark.parametrize(
+    ("word", "weekly"), [(hosted.NIGHTLY, False), (hosted.WEEKLY, True)], ids=["nightly", "weekly"]
+)
+def test_a_night_has_the_lanes_of_every_night_and_each_old_kernel_job_of_its_own_plan(word, weekly):
+    """A job that is missing, doubled or of the other night would be noticed by nobody."""
+    jobs = plan.jobs(weekly=weekly)
+    wanted = sorted([*ON_EVERY_NIGHT, *(job.command for job in jobs)])
+    for event in ("schedule", "workflow_dispatch", "pull_request"):
+        records = [r for group in hosted.lanes_for(event, word).values() for r in group]
+        assert sorted(r["command"] for r in records) == wanted, event
+        names = [r["lane"] for r in records]
+        assert len(set(names)) == len(names), event
+
+
+def test_an_old_kernels_record_has_its_kernel_and_the_limits_the_plan_gives_it():
+    both = [*plan.jobs(weekly=False), *plan.jobs(weekly=True)]
+    asked = hosted.lanes_for("workflow_dispatch", json.dumps([job.command for job in both]))
+    assert asked["unix"] == asked["results"] == []
+    assert asked["guests"] == [
+        {
+            "lane": job.name,
+            "command": job.command,
+            "labs": "kmodcov",
+            "firmware": "false",
+            "guest_files": "true",
+            "products": "",
+            "kmodcov_kernel": job.kernel,
+            "job_minutes": str(job.limit_minutes),
+            "lane_minutes": str(job.step_minutes),
+        }
+        for job in both
     ]
+
+
+def test_a_matrix_github_would_refuse_is_refused_with_both_numbers(capsys):
+    """Each job group is a matrix of its own, and a copy of every lane is a job of it."""
+    lanes = len(hosted.lanes_for("workflow_dispatch", "nightly")["guests"])
+    most = hosted.MATRIX_LIMIT // lanes
+    assert hosted.MATRIX_LIMIT == 256
+    assert hosted.lanes_for("workflow_dispatch", "nightly", most)["guests"]
+    said = rf"{lanes} lanes.*{most + 1} copies.*{lanes * (most + 1)} jobs.*256"
+    with pytest.raises(hosted.HostedError, match=said):
+        hosted.lanes_for("workflow_dispatch", "nightly", most + 1)
+    asked = ["lanes", "--event", "workflow_dispatch", "--called", "nightly", "--copies"]
+    assert hosted.main([*asked, str(most + 1)]) == 2
+    out = capsys.readouterr()
+    assert (out.out, "256" in out.err) == ("", True)
+    assert hosted.main([*asked, str(most)]) == 0
 
 
 def test_no_lane_that_starts_by_hand_is_hosted():
@@ -559,31 +612,30 @@ def _all_keys(groups):
     return [key for records in groups.values() for key in _keys(records)]
 
 
-def test_a_manual_run_has_every_lane_but_the_nightly_ones_and_a_push_has_none():
+SCHEDULED = [key for key, lane in hosted.RUNNER_LANES.items() if lane.scheduled]
+
+
+def test_a_manual_run_has_every_lane_but_the_scheduled_ones_and_a_push_has_none():
     every = hosted.lanes_for("workflow_dispatch")
-    assert sorted(_all_keys(every)) == sorted(set(hosted.RUNNER_LANES) - set(hosted.NIGHTLY_LANES))
+    assert sorted(_all_keys(every)) == sorted(set(hosted.RUNNER_LANES) - set(SCHEDULED))
     assert hosted.lanes_for("push") == _NO_LANE
 
 
-def test_the_nightly_lanes_are_in_a_call_but_never_in_a_pull_requests_or_a_manual_run():
-    nightly = list(hosted.NIGHTLY_LANES)
-    asked = hosted.lanes_for("pull_request", json.dumps(nightly))
-    assert sorted(_all_keys(asked)) == sorted(nightly)
-    for event in ("pull_request", "workflow_dispatch"):
+def test_the_scheduled_lanes_are_in_a_call_but_never_in_a_pull_requests_or_a_manual_run():
+    assert len(SCHEDULED) == len(ON_EVERY_NIGHT) + 66
+    asked = hosted.lanes_for("pull_request", json.dumps(SCHEDULED))
+    assert sorted(_all_keys(asked)) == sorted(SCHEDULED)
+    for event in ("pull_request", "push", "workflow_dispatch"):
         ran = hosted.lanes_for(event)
-        assert not set(nightly) & set(_all_keys(ran)), event
+        assert not set(SCHEDULED) & set(_all_keys(ran)), event
+    assert all(hosted.RUNNER_LANES[key].by_hand for key in SCHEDULED)
 
 
-def test_a_lane_the_local_gate_leaves_out_runs_in_the_nightly():
-    """Neither a gate nor a pull request runs a suspended lane, so the nightly must."""
-    assert set(gate_scope.SUSPENDED_LANES) <= set(hosted.NIGHTLY_LANES)
-
-
-def test_the_word_nightly_asks_for_the_nightly_lanes_on_any_event():
-    assert all(hosted.RUNNER_LANES[key].by_hand for key in hosted.NIGHTLY_LANES)
-    for event in ("schedule", "workflow_dispatch", "pull_request"):
-        asked = hosted.lanes_for(event, "nightly")
-        assert sorted(_all_keys(asked)) == sorted(hosted.NIGHTLY_LANES)
+def test_a_lane_the_local_gate_leaves_out_runs_every_night():
+    """Neither a gate nor a pull request runs a suspended lane, so each night must."""
+    for word in (hosted.NIGHTLY, hosted.WEEKLY):
+        asked = hosted.lanes_for("schedule", word)
+        assert set(gate_scope.SUSPENDED_LANES) <= set(_all_keys(asked)), word
 
 
 def test_a_record_names_the_job_the_command_and_the_labs():
@@ -763,6 +815,17 @@ def _verdict_ok(text: str) -> str:
     )
 
 
+_THE_PLANS_FILES = (
+    "tests/_ambient_env.py",
+    "tests/_fixtures/kmodcov_guest_pins.json",
+    "tests/_fixtures/kmodcov_guests.py",
+    "tests/_fixtures/kmodcov_nightly_plan.py",
+    "tests/_fixtures/kmodcov_routes.py",
+    "tests/_fixtures/kmodcov_route_support.json",
+)
+"""What the lane table reads of ``tests/``: the plan of the old-kernel jobs, and what that reads."""
+
+
 def _scratch(
     tmp_path: Path,
     *,
@@ -787,6 +850,8 @@ def _scratch(
         ignore=shutil.ignore_patterns("__pycache__", "*.pyc"),
         dirs_exist_ok=True,
     )
+    for path in _THE_PLANS_FILES:
+        _write(repo, path, (CHECKOUT_ROOT / path).read_text(encoding="utf-8"))
     _write(repo, "scripts/gate_scope.py", _with_table(base_gate_scope, base_table))
     if base_hosted is None:
         (repo / "scripts" / "bed" / "hosted.py").unlink()

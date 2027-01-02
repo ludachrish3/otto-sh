@@ -40,8 +40,9 @@ name: Nightly
 # afford. Its fast fixed hazard cases run on every push in ci.yml.
 #
 # Also runs the soak and chaos lanes of the lab bed on GitHub runners (`bed-lanes` below, which
-# calls bed.yml), each on a bed of its own: the stability soaks, both chaos lanes and the
-# console-release proof.
+# calls bed.yml), each on a bed of its own: the stability soaks, both chaos lanes, the
+# console-release proof, and the kernel-coverage library's tests on each old kernel. Those last ones
+# are longer in one night of the week (the second line of `schedule`).
 #
 # Deterministic gates (lint-python, typecheck-python, check-ts, docs) are
 # deliberately NOT duplicated here — they run on every push in ci.yml and
@@ -51,8 +52,10 @@ name: Nightly
 # sweep is the one exception (above).
 on:
   schedule:
-    # Nightly at 06:00 UTC. cron is in UTC regardless of repo timezone.
-    - cron: '0 6 * * *'
+    # Nightly at 06:00 UTC. cron is always in UTC. Sunday has a line of its own:
+    # `bed-lanes` reads which of the two started the run, and nothing else tells the nights apart.
+    - cron: '0 6 * * 1-6'
+    - cron: '0 6 * * 0'
   workflow_dispatch:
     inputs:
       count:
@@ -1204,10 +1207,39 @@ jobs:
           --deselect tests/unit/test_landing_ruleset.py::test_the_one_bypass_actor_is_the_admin_role_for_pull_requests_only
           --deselect tests/unit/test_landing_ruleset.py::test_the_repository_merges_by_rebase_only
 
-  # The soak and chaos lanes of the lab bed, each on a bed of its own on a GitHub runner, run by
-  # bed.yml. `nightly` names the lanes (scripts/bed/hosted.py's NIGHTLY_LANES), so no lane is named
-  # here. No other test job waits for it, and each lane is a job of its own in the called run, so a red
-  # lane hides no other. report-failure lists a red lane by its job name.
+  # The releases that the old-kernel jobs of `bed-lanes` have their files from, against the pins. Those
+  # jobs take them from the Actions cache, so none of them would notice a file that was replaced or
+  # removed. This one asks GitHub, downloads nothing and has no cache of the files.
+  kmodcov-releases:
+    name: Old-kernel releases (pins vs GitHub)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v7.0.1
+
+      # No uv cache: the script needs no package of the project (bed.yml's first job says why a
+      # near-empty cache must not save).
+      - name: Set up uv
+        uses: astral-sh/setup-uv@v10.4.2
+        with:
+          version-file: uv.lock
+          save-cache: ${{ github.ref == 'refs/heads/main' }}
+          enable-cache: false
+
+      - name: Set up Python 3.10
+        run: uv python install 3.10
+
+      - name: Compare every pinned file with what its release holds
+        run: uv run --no-project --with tomli python -m scripts.audit_kmodcov_releases
+
+  # The soak and chaos lanes of the lab bed and the old-kernel jobs, each on a bed of its own on a
+  # GitHub runner, run by bed.yml. `nightly` and `weekly` name the lanes (scripts/bed/hosted.py's
+  # NIGHTS), so no lane is named here. No other test job waits for it, and each lane is a job of its own
+  # in the called run, so a red lane hides no other. report-failure lists a red lane by its job name.
   bed-lanes:
     permissions:
       contents: read
@@ -1215,7 +1247,7 @@ jobs:
       statuses: read
     uses: ./.github/workflows/bed.yml
     with:
-      lanes: nightly
+      lanes: ${{ github.event.schedule == '0 6 * * 0' && 'weekly' || 'nightly' }}
 
   # If any job fails, open (or update) a tracking issue so a flaky nightly
   # surfaces without anyone having to watch the Actions tab.
@@ -1241,6 +1273,7 @@ jobs:
         packaging-offline,
         bed-lanes,
         landing-rules,
+        kmodcov-releases,
       ]
     # Only a run on main files an issue, the same condition as ci.yml's
     # reporter: a workflow_dispatch on a branch is someone's experiment, and its
@@ -1294,6 +1327,11 @@ jobs:
             echo "lane again alone:"
             echo "gh workflow run bed.yml -f lanes='[\"make chaos\"]'. More in"
             echo "docs/contributing.md, \"The nightly's bed lanes\"."
+            echo
+            echo "**kmodcov-releases is not a test failure.** A file that the"
+            echo "old-kernel jobs use is missing from its GitHub release, or is not"
+            echo "the pinned one, or the release could not be read: the log names"
+            echo "each. Those jobs can still be green, from a cache."
             echo
             echo "**python-canary may not be a failure on a supported Python.** A"
             echo "leg (x86_64 or aarch64) is red when the next Python's climb stops"

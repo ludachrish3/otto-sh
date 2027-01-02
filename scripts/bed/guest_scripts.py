@@ -54,11 +54,24 @@ class GuestScript:
     the bring-up runs last, has its own way to know a guest whose normal state is stopped: one that
     it does not know fails the bring-up there."""
 
+    demand_units: str = ""
+    """A pattern of the systemd units of its *on_demand* guests, for the diagnostics of a failed
+    lane. It is no ``unit``, which says that a guest of that unit runs for the whole lane."""
+
+    serial_logs: str = ""
+    """A pattern of the files in the host that the serial lines of such guests are written to."""
+
 
 GUEST_SCRIPTS: "tuple[GuestScript, ...]" = (
     GuestScript("busybox", "busybox", unit="busybox-qemu-{key}.service"),
     GuestScript("zephyr", "embedded"),
-    GuestScript("kmodcov", "kmodcov", on_demand=True),
+    GuestScript(
+        "kmodcov",
+        "kmodcov",
+        on_demand=True,
+        demand_units="kmodcov-guest@*.service",
+        serial_logs="/var/log/kmodcov-guests/*.serial",
+    ),
     GuestScript("ubuntu_modules", "modules", cloud_init=True),
     GuestScript("chaos", "chaos", cloud_init=True),
 )

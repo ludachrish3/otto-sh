@@ -21,9 +21,10 @@
 # It starts on a pull request to main (the lanes no CI job hosts:
 # today none), on a push to main (the caches only), by hand with `runs` fresh copies (1 to 10) of all the
 # lanes (or of those in a JSON list of lane keys), each copy on a bed of its own, and when ci.yml
-# calls it with such a list (nightly.yml does, with the word `nightly`), one copy of each. The six
-# nightly lanes start only by hand or by a caller, and a run by hand without a list leaves them out:
-# a pull request's run takes no more time because of them.
+# calls it with such a list (nightly.yml does, with the word `nightly` or `weekly`), one copy of each.
+# The lanes of those two words start only by hand or by a caller, and a run by hand without a list
+# leaves them out: a pull request's run takes no more time because of them. Most of them are the jobs
+# of the old-kernel guests, which tests/_fixtures/kmodcov_nightly_plan.py makes.
 # Each takes the labs and the downloads its record names, and the coverage lane also has the
 # Zephyr workspaces it builds its products in: the ready-made ones that `main` publishes to the
 # bed's private package (bed-images.yml, scripts/bed/ready_images.py) when it signed them for this
@@ -47,13 +48,13 @@ on:
         required: false
         default: "1"
       lanes:
-        description: "JSON list of the lane keys to run, or the word nightly for the nightly lanes (scripts/bed/hosted.py); empty runs every lane but those"
+        description: "JSON list of the lane keys to run, or the word nightly or weekly for that night's lanes (scripts/bed/hosted.py); empty runs every lane but those"
         type: string
         required: false
   workflow_call:
     inputs:
       lanes:
-        description: "JSON list of the lane keys to run, or the word nightly for the nightly lanes; one copy of each (scripts/bed/hosted.py)"
+        description: "JSON list of the lane keys to run, or the word nightly or weekly for that night's lanes; one copy of each (scripts/bed/hosted.py)"
         type: string
         required: true
 
@@ -146,10 +147,11 @@ jobs:
         if: env.AWAIT_LOCAL_GATE != 'true'
         run: uv python install 3.10
       # The one table of lanes is scripts/bed/hosted.py's. A called run has the caller's event, so
-      # `CALLED_LANES` decides first; a push of its own has none, and no lane.
+      # `CALLED_LANES` decides first; a push of its own has none, and no lane. It is told the copies,
+      # since each is a job of the matrix, and refuses more jobs than GitHub takes in one.
       - name: The lanes to run
         id: lanes
-        run: uv run --no-project --with tomli python scripts/bed/hosted.py lanes --event "$GITHUB_EVENT_NAME" --called "$CALLED_LANES" >> "$GITHUB_OUTPUT"
+        run: uv run --no-project --with tomli python scripts/bed/hosted.py lanes --event "$GITHUB_EVENT_NAME" --called "$CALLED_LANES" --copies "$RUNS" >> "$GITHUB_OUTPUT"
 
   # The Unix lanes of this run: a record of admission's `unix` output names a lane (its job name),
   # its command and its labs. An empty list is skipped, for GitHub refuses an empty matrix.
@@ -484,8 +486,9 @@ jobs:
     needs: [admission, firmware, guest-files, base-images]
     if: ${{ !cancelled() && needs.admission.result == 'success' && needs.admission.outputs.guests != '[]' }}
     runs-on: ubuntu-24.04
-    # The lane that builds the products has the preparation of the Zephyr workspaces besides.
-    timeout-minutes: ${{ matrix.record.products != '' && 190 || 153 }}
+    # The lane that builds the products has the preparation of the Zephyr workspaces besides. The
+    # record of an old kernel's job has a limit of its own (`job_minutes`), from the plan of those jobs.
+    timeout-minutes: ${{ fromJSON(matrix.record.job_minutes || (matrix.record.products != '' && '190' || '153')) }}
     permissions:
       contents: read
       packages: read
@@ -497,6 +500,8 @@ jobs:
     env:
       BED_LABS: ${{ matrix.record.labs }}
       BED_COPIES: ${{ matrix.record.copies }}
+      # `up` brings the bed up for this old kernel, and `run` refuses a bed that is not that one.
+      BED_KMODCOV_KERNEL: ${{ matrix.record.kmodcov_kernel }}
       PYTEST_XDIST_AUTO_NUM_WORKERS: ${{ matrix.record.workers }}
       UV_PYTHON: "3.10"
       COVERAGE_WORKERS: "4"
@@ -531,6 +536,16 @@ jobs:
         uses: ./.github/actions/bed-setup
         with:
           python: "3.10"
+
+      # GitHub gives each job one of several processors, and the times of an old kernel's tests are only
+      # comparable on one model. So the names of what such a job leaves say which it had.
+      - name: The processor of an old kernel's job
+        id: processor
+        if: matrix.record.kmodcov_kernel != ''
+        run: |
+          set -euo pipefail
+          model=$(uv run --no-sync python -m scripts.bed.runner_bed processor)
+          echo "suffix=-$model" >> "$GITHUB_OUTPUT"
 
       # What only a lane that builds for Zephyr needs (the record's `products`, the group of guests
       # whose Zephyr versions it builds them for): the Zephyr workspaces, venvs and SDKs where the
@@ -583,6 +598,7 @@ jobs:
       - name: Restore the old kernel's files of these names
         id: kernel-restore
         if: matrix.record.kmodcov_kernel != ''
+        timeout-minutes: 5
         uses: actions/cache/restore@v6
         with:
           path: ${{ runner.temp }}/guest-files
@@ -609,6 +625,7 @@ jobs:
 
       - name: Keep the old kernel's files for the next run of these names
         if: matrix.record.kmodcov_kernel != '' && steps.kernel-restore.outputs.cache-hit != 'true'
+        timeout-minutes: 5
         uses: actions/cache/save@v6
         with:
           path: ${{ runner.temp }}/guest-files
@@ -618,7 +635,8 @@ jobs:
       # its linker and its llvm-cov need libxml2, and llvm-cov needs libcurl too: no package installs
       # them here, and the script runs all three. The directory is under the runner's own, where its
       # user may write. Later steps find it by the name `make` has for it and by the one the scripts
-      # have, and the tests read the fetched files where they are and download none.
+      # have, and the tests read the fetched files where they are and download none. The trees are all
+      # there, so no test stages one or removes it after (KMODCOV_STAGE_TREES).
       - name: The build trees and the compilers of the old kernel's modules
         if: matrix.record.kmodcov_kernel != ''
         timeout-minutes: 10
@@ -633,6 +651,7 @@ jobs:
           echo "OTTO_KMODCOV_KERNELS_DIR=$kernels" >> "$GITHUB_ENV"
           echo "OTTO_KMODCOV_GUEST_CACHE=$RUNNER_TEMP/guest-files" >> "$GITHUB_ENV"
           echo "OTTO_KMODCOV_NO_PULL=1" >> "$GITHUB_ENV"
+          echo "KMODCOV_STAGE_TREES=0" >> "$GITHUB_ENV"
           du -sh "$RUNNER_TEMP/guest-files" "$kernels"
           df -h .
 
@@ -665,12 +684,11 @@ jobs:
       # token is this step's alone.
       # Its time limit, the lane's and the diagnostics' together are below the job's, so the
       # diagnostics always run.
-      # A lane of one old kernel hands over its own files the same way, and names the kernel.
+      # A lane of one old kernel hands over its own files the same way, and its bed is one container.
       - name: Bring the bed up
-        timeout-minutes: 33
+        timeout-minutes: ${{ matrix.record.kmodcov_kernel != '' && 20 || 33 }}
         env:
           GH_TOKEN: ${{ github.token }}
-          BED_KMODCOV_KERNEL: ${{ matrix.record.kmodcov_kernel }}
         run: |
           set -euo pipefail
           options=(--images "$RUNNER_TEMP/images" --ready)
@@ -681,7 +699,7 @@ jobs:
           uv run --no-sync python -m scripts.bed.runner_bed up "${options[@]}"
 
       - name: Run the lane
-        timeout-minutes: 85
+        timeout-minutes: ${{ fromJSON(matrix.record.lane_minutes || '85') }}
         run: uv run python -m scripts.bed.runner_bed run --log reports/bed/lane.txt -- $LANE_COMMAND
 
       - name: A lane that leaves the tree changed is red
@@ -705,16 +723,34 @@ jobs:
         timeout-minutes: 5
         run: uv run python -m scripts.bed.runner_bed diagnostics --out reports/bed/diag
 
+      # The last two paths are the records of an old kernel's tests: no other lane writes them. Such a
+      # job's limit counts this step; 360 is GitHub's own limit, for the lanes that had none here.
       - name: Keep the results
         if: always() && needs.firmware.result == 'success' && needs.guest-files.result == 'success' && needs.base-images.result == 'success'
         continue-on-error: true
+        timeout-minutes: ${{ matrix.record.kmodcov_kernel != '' && 5 || 360 }}
         uses: actions/upload-artifact@v7
         with:
-          name: bed-${{ matrix.record.lane }}-copy${{ matrix.copy }}-${{ github.run_attempt }}
+          name: bed-${{ matrix.record.lane }}${{ steps.processor.outputs.suffix }}-copy${{ matrix.copy }}-${{ github.run_attempt }}
           path: |
             reports/junit
             reports/bed
+            reports/kmodcov-nightly/records
+            reports/kmodcov-observations
           if-no-files-found: warn
+
+      # What each boot of an old kernel left: its build, its serial log, the kernel's messages. It is
+      # large, and only a job that did not pass has a use for it.
+      - name: Keep the evidence of an old kernel's job that failed
+        if: matrix.record.kmodcov_kernel != '' && !success()
+        timeout-minutes: 5
+        uses: actions/upload-artifact@v7
+        with:
+          name: bed-evidence-${{ matrix.record.lane }}${{ steps.processor.outputs.suffix }}-copy${{ matrix.copy }}-${{ github.run_attempt }}
+          path: |
+            reports/kmodcov-nightly
+            reports/kmodcov-guests
+          if-no-files-found: ignore
 
   # The third part of the conformance lane: what both halves measured, held to what the tree
   # expects. It has no bed. The records come from the halves' jobs of this run, of every attempt,

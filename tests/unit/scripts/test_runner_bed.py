@@ -981,7 +981,9 @@ def test_the_downloads_a_runner_lane_takes_are_the_ones_its_view_needs():
             continue
         scripts = runner_bed.bed_view(lane.labs.split(",")).scripts()
         assert lane.firmware is runner_bed.holds_zephyr(scripts), key
-        assert lane.guest_files is bool(runner_bed.seeded_hosts(scripts)), key
+        # A lane of one old kernel takes that kernel's files, which its own job downloads.
+        seeded = bool(runner_bed.seeded_hosts(scripts))
+        assert lane.guest_files is (seeded or bool(lane.kmodcov_kernel)), key
         assert lane.guests is bool(scripts), key
 
 
@@ -2546,3 +2548,151 @@ def test_a_view_with_no_guest_unit_to_read_never_asks_for_every_unit_of_the_host
         runner_bed.up(rec, timeout_s=5, poll_s=0.01)
     runner_bed.diagnostics(rec, tmp_path / "out")
     assert not [c for c in rec.calls if runner_bed._UNIT_TAILS in c]
+
+
+_KVM_ASKED = "kvm_vagrant_opens"
+
+
+def _a_kernels_lane(rec: Recorder) -> int:
+    return runner_bed.run(rec, ["make", "the-lane"], init="/x/docker-init")
+
+
+def _ran_the_lane(rec: Recorder) -> bool:
+    return any("the-lane" in call for call in rec.calls)
+
+
+def test_a_kernels_lane_runs_on_the_bed_of_its_kernel_on_kvm(monkeypatch):
+    _kmodcov_up(monkeypatch, "kg313-64")
+    rec = Recorder()
+    assert _a_kernels_lane(rec) == 0
+    asked, lane = rec.calls
+    assert asked[:3] == ["docker", "exec", "test1"]
+    assert _KVM_ASKED in " ".join(asked)
+    assert "the-lane" in lane
+
+
+@pytest.mark.parametrize(
+    ("brought_up", "accel", "asked", "why"),
+    [
+        ("kg44-64", "kvm", "kg313-64", "the lane is kg313-64's.*brought up for kg44-64"),
+        ("", "kvm", "kg313-64", "the lane is kg313-64's.*brought up for no one kernel"),
+        ("kg313-64", "kvm", "", "the lane is no one kernel's.*brought up for kg313-64"),
+        ("kg313-64", "tcg", "kg313-64", "kg313-64.*on kvm.*the bed's run on tcg"),
+    ],
+)
+def test_a_kernels_lane_never_starts_on_another_kernels_bed_or_an_emulated_one(
+    monkeypatch, brought_up, accel, asked, why
+):
+    """It would test the wrong kernel, or take twice its limits, and say nothing of it."""
+    monkeypatch.setenv("BED_ACCEL", accel)
+    _kmodcov_up(monkeypatch, brought_up)
+    monkeypatch.setenv("BED_KMODCOV_KERNEL", asked)
+    rec = Recorder()
+    with pytest.raises(BedError, match=why):
+        _a_kernels_lane(rec)
+    assert not _ran_the_lane(rec)
+
+
+def test_a_kernels_lane_never_starts_where_its_guests_cannot_open_kvm(monkeypatch):
+    _kmodcov_up(monkeypatch, "kg313-64")
+    rec = Recorder([(lambda c: _KVM_ASKED in c[-1], _done("", returncode=1))])
+    with pytest.raises(BedError, match=r"test1.*vagrant cannot open /dev/kvm"):
+        _a_kernels_lane(rec)
+    assert not _ran_the_lane(rec)
+
+
+@pytest.mark.parametrize("usable", [True, False])
+def test_kvm_is_asked_for_by_the_guest_scripts_own_check(monkeypatch, tmp_path, usable):
+    """The text runs as it stands, in the checkout's own copy of the scripts."""
+    monkeypatch.setattr(runner_bed, "BED_ROOT", str(CHECKOUT_ROOT))
+    command = runner_bed._kvm_command("test1")
+    assert command[:3] == ["docker", "exec", "test1"]
+    (tmp_path / "dev").mkdir()
+    if usable:
+        (tmp_path / "dev/kvm").touch()
+    sudo = tmp_path / "sudo"
+    sudo.write_text('#!/bin/sh\n[ "$1 $2" = "-u vagrant" ] && shift 2 && exec "$@"\n')
+    sudo.chmod(0o755)
+    (tmp_path / "dev").chmod(0o755 if usable else 0o555)
+    env = {"PATH": f"{tmp_path}:/usr/bin:/bin", "BED_SYSROOT": str(tmp_path)}
+    done = subprocess.run(command[3:], env=env, capture_output=True, text=True, check=False)
+    (tmp_path / "dev").chmod(0o755)
+    assert (done.returncode == 0) is usable, done.stderr
+
+
+@pytest.mark.parametrize("accel", ["kvm", "tcg"])
+def test_the_bed_file_names_the_accelerator_the_guests_were_asked_to_run_on(monkeypatch, accel):
+    monkeypatch.setenv("BED_ACCEL", accel)
+    _kmodcov_up(monkeypatch)
+    assert bed_file.read(runner_bed.BED_FILE).accel == accel
+
+
+def test_diagnostics_saves_the_units_and_serial_logs_of_guests_that_start_on_demand(
+    monkeypatch, tmp_path
+):
+    _view(monkeypatch, "unix,kmodcov")
+    rec = Recorder()
+    runner_bed.diagnostics(rec, tmp_path)
+    (row,) = [r for r in runner_bed.guest_view.GUEST_SCRIPTS if r.on_demand]
+    units = (tmp_path / "test1" / "on-demand-units-kmodcov.txt").read_text()
+    serial = (tmp_path / "test1" / "on-demand-serial-kmodcov.txt").read_text()
+    assert row.demand_units
+    assert row.demand_units in units
+    assert row.serial_logs
+    assert row.serial_logs in serial
+    assert not list(tmp_path.glob("test2/on-demand-*"))
+
+
+def test_the_end_of_each_on_demand_guests_unit_and_serial_log_is_printed(tmp_path):
+    """A stopped instance of a template unit is unloaded, so the journal says which there were."""
+    (tmp_path / "journalctl").write_text(
+        '#!/bin/sh\ncase "$*" in\n'
+        "*'-F UNIT'*) printf '%s\\n' ssh.service guest@a-1.service guest@b.service ;;\n"
+        '*) echo "$*" ;;\nesac\n'
+    )
+    (tmp_path / "journalctl").chmod(0o755)
+    for name in ("a-1", "b"):
+        (tmp_path / f"{name}.serial").write_text(f"{name} early\n{name} panic\n")
+    env = {"PATH": f"{tmp_path}:/usr/bin:/bin"}
+
+    def said(command: "list[str]") -> "list[str]":
+        assert command[:3] == ["docker", "exec", "test1"]
+        run = subprocess.run(command[3:], env=env, capture_output=True, text=True, check=True)
+        return run.stdout.splitlines()
+
+    assert said(runner_bed._demand_journal_command("test1", "guest@*.service", 25)) == [
+        "== guest@a-1.service",
+        "--no-pager -n 25 -u guest@a-1.service",
+        "== guest@b.service",
+        "--no-pager -n 25 -u guest@b.service",
+    ]
+    assert said(runner_bed._serial_command("test1", f"{tmp_path}/*.serial", 1)) == [
+        f"== {tmp_path}/a-1.serial",
+        "a-1 panic",
+        f"== {tmp_path}/b.serial",
+        "b panic",
+    ]
+
+
+@pytest.mark.parametrize(
+    ("cpuinfo", "name"),
+    [
+        (
+            "processor\t: 0\nmodel name\t: AMD EPYC 7763 64-Core Processor\nmodel name\t: Other\n",
+            "AMD-EPYC-7763-64-Core-Processor",
+        ),
+        (
+            "model name\t: Intel(R) Xeon(R) Platinum 8370C CPU @ 2.80GHz\n",
+            "Intel-R-Xeon-R-Platinum-8370C-CPU-2.80GHz",
+        ),
+        ('model name\t: a/b:c*"d"?\n', "a-b-c-d"),
+        ("processor\t: 0\n", "unknown-processor"),
+    ],
+)
+def test_the_processors_model_is_printed_as_a_part_of_an_artifacts_name(
+    monkeypatch, tmp_path, capsys, cpuinfo, name
+):
+    (tmp_path / "cpuinfo").write_text(cpuinfo)
+    monkeypatch.setattr(runner_bed, "CPUINFO", tmp_path / "cpuinfo")
+    assert runner_bed.main(["processor"]) == 0
+    assert capsys.readouterr().out == f"{name}\n"

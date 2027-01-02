@@ -16,6 +16,7 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 
 import pytest
+from _pytest.compat import NOTSET
 
 from tests._fixtures.paths import CHECKOUT_ROOT
 from tests.conformance._observation import today
@@ -161,15 +162,20 @@ def _summary(reports: "dict[str, pytest.TestReport]") -> "str | None":
 def record_lane_phase(
     item: pytest.Item, report: pytest.TestReport, directory: Path
 ) -> "Path | None":
-    """Keep *report*; after the teardown of a lane's item, write its record."""
+    """Keep *report*; after the teardown of a lane's item, write its record.
+
+    The item that pytest makes of an empty list of cases is for no guest, and gets none.
+    """
     lane = lane_of(item)
     if lane is None:
+        return None
+    case = item.callspec.params["case"]  # type: ignore[attr-defined]
+    if case is NOTSET:
         return None
     reports = item.stash.setdefault(_REPORTS, {})
     reports[report.when] = report
     if report.when != "teardown":
         return None
-    case = item.callspec.params["case"]  # type: ignore[attr-defined]
     learned: "dict[str, object]" = {
         **dict.fromkeys(LEARNED),
         **item.stash.get(_FACTS, {}),

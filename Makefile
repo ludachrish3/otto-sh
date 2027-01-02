@@ -9,7 +9,7 @@
 # on -j.
 .NOTPARALLEL:
 
-.PHONY: help quick quick-guards gate-scope gate-tip gate-status land lock-check check-vocabulary all ci nox nox-release budget-delta nox-full nox-unit nox-integration nox-unix nox-embedded nox-hostless validate validate-python validate-ts clean-dist dev build coverage coverage-python coverage-unit coverage-integration coverage-unix coverage-embedded coverage-bed coverage-bed-unix coverage-bed-modules coverage-bed-guests coverage-hostless coverage-hostless-fold coverage-ts coverage-ts-unit docs docs-lint docs-prose docs-html docs-inventories docs-media docs-captures docs-captures-check agent-skills doctest doctest-src typecheck typecheck-python typecheck-ts lint lint-python lint-ts lint-arch check check-python check-ts format format-python format-ts schema monitor-fixtures clean changelog release release-preflight release-tag release-campaign stability stability-unit stability-cut-sweep stability-unix stability-tunnel stability-embedded console-release-bed chaos chaos-embedded repeat vm-health lab-reachability qemu-restart console-logout bed-status bed-lease bed-release bed-reap module-guests import-snapshot api-snapshot check-api-snapshot check-api-teaching api-surface-report check-breaking profile unit-outliers browsers dashboard dashboard-all dashboard-soak busybox busybox-preflight busybox-cache busybox-drift conformance conformance-bed conformance-bed-unix conformance-bed-guests conformance-results shell-transcripts kmodcov kmodcov-nightly kmodcov-matrix release-kmodcov-matrix web-install web web-dev test-ts wheel-check wheel-smoke check-api-keywords check-jsonnet-markers
+.PHONY: help quick quick-guards gate-scope gate-tip gate-status land lock-check check-vocabulary all ci nox nox-release budget-delta nox-full nox-unit nox-integration nox-unix nox-embedded nox-hostless validate validate-python validate-ts clean-dist dev build coverage coverage-python coverage-unit coverage-integration coverage-unix coverage-embedded coverage-bed coverage-bed-unix coverage-bed-modules coverage-bed-guests coverage-hostless coverage-hostless-fold coverage-ts coverage-ts-unit docs docs-lint docs-prose docs-html docs-inventories docs-media docs-captures docs-captures-check agent-skills doctest doctest-src typecheck typecheck-python typecheck-ts lint lint-python lint-ts lint-arch check check-python check-ts format format-python format-ts schema monitor-fixtures clean changelog release release-preflight release-tag release-campaign stability stability-unit stability-cut-sweep stability-unix stability-tunnel stability-embedded console-release-bed chaos chaos-embedded repeat vm-health lab-reachability qemu-restart console-logout bed-status bed-lease bed-release bed-reap module-guests import-snapshot api-snapshot check-api-snapshot check-api-teaching api-surface-report check-breaking profile unit-outliers browsers dashboard dashboard-all dashboard-soak busybox busybox-preflight busybox-cache busybox-drift conformance conformance-bed conformance-bed-unix conformance-bed-guests conformance-results shell-transcripts kmodcov kmodcov-nightly kmodcov-nightly-job kmodcov-nightly-job-legs kmodcov-matrix release-kmodcov-matrix web-install web web-dev test-ts wheel-check wheel-smoke check-api-keywords check-jsonnet-markers
 
 # git-cliff's conventional-commit census decides the bump by default (see
 # scripts/release_bump.py); BUMP= only RAISES it, never lowers it. Override
@@ -1808,22 +1808,47 @@ COMMA := ,
 KMODCOV_NIGHTLY_LEG_TIMEOUT := 45000s
 # A run told to end first stops its guest and clears the build trees it staged.
 KMODCOV_STOP := --kill-after=180s
-# The second leg runs when the first failed, and either failure fails the target:
-# one night's red stability guest must not hide what the chaos lane found.
-# `--randomly-dont-reorganize` keeps a guest's tests together, so that its build tree is staged once.
+# One leg of a nightly run: $(1) its name (the JUnit XML is kmodcov-$(1)), $(2) its limit, $(3) its
+# markers, $(4) its modules. The recipe sets rc=0 first and ends with it: a leg that fails leaves
+# its status there and the next one still runs, because one night's red stability guest must not
+# hide what the chaos lane found. `--randomly-dont-reorganize` keeps a guest's tests together, so
+# that its build tree is staged once. Its input is empty: the job below reads its legs from a pipe.
+kmodcov_leg = timeout $(TIMEOUT_FLAGS) $(KMODCOV_STOP) $(2) \
+	    uv run pytest $(4) -m "$(3)" -n0 --randomly-dont-reorganize --no-cov $(call junitxml,kmodcov-$(1)) </dev/null \
+	    || { leg_rc=$$?; [ $$rc -ne 0 ] || rc=$$leg_rc; }
 kmodcov-nightly: ## Run otto_kmodcov's stability lane, then its chaos lane, on the old-kernel guests behind test1 (`kmodcov_stability` and `kmodcov_chaos`-marked; on demand, no other target runs them): rounds of load, exercise, dump, reset and unload on every plain and debug guest, then dumps and unloads under concurrent writers, races, full, read-only and removed coverage directories and failed allocations. Takes the bed lease; one guest at a time. KMODCOV_GUESTS, KMODCOV_ROUNDS and KMODCOV_SCENARIOS select a subset; KMODCOV_COMPILER (gcc or clang21) builds the modules, KMODCOV_BOOTS says how often the stability lane boots a guest, and KMODCOV_MEMORY_BOOT=1 adds the long boot that judges the memory of 3.13's debug guest. JUnit XML lands in reports/junit/kmodcov-stability/ and reports/junit/kmodcov-chaos/.
 	$(call bed_acquire,kmodcov-nightly)
 	$(call bed_reap)
 	@$(SAY) "pytest: otto_kmodcov stability and chaos lanes (guests $(or $(KMODCOV_GUESTS),every one); rounds $(or $(KMODCOV_ROUNDS),each guest's own); scenarios $(or $(KMODCOV_SCENARIOS),every one); compiler $(or $(KMODCOV_COMPILER),gcc); boots $(or $(KMODCOV_BOOTS),two)$(if $(filter 1,$(KMODCOV_MEMORY_BOOT)), and a memory boot)$(if $(strip $(KMODCOV_LEAK)),; LOSING $(KMODCOV_LEAK) BYTES A ROUND ON PURPOSE$(COMMA) so the stability lane must fail and the chaos lane is left out); tree staging $(KMODCOV_STAGE_TREES))"
 	@rm -rf reports/kmodcov-nightly/records $(call bed_fail)
 	@export OTTO_KMODCOV_LANE_GUESTS="$(KMODCOV_GUESTS)" OTTO_KMODCOV_ROUNDS="$(KMODCOV_ROUNDS)" OTTO_KMODCOV_SCENARIOS="$(KMODCOV_SCENARIOS)" OTTO_KMODCOV_COMPILER="$(KMODCOV_COMPILER)" OTTO_KMODCOV_BOOTS="$(KMODCOV_BOOTS)" OTTO_KMODCOV_MEMORY_BOOT="$(KMODCOV_MEMORY_BOOT)" OTTO_KMODCOV_LEAK="$(KMODCOV_LEAK)" OTTO_KMODCOV_KERNELS_DIR="$(KMODCOV_KERNELS_DIR)" OTTO_KMODCOV_STAGE_TREES="$(KMODCOV_STAGE_TREES)"; \
-	  timeout $(TIMEOUT_FLAGS) $(KMODCOV_STOP) $(KMODCOV_NIGHTLY_LEG_TIMEOUT) \
-	    uv run pytest tests/e2e/cov/test_kmodcov_stability_e2e.py -m "kmodcov and kmodcov_stability" -n0 --randomly-dont-reorganize --no-cov $(call junitxml,kmodcov-stability); \
-	  stability=$$?; \
-	  [ -n "$(strip $(KMODCOV_LEAK))" ] || timeout $(TIMEOUT_FLAGS) $(KMODCOV_STOP) $(KMODCOV_NIGHTLY_LEG_TIMEOUT) \
-	    uv run pytest tests/e2e/cov/test_kmodcov_chaos_e2e.py -m "kmodcov and kmodcov_chaos" -n0 --randomly-dont-reorganize --no-cov $(call junitxml,kmodcov-chaos); \
-	  chaos=$$?; \
-	  rc=$$stability; [ $$rc -ne 0 ] || rc=$$chaos; ( exit $$rc ) $(call bed_fail)
+	  rc=0; \
+	  $(call kmodcov_leg,stability,$(KMODCOV_NIGHTLY_LEG_TIMEOUT),kmodcov and kmodcov_stability,tests/e2e/cov/test_kmodcov_stability_e2e.py); \
+	  [ -n "$(strip $(KMODCOV_LEAK))" ] || { \
+	  $(call kmodcov_leg,chaos,$(KMODCOV_NIGHTLY_LEG_TIMEOUT),kmodcov and kmodcov_chaos,tests/e2e/cov/test_kmodcov_chaos_e2e.py); \
+	  }; ( exit $$rc ) $(call bed_fail)
+	$(call bed_reap)
+	$(call bed_release)
+
+# One kernel's share of a night, as a job on GitHub runs it. Its guests, compiler, boots and legs,
+# and the limit of each, are decided by tests/_fixtures/kmodcov_nightly_plan.py. The two variables
+# name the job to it and to the tests; only these two targets set them.
+KMODCOV_JOB_ENV = OTTO_KMODCOV_JOB=$(call shell_word,$(KERNEL)/$(PART)) OTTO_KMODCOV_WEEKLY=$(call shell_word,$(WEEKLY))
+KMODCOV_JOB_LEGS := uv run python -m tests._fixtures.kmodcov_nightly_plan legs
+kmodcov-nightly-job-legs: ## Print the test runs that `make kmodcov-nightly-job` makes for the same KERNEL, PART and WEEKLY, one a line (name, limit in seconds, markers, modules). An unknown name fails. Touches no lab host.
+	@$(KMODCOV_JOB_ENV) $(KMODCOV_JOB_LEGS)
+
+# The legs are its prerequisite, so that a job the plan does not have fails before the lease.
+kmodcov-nightly-job: kmodcov-nightly-job-legs ## Run one kernel's share of a night of otto_kmodcov's tests on its old-kernel guests, as the nightly run's jobs on GitHub do: KERNEL (kg313-64) and PART (ordinary, gcc or clang21) name it, and WEEKLY=1 is the longer form of the weekly night. `ordinary` is the guest tests of `make kmodcov`; a compiler is the stability lane, then the chaos lane, built with it. Takes the bed lease. JUnit XML lands in reports/junit/kmodcov-ordinary/, or kmodcov-stability/ and kmodcov-chaos/.
+	$(call bed_acquire_lab,kmodcov-nightly-job,kmodcov)
+	$(call bed_reap)
+	@$(SAY) "pytest: otto_kmodcov's $(if $(filter 1,$(WEEKLY)),weekly,nightly) job of $(KERNEL), $(PART) (tree staging $(KMODCOV_STAGE_TREES))"
+	@rm -rf reports/kmodcov-nightly/records $(call bed_fail)
+	@export $(KMODCOV_JOB_ENV) OTTO_KMODCOV_KERNELS_DIR="$(KMODCOV_KERNELS_DIR)" OTTO_KMODCOV_STAGE_TREES="$(KMODCOV_STAGE_TREES)"; \
+	  legs=$$($(KMODCOV_JOB_LEGS)) && printf '%s\n' "$$legs" | { rc=0; \
+	  while IFS="$$(printf '\t')" read -r leg limit markers modules; do \
+	    $(call kmodcov_leg,$$leg,$$limit,$$markers,$$modules); \
+	  done; ( exit $$rc ); } $(call bed_fail)
 	$(call bed_reap)
 	$(call bed_release)
 

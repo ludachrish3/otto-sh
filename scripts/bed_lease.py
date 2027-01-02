@@ -921,14 +921,15 @@ VIEW_COMMANDS = (
     "make chaos",
     "make chaos-embedded",
     "make console-release-bed",
+    "make kmodcov-nightly-job",
     "make docs-captures",
     "make docs-captures-check",
 )
 """The commands that accept a view: they read or reap hosts, or run a suite that touches only
 the hosts of the labs it names (`coverage-bed-unix`, `conformance-bed-unix`, `stability-tunnel`:
-the unix lab; the modules part: the lab `modules`; the guests parts, the two stability soaks, the
-two chaos lanes, the console-release proof and the docs captures: several), so a bed whose view
-holds those labs serves it."""
+the unix lab; the modules part: the lab `modules`; the old kernels' job: the lab `kmodcov`; the
+guests parts, the two stability soaks, the two chaos lanes, the console-release proof and the docs
+captures: several), so a bed whose view holds those labs serves it."""
 
 
 def refuse_view_the_lane_cannot_use(args: argparse.Namespace) -> None:
