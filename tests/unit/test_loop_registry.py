@@ -72,6 +72,53 @@ async def test_the_last_release_forgets_the_idle_registry():  # P6
     assert _loop() not in inv._REGISTRIES  # nothing held, registered or waiting: no entry kept
 
 
+async def test_what_still_runs_and_the_closes_share_one_deadline_at_the_loops_end():
+    host = DuckHost("h", block=True)
+    with stepped_loop_clock() as clock:
+        boundary = inv.acquire_boundary(_loop(), deadline=LONG_DEADLINE)
+        host.claim(_loop())
+        inv.command_starts(lambda: None)  # never says that it is over
+        end = asyncio.ensure_future(boundary.release(label="t", loop_ends=True))
+        await _until(lambda: inv._REGISTRIES[_loop()].ended)
+        assert host.closes_started == 0
+        clock.advance()  # all of the deadline
+        assert await asyncio.wait_for(end, 5) == []  # a close with its own deadline still waits
+
+
+async def test_a_shutdown_cancelled_while_a_command_stops_still_closes_the_hosts():
+    host = DuckHost("h")
+    host.claim(_loop())
+    command = inv.command_starts(lambda: None)
+    end = asyncio.ensure_future(inv.shut_down(_loop(), label="t", deadline=LONG_DEADLINE))
+    await _until(lambda: inv._REGISTRIES[_loop()].ended)
+    end.cancel()
+    await asyncio.wait({end}, timeout=0)  # the cancel has arrived
+    command.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await asyncio.wait_for(asyncio.shield(end), 5)
+    assert host.closes_started == 1
+    assert inv._REGISTRIES[_loop()].state == "shut"
+
+
+async def test_nobody_enters_or_shuts_down_while_the_loops_end_stops_a_command():
+    host = DuckHost("h")
+    ending = inv.acquire_boundary(_loop(), deadline=LONG_DEADLINE)
+    host.claim(_loop())
+    command = inv.command_starts(lambda: None)
+    end = asyncio.ensure_future(ending.release(label="t", loop_ends=True))
+    registry = inv._REGISTRIES[_loop()]
+    await _until(lambda: registry.ended)
+    entering = asyncio.ensure_future(inv.acquire_boundary_waiting(_loop(), deadline=5))
+    await _until(lambda: bool(registry.waiters) or entering.done())
+    assert not entering.done()
+    with pytest.raises(RuntimeError, match="while it is closing its hosts"):
+        await inv.shut_down(_loop(), label="t", deadline=5)
+    command.cancel()
+    assert await asyncio.wait_for(end, 5) == ["h"]
+    assert host.closes_started == 1
+    await (await asyncio.wait_for(entering, 5)).release(label="t")
+
+
 async def test_a_release_that_leaves_a_holder_keeps_the_registry():  # P6, the other side
     outer = inv.acquire_boundary(_loop(), deadline=5)
     inner = inv.acquire_boundary(_loop(), deadline=5)

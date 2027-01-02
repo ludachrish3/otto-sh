@@ -202,8 +202,9 @@ happens inside the timed window, not before it.
 
 When the duration runs out, otto stops collecting, stamps the archive's end and
 writes the export, however long that takes. Only then does the rest of the
-cleanup (stopping the dashboard, closing the archive and the connections) start
-its bound, `OTTO_TEARDOWN_DEADLINE` (10 seconds by default,
+cleanup (stopping the dashboard and any command still running on a host, closing
+the archive and the connections) start its bound, `OTTO_TEARDOWN_DEADLINE` (10
+seconds by default,
 [Environment variables](../environment-variables.md)). If that rest overruns
 it, otto stops it, prints a warning naming `OTTO_TEARDOWN_DEADLINE`, and exits 1.
 The export is complete either way.
