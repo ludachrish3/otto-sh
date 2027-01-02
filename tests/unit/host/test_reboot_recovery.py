@@ -24,6 +24,7 @@ from otto.host.unix_host import UnixHost
 from otto.logger.mode import LogMode
 from otto.result import CommandResult, Result
 from otto.utils import Status
+from tests._fixtures.clock import LONG_DEADLINE
 
 
 def _unix_host() -> UnixHost:
@@ -140,7 +141,9 @@ async def test_reboot_wait_requires_down_before_up(monkeypatch):
     the wait must observe the down transition and then succeed."""
     h = _reboot_ready_local(monkeypatch)
     _scripted_reachable(monkeypatch, h, [True, False, True])
-    result = await h.reboot(wait=True, timeout=5.0, down_timeout=5.0, poll_interval=0)
+    result = await h.reboot(
+        wait=True, timeout=LONG_DEADLINE, down_timeout=LONG_DEADLINE, poll_interval=0
+    )
     assert result.status == Status.Success
 
 
@@ -190,7 +193,7 @@ async def test_reboot_down_timeout_zero_skips_down_phase(monkeypatch):
     to the up wait instead of failing a down phase that cannot be observed."""
     h = _reboot_ready_local(monkeypatch)
     _scripted_reachable(monkeypatch, h, [True])  # reachable forever
-    result = await h.reboot(wait=True, timeout=5.0, down_timeout=0, poll_interval=0)
+    result = await h.reboot(wait=True, timeout=LONG_DEADLINE, down_timeout=0, poll_interval=0)
     assert result.status == Status.Success
 
 
@@ -203,7 +206,9 @@ async def test_unix_recovery_survives_accept_then_stall(monkeypatch):
     monkeypatch.setattr(h, "_soft_reboot", AsyncMock(return_value=Result(status=Status.Success)))
     _scripted_reachable(monkeypatch, h, [True, False, True])
     monkeypatch.setattr(h, "exec", AsyncMock(side_effect=[_timed_out(), _timed_out(), _ok()]))
-    result = await h.reboot(wait=True, timeout=5.0, down_timeout=5.0, poll_interval=0)
+    result = await h.reboot(
+        wait=True, timeout=LONG_DEADLINE, down_timeout=LONG_DEADLINE, poll_interval=0
+    )
     assert result.status == Status.Success
     assert h.exec.await_count == 3
 
@@ -257,7 +262,9 @@ async def test_unix_recovery_probe_tolerates_raising_exec(monkeypatch):
     monkeypatch.setattr(h, "_soft_reboot", AsyncMock(return_value=Result(status=Status.Success)))
     _scripted_reachable(monkeypatch, h, [True, False, True])
     monkeypatch.setattr(h, "exec", AsyncMock(side_effect=[ConnectionResetError("reset"), _ok()]))
-    result = await h.reboot(wait=True, timeout=5.0, down_timeout=5.0, poll_interval=0)
+    result = await h.reboot(
+        wait=True, timeout=LONG_DEADLINE, down_timeout=LONG_DEADLINE, poll_interval=0
+    )
     assert result.status == Status.Success
 
 
@@ -267,7 +274,9 @@ async def test_default_recovery_gate_keeps_reachability_semantics(monkeypatch):
     reachability alone — the base hook must not demand an exec round-trip."""
     h = _reboot_ready_local(monkeypatch)
     _scripted_reachable(monkeypatch, h, [True, False, True])
-    result = await h.reboot(wait=True, timeout=5.0, down_timeout=5.0, poll_interval=0)
+    result = await h.reboot(
+        wait=True, timeout=LONG_DEADLINE, down_timeout=LONG_DEADLINE, poll_interval=0
+    )
     assert result.status == Status.Success
 
 
@@ -900,7 +909,9 @@ async def test_a_console_reboot_that_took_through_chatty_output_succeeds(monkeyp
     logout = _rebooting(monkeypatch, host)
     answered = _scripted_line(monkeypatch, ["shell", "shell", "shell", "login"])
     monkeypatch.setattr(host, "_confirm_recovered", AsyncMock(return_value=True))
-    result = await host.reboot(wait=True, timeout=5.0, down_timeout=5.0, poll_interval=0)
+    result = await host.reboot(
+        wait=True, timeout=LONG_DEADLINE, down_timeout=LONG_DEADLINE, poll_interval=0
+    )
     assert result.status == Status.Success, result.msg
     assert answered == ["shell", "shell", "shell", "login"]
     logout.assert_not_awaited()

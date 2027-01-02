@@ -34,6 +34,7 @@ from otto.logger import management
 from otto.logger.mode import LogMode
 from otto.result import CommandNotRunError, CommandResult, NotRunResult, Result, Results
 from otto.utils import Status
+from tests._fixtures.clock import LONG_DEADLINE
 from tests._fixtures.fake_shell import ShellModel
 from tests.conformance._log import records_containing
 from tests.conftest import active_context
@@ -1973,7 +1974,7 @@ class TestADryRunNeitherRebootsNorPowersOffAHost:
 
         # POSITIVE CONTROL, same host, same spies, no dry run: both wait phases
         # really probe. Without it, "no dial" passes against a broken wait.
-        real = await host.reboot(wait=True, timeout=5.0, down_timeout=4.0, poll_interval=0)
+        real = await host.reboot(wait=True, timeout=LONG_DEADLINE, poll_interval=0)
         assert len(dials) == 2, f"the wait phases did not probe even WITHOUT --dry-run: {dials}"
         host._uptime.assert_awaited_once()  # the recovery step asks
         assert real.is_ok is True

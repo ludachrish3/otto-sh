@@ -31,6 +31,7 @@ from otto.host.survey.login import (
 from otto.host.transport import HopTransportTornDownError
 from otto.host.unix_host import UnixHost
 from otto.logger.mode import LogMode
+from tests._fixtures.clock import LONG_DEADLINE
 from tests.unit.host._session_feed import running_at
 
 _CREDS = [
@@ -407,14 +408,19 @@ async def test_an_attempt_cancelled_by_the_outer_budget_still_closes_its_copy(
         closed.append(self.ssh_options.port)
         await orig_close(self)
 
+    hanging = asyncio.Event()
+
     async def hang(*_a, **_k):
-        await asyncio.sleep(30)
+        hanging.set()
+        await asyncio.Event().wait()
 
     monkeypatch.setattr(UnixHost, "close", spy_close)
     monkeypatch.setattr(seam, hang)
-    host = _host()
-    with pytest.raises((TimeoutError, asyncio.TimeoutError)):
-        await asyncio.wait_for(attempt(host), 0.05)
+    attempted = asyncio.ensure_future(attempt(_host()))
+    await asyncio.wait_for(hanging.wait(), LONG_DEADLINE)
+    attempted.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await attempted
     assert closed, "the cancelled attempt never closed its copy"
 
 
