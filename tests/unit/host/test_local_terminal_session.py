@@ -45,7 +45,9 @@ from otto.host.session import (
 )
 from otto.utils import Status, wait_for, wait_for_async
 from scripts.process_group import process_state
+from tests._fixtures.clock import LONG_DEADLINE
 from tests.conftest import active_context
+from tests.unit.host._session_feed import expired_once
 
 pytestmark = pytest.mark.skipif(sys.platform == "win32", reason="no pseudo-terminals on Windows")
 
@@ -153,13 +155,13 @@ async def test_a_timed_out_command_is_interrupted_and_the_session_runs_on(
 ) -> None:
     """The timeout ends the command itself (its process is gone), and the shell runs on.
 
-    The command runs for 300 seconds, so a timeout of 5 always fires, however
-    loaded the machine, and leaves bash time to start ``sh`` and write the pid
-    file first; what is asserted is the outcome, not its timing.
+    The timeout is expired once the command has written its pid file.
     """
     pid_file = tmp_path / "pid"
     tty = await host.open_session("tty")
-    timed_out = (await tty.run(f"sh -c 'echo $$ > {pid_file}; exec sleep 300'", timeout=5.0)).only
+    command = f"sh -c 'echo $$ > {pid_file}; exec sleep 300'"
+    results = await expired_once(tty.run(command, timeout=LONG_DEADLINE), _pid_in(pid_file))
+    timed_out = results.only
     pid = await _pid_in(pid_file)
     try:
         assert timed_out.status is Status.Error, timed_out

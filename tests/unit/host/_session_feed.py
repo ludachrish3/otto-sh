@@ -27,7 +27,7 @@ import asyncio
 import re
 from collections.abc import AsyncGenerator, Awaitable, Callable, Coroutine
 from contextlib import asynccontextmanager
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, TypeVar
 
 from otto.cancel_safe import _cancel_and_join, result_within
 from otto.utils import wait_for_async
@@ -39,6 +39,8 @@ if TYPE_CHECKING:
     from otto.host.session import ShellSession
     from otto.result import CommandResult
     from tests.unit.host.test_session import MockSession
+
+_R = TypeVar("_R")
 
 
 async def run_cmd_expired_after(
@@ -64,8 +66,20 @@ async def run_cmd_expired_after(
     none may hold a timer past the advance: it would come due with the
     command's.
     """
+    command = session.run_cmd(cmd=cmd, timeout=LONG_DEADLINE, **kwargs)
+    return await expired_once(command, *reached, cmd=cmd)
+
+
+async def expired_once(
+    command: Awaitable[_R], *reached: Awaitable[object], cmd: str = "the command"
+) -> _R:
+    """Return *command*'s result, its :data:`LONG_DEADLINE` expired once every *reached* is done.
+
+    The core of :func:`run_cmd_expired_after`, for a command that another call
+    starts. *command* has not begun yet: what it schedules belongs on the
+    stepped clock. *cmd* names it in a failure.
+    """
     with stepped_loop_clock() as clock:
-        command = session.run_cmd(cmd=cmd, timeout=LONG_DEADLINE, **kwargs)
         async with running_at(command, *reached, cmd=cmd) as run:
             clock.advance()
             return await result_within(run, LONG_DEADLINE)
