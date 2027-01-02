@@ -71,7 +71,7 @@ struct kmodcov_client {
 
 static LIST_HEAD(kmodcov_clients);
 KMODCOV_DEFINE_LOCK(kmodcov_lock);
-static unsigned int kmodcov_version; /* gcov format of the first consumer; 0 = none yet */
+static unsigned int kmodcov_version; /* gcov format of the first consumer listed; 0 = none yet */
 
 /* The registration in progress and the thread running it: set under kmodcov_lock for the walk's duration. */
 static struct kmodcov_client *kmodcov_registering;
@@ -340,6 +340,17 @@ static const struct attribute_group kmodcov_group = {
 	.attrs = kmodcov_attrs,
 };
 
+/*
+ * Remove the control files of C, which is not listed. Called outside the lock:
+ * sysfs waits here for a store in flight, and that store may be waiting for the
+ * lock. It then finds no client (-ENODEV).
+ */
+static void kmodcov_remove_files(struct kmodcov_client *c)
+{
+	KMODCOV_SYSFS_GROUP_REMOVE(c->kobj, &kmodcov_group);
+	KMODCOV_SYSFS_DIR_PUT(c->kobj);
+}
+
 /* ---- the API ------------------------------------------------------------ */
 
 /* The registration in progress on this thread, or NULL. */
@@ -354,6 +365,39 @@ void kmodcov_ctor_failed(int err)
 
 	if (c && !c->err)
 		c->err = err;
+}
+
+/*
+ * 0 if INFO has the gcov format already registered, or none is; -EPROTO, and a
+ * log line, if it has another. Caller holds kmodcov_lock.
+ */
+static int kmodcov_check_format(struct kmodcov_client *c, struct gcov_info *info)
+{
+	if (!kmodcov_version || gcov_info_version(info) == kmodcov_version)
+		return 0;
+	pr_err("%s: gcov format %#x differs from the format already registered (%#x); build every consumer and the library with one compiler\n",
+	       c->mod->name, gcov_info_version(info), kmodcov_version);
+	return -EPROTO;
+}
+
+/*
+ * List C, whose format becomes the library's if it is the first. The format is
+ * checked again: another consumer may have been listed since C's walk.
+ */
+static int kmodcov_list_client(struct kmodcov_client *c)
+{
+	size_t i;
+	int err = 0;
+
+	KMODCOV_LOCK(&kmodcov_lock);
+	for (i = 0; i < c->n_objs && !err; i++)
+		err = kmodcov_check_format(c, c->objs[i].live);
+	if (!err) {
+		kmodcov_version = gcov_info_version(c->objs[0].live);
+		list_add(&c->node, &kmodcov_clients);
+	}
+	KMODCOV_UNLOCK(&kmodcov_lock);
+	return err;
 }
 
 void kmodcov_ctor_info(struct gcov_info *info)
@@ -399,10 +443,8 @@ void kmodcov_ctor_info(struct gcov_info *info)
 			return;
 		}
 	}
-	if (kmodcov_version && gcov_info_version(info) != kmodcov_version) {
-		pr_err("%s: gcov format %#x differs from the format already registered (%#x); build every consumer and the library with one compiler\n",
-		       c->mod->name, gcov_info_version(info), kmodcov_version);
-		c->err = -EPROTO;
+	c->err = kmodcov_check_format(c, info);
+	if (c->err) {
 		gcov_info_forget(info);
 		return;
 	}
@@ -481,8 +523,6 @@ int kmodcov_register(struct module *mod, const kmodcov_ctor_fn *begin,
 		KMODCOV_UNLOCK(&kmodcov_lock);
 		goto fail;
 	}
-	if (!kmodcov_version)
-		kmodcov_version = gcov_info_version(c->objs[0].live);
 	/*
 	 * The module kobject exists: the loader sets it up before the init
 	 * routine that brought us here.
@@ -507,9 +547,11 @@ int kmodcov_register(struct module *mod, const kmodcov_ctor_fn *begin,
 		KMODCOV_SYSFS_DIR_PUT(c->kobj);
 		goto no_files;
 	}
-	KMODCOV_LOCK(&kmodcov_lock);
-	list_add(&c->node, &kmodcov_clients);
-	KMODCOV_UNLOCK(&kmodcov_lock);
+	err = kmodcov_list_client(c);
+	if (err) {
+		kmodcov_remove_files(c);
+		goto fail;
+	}
 	pr_info("%s: %zu instrumented object(s), .gcda under %s\n", mod->name, c->n_objs, dir);
 	return 0;
 no_files:
@@ -539,12 +581,7 @@ void kmodcov_unregister(struct module *mod)
 	KMODCOV_UNLOCK(&kmodcov_lock);
 	if (!found)
 		return;
-	/*
-	 * Outside the lock: sysfs waits here for a store in flight, and that
-	 * store may be waiting for the lock. It then finds no client (-ENODEV).
-	 */
-	KMODCOV_SYSFS_GROUP_REMOVE(found->kobj, &kmodcov_group);
-	KMODCOV_SYSFS_DIR_PUT(found->kobj);
+	kmodcov_remove_files(found);
 	kmodcov_free_client(found);
 }
 EXPORT_SYMBOL_GPL(kmodcov_unregister);

@@ -29,6 +29,7 @@ import pytest
 
 from tests._fixtures.kmodcov_reader.build import (
     HERE,
+    PAIR,
     Toolchain,
     build,
     clang_toolchain,
@@ -186,7 +187,10 @@ class Bed:
     @property
     def gcda(self) -> Path:
         """Where the library writes unit.c's counters: cov_dir + the object's absolute path."""
-        return Path(str(self.cov) + str(self.h.obj / "unit.gcda"))
+        return self.counters("unit")
+
+    def counters(self, unit: str) -> Path:
+        return Path(str(self.cov) + str(self.h.obj / f"{unit}.gcda"))
 
     def run(self, *ops: str) -> Session:
         done = subprocess.run(
@@ -203,16 +207,26 @@ class Bed:
             results.setdefault(op, []).append(int(value))
         return Session(results, done.stderr.splitlines())
 
-    def hits(self) -> int:
-        """The counted line's hits in the file on disk, as the compiler's gcov reads it."""
+    def hits(self, unit: str = "unit") -> int:
+        """The counted line's hits in *unit*'s file on disk, as the compiler's gcov reads it."""
         work = self.root / f"gcov-{len(list(self.root.glob('gcov-*')))}"
         work.mkdir()
-        shutil.copy(self.h.obj / "unit.gcno", work / "unit.gcno")
-        shutil.copy(self.gcda, work / "unit.gcda")
+        notes, counters = self.h.obj / f"{unit}.gcno", self.counters(unit)
+        # As the library left it: gcov must not be the first to see a wrong format, nor must a
+        # copy below hide one.
+        assert counters.read_bytes()[4:8] == notes.read_bytes()[4:8], f"{unit}'s version word"
+        shutil.copy(notes, work / "unit.gcno")
+        shutil.copy(counters, work / "unit.gcda")
         forced = self.h.tc.coverage_version
-        if forced is not None:
+        if forced is not None and unit == "unit":
             # the forced stamp reached the file, or this case would silently re-test the default
             assert self.gcda.read_bytes()[4:8] == forced.encode()[::-1]
+        if self.h.tc.family == "gcc" and unit in PAIR:
+            # gcov ends with an error at the minor version that was made up for the pair
+            own = (self.h.obj / "unit.gcno").read_bytes()[4:8]
+            for path in (work / "unit.gcno", work / "unit.gcda"):
+                data = path.read_bytes()
+                path.write_bytes(data[:4] + own + data[8:])
         done = subprocess.run(
             [*self.h.tc.gcov, "-o", str(work), str(HERE / "unit.c")],
             cwd=work,
@@ -412,30 +426,76 @@ def test_a_first_unit_outside_the_module_is_refused_with_no_file_written(bed: Be
     assert "gcov: " not in refusals[0]
 
 
+@pytest.mark.parametrize("failure", ["fail-dir", "fail-files"])
+def test_a_first_load_that_gets_no_control_files_leaves_no_gcov_format_behind(
+    bed: Bed, failure: str
+):
+    """Only a consumer that loaded decides which gcov format the others must have."""
+    session = bed.run(failure, "load", "held", "pair-load", "pair-run:10", "pair-unload", "held")
+    assert session.results["load"] == [-errno.ENOMEM]
+    assert session.results["pair-load"] == [0], session.log
+    assert session.results["held"] == [0, 0]
+    assert [bed.hits(unit) for unit in PAIR] == [10, 20]
+
+
+def test_a_consumer_of_another_format_is_refused_beside_one_that_loaded(bed: Bed):
+    session = bed.run("load", "pair-load", "run:10", "unload", "held")
+    assert session.results["pair-load"] == [-errno.EPROTO]
+    assert session.results["held"] == [0]
+    assert "differs from the format already registered" in "\n".join(session.log)
+    assert bed.hits() == 10
+
+
+def test_of_two_formats_that_load_at_once_the_later_one_is_refused(bed: Bed):
+    """The pair loads while the first consumer's files are created, after its own units passed."""
+    session = bed.run(
+        "pair-load-inside", "load", "pair-run:10", "dump", "unload", "pair-unload", "held"
+    )
+    assert session.results["loaded-inside"] == [0]
+    assert session.results["load"] == [-errno.EPROTO], session.log
+    assert session.results["dump"] == [-errno.ENODEV], "its control files are still there"
+    assert session.results["held"] == [0]
+    assert "differs from the format already registered" in "\n".join(session.log)
+    assert [bed.hits(unit) for unit in PAIR] == [10, 20]
+    assert not bed.gcda.exists()
+
+
 MOST_ALLOCATIONS = 60
-"""More than one load of unit.c makes with any compiler; a load that still fails here never ends."""
+"""More than one load of either consumer makes with any compiler: a sweep this long is stuck."""
+OWN_ALLOCATIONS = 5
+"""What a load allocates whatever its units are: the client, its list of units, its directory's
+path, and the two of sysfs."""
+UNIT_ALLOCATIONS = 4
+"""The least it allocates for a unit: a record and counters for each of unit.c's two functions."""
 
 
-def test_a_load_that_loses_any_allocation_fails_and_the_next_one_counts_exactly(bed: Bed):
-    """Each allocation of a load fails in turn, until a load makes fewer than that.
+@pytest.mark.parametrize(
+    ("consumer", "expected"),
+    [("", {"unit": 10}), ("pair-", dict(zip(PAIR, (10, 20), strict=True)))],
+    ids=["one-unit", "two-units"],
+)
+def test_a_load_that_loses_any_allocation_fails_and_the_next_one_counts_exactly(
+    bed: Bed, consumer: str, expected: dict[str, int]
+):
+    """Each allocation of a load fails in turn, until a load ends before it reaches the one asked.
 
     A load that reports success has every function of every unit: one whose record could not be
     allocated must not be left out, nor its counters be taken for another function's.
     """
+    load, run, unload = f"{consumer}load", f"{consumer}run:10", f"{consumer}unload"
     for nth in range(1, MOST_ALLOCATIONS):
         shutil.rmtree(bed.cov, ignore_errors=True)
         session = bed.run(
-            f"fail-alloc:{nth}", "load", "held", "fail-alloc:0", "load", "run:10", "unload", "held"
+            f"fail-alloc:{nth}", load, "fired", "fail-alloc:0", load, run, unload, "held"
         )
-        first, *then = session.results["load"]
-        if first == 0:
+        fired = session.results["fired"] == [1]
+        # Nothing failed in the load after the last allocation, so the second is a repeat.
+        loads = [-errno.ENOMEM, 0] if fired else [0, -errno.EBUSY]
+        assert (nth, session.results[load]) == (nth, loads)
+        assert (nth, session.results["held"]) == (nth, [0])
+        assert (nth, {unit: bed.hits(unit) for unit in expected}) == (nth, expected)
+        if not fired:
             break
-        assert (nth, first, then) == (nth, -errno.ENOMEM, [0])
-        assert (nth, session.results["held"]) == (nth, [0, 0])
-        assert (nth, bed.hits()) == (nth, 10)
     else:
-        pytest.fail(f"a load still failed with its allocation {MOST_ALLOCATIONS - 1} failing")
-    # The load above made fewer than nth allocations, so none of them failed; the second was
-    # refused as a repeat.
-    assert then == [-errno.EBUSY]
-    assert nth > 5, "the sweep ended before it reached the units' own allocations"
+        pytest.fail(f"a load reached its allocation {MOST_ALLOCATIONS - 1}")
+    assert nth - 1 >= OWN_ALLOCATIONS + UNIT_ALLOCATIONS * len(expected), "units left out"

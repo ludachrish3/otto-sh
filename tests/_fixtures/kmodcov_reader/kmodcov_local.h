@@ -9,10 +9,12 @@ struct kobject;
 struct attribute_group;
 int kshim_mkdir(const char *path);
 struct kobject *kshim_sysfs_dir(const char *name, struct kobject *parent);
+void kshim_sysfs_dir_put(struct kobject *kobj);
 int kshim_sysfs_group(struct kobject *kobj, const struct attribute_group *group);
+void kshim_sysfs_group_remove(struct kobject *kobj);
 
 #define KMODCOV_MKDIR(path) kshim_mkdir(path)
 #define KMODCOV_SYSFS_DIR(name, parent) kshim_sysfs_dir((name), (parent))
-#define KMODCOV_SYSFS_DIR_PUT(kobj) ((void)(kobj))
+#define KMODCOV_SYSFS_DIR_PUT(kobj) kshim_sysfs_dir_put(kobj)
 #define KMODCOV_SYSFS_GROUP(kobj, group) kshim_sysfs_group((kobj), (group))
-#define KMODCOV_SYSFS_GROUP_REMOVE(kobj, group) ((void)(kobj), (void)(group))
+#define KMODCOV_SYSFS_GROUP_REMOVE(kobj, group) ((void)(group), kshim_sysfs_group_remove(kobj))

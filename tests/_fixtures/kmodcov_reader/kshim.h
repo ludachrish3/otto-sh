@@ -143,14 +143,19 @@ static inline int list_is_last(const struct list_head *l, const struct list_head
 	    n = list_next_entry(pos, member);                                    \
 	     &pos->member != (head); pos = n, n = list_next_entry(n, member))
 
-/* ---- locks: one thread, so a lock is a no-op ----------------------------- */
+/* ---- locks: one thread, so taking a held one is the deadlock it would be --- */
 
 struct mutex {
-	int unused;
+	bool held;
 };
-#define DEFINE_MUTEX(name) struct mutex name = { 0 }
-static inline void mutex_lock(struct mutex *m) { (void)m; }
-static inline void mutex_unlock(struct mutex *m) { (void)m; }
+#define DEFINE_MUTEX(name) struct mutex name = { false }
+static inline void mutex_lock(struct mutex *m)
+{
+	if (m->held)
+		abort();
+	m->held = true;
+}
+static inline void mutex_unlock(struct mutex *m) { m->held = false; }
 
 /* ---- module, task, sysfs ------------------------------------------------- */
 

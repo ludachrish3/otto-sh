@@ -1,16 +1,23 @@
 /*
  * Drives otto_kmodcov's own kmodcov.c and backend as a user-space program:
- * kshim.h's definitions, then one "module" (unit.c, instrumented) registered
- * and unregistered the way KMODCOV_INIT()/KMODCOV_EXIT() do, its sysfs
- * dump/reset stores called directly.
+ * kshim.h's definitions, then two "modules" registered and unregistered the
+ * way KMODCOV_INIT()/KMODCOV_EXIT() do, their sysfs dump/reset stores called
+ * directly: unit.c, instrumented, and the pair, unit.c twice under other names
+ * with another gcov format.
  *
  *   harness <cov_dir> <op>...
  *
  * ops, run in order: load, unload, run:<n> (unit.c's loop, n iterations),
- * dump, reset, fail-read:<errno> (every file read returns -errno from now
- * on; 0 stops it), fail-alloc:<n> (the n-th allocation from now on fails,
- * once; 0 stops it), held (the allocations not freed yet), version:<word> (gcc backends only: the major the gcc
- * backend decodes from a gcov version word), built-by:<word> (gcc backends only:
+ * dump, reset, each of them for the pair with "pair-" before it (pair-run:<n>
+ * runs the first unit's loop n times and the second's 2n), pair-load-inside
+ * (the pair registers while the next load creates its files),
+ * fail-read:<errno> (every file read returns -errno from now on; 0 stops it),
+ * fail-dir and fail-files (the next creation of the sysfs directory, or of the
+ * files in it, fails), fail-alloc:<n> (the n-th allocation from now on fails,
+ * once, a directory and its files being one each; 0 stops it), fired (whether
+ * that one was reached), held (the allocations not freed yet),
+ * version:<word> (gcc backends only: the major the gcc backend decodes from a
+ * gcov version word), built-by:<word> (gcc backends only:
  * gcov_info_built_by_this_compiler() on a unit whose version word is <word>,
  * printed as "<op> <answer> <have> <want>"). Each other op prints one line to
  * stdout: "<op> <result>".
@@ -28,10 +35,14 @@ int kshim_read_error;
 bool kshim_within_module_result = true;
 long kshim_held;
 static long kshim_fail_in; /* allocations until the one that fails; 0 for none */
+static bool kshim_fired; /* the allocation asked for last was reached */
 
 bool kshim_alloc_fails(void)
 {
-	return kshim_fail_in && !--kshim_fail_in;
+	if (!kshim_fail_in || --kshim_fail_in)
+		return false;
+	kshim_fired = true;
+	return true;
 }
 
 void kshim_log(const char *level, const char *fmt, ...)
@@ -107,69 +118,131 @@ int kshim_mkdir(const char *path)
 	return mkdir(path, 0755) ? -errno : 0;
 }
 
-static struct kobject kshim_dir = { "kmodcov" };
-static const struct attribute_group *kshim_group;
+/* One "module": its constructors, its instrumented loop, and its sysfs directory. */
+struct consumer {
+	struct module mod;
+	const kmodcov_ctor_fn *begin, *end;
+	int (*run)(int n);
+	struct kobject dir;
+	const struct attribute_group *files;
+};
+
+static bool kshim_fail_dir, kshim_fail_files;
+static struct consumer *kshim_load_inside; /* registers while the next one's files are created */
+static const char *cov_dir;
+
+static long load(struct consumer *c)
+{
+	return kmodcov_register(&c->mod, c->begin + 1, c->end, cov_dir);
+}
+
+/* Whether the failure *ASKED for is due, once. */
+static bool kshim_due(bool *asked)
+{
+	bool due = *asked;
+
+	*asked = false;
+	return due;
+}
 
 struct kobject *kshim_sysfs_dir(const char *name, struct kobject *parent)
 {
-	(void)name;
-	(void)parent;
-	return &kshim_dir;
+	struct consumer *c = container_of(parent, struct consumer, mod.mkobj.kobj);
+
+	if (kshim_alloc_fails() || kshim_due(&kshim_fail_dir))
+		return NULL;
+	c->dir.name = name;
+	return kshim_hold(&c->dir);
+}
+
+void kshim_sysfs_dir_put(struct kobject *kobj)
+{
+	(void)kobj;
+	kshim_held--;
 }
 
 int kshim_sysfs_group(struct kobject *kobj, const struct attribute_group *group)
 {
-	(void)kobj;
-	kshim_group = group;
+	struct consumer *inside = kshim_load_inside;
+
+	kshim_load_inside = NULL;
+	if (inside) {
+		printf("loaded-inside %ld\n", load(inside));
+		fflush(stdout);
+	}
+	if (kshim_alloc_fails() || kshim_due(&kshim_fail_files))
+		return -ENOMEM;
+	container_of(kobj, struct consumer, dir)->files = group;
+	kshim_held++;
 	return 0;
+}
+
+void kshim_sysfs_group_remove(struct kobject *kobj)
+{
+	container_of(kobj, struct consumer, dir)->files = NULL;
+	kshim_held--;
 }
 
 /* ---- the harness ---------------------------------------------------------- */
 
-int kc_loop(int n); /* unit.c */
+int kc_loop(int n); /* unit.c, and the pair's two copies of it */
+int kc_one_loop(int n);
+int kc_two_loop(int n);
+extern const kmodcov_ctor_fn kc_pair_ctors_begin, kc_pair_ctors_end;
 
-static struct module kshim_mod = { .name = "kshim_demo" };
+static int pair_run(int n)
+{
+	return kc_one_loop(n) + kc_two_loop(2 * n);
+}
 
-static long store(const char *name)
+static struct consumer single = { { .name = "kshim_demo" }, &__kmodcov_ctors_begin,
+				  &__kmodcov_ctors_end, kc_loop };
+static struct consumer pair = { { .name = "kshim_pair" }, &kc_pair_ctors_begin,
+				&kc_pair_ctors_end, pair_run };
+
+static long store(struct consumer *c, const char *name)
 {
 	struct attribute **a;
 
-	if (!kshim_group)
+	if (!c->files)
 		return -ENODEV;
-	for (a = kshim_group->attrs; *a; a++) {
+	for (a = c->files->attrs; *a; a++) {
 		struct kobj_attribute *ka = container_of(*a, struct kobj_attribute, attr);
 
 		if (!strcmp((*a)->name, name))
-			return ka->store(&kshim_dir, ka, "1\n", 2);
+			return ka->store(&c->dir, ka, "1\n", 2);
 	}
 	return -ENOENT;
 }
 
 int main(int argc, char **argv)
 {
-	const char *dir;
 	int i;
 
 	if (argc < 2) {
 		fprintf(stderr, "usage: harness <cov_dir> <op>...\n");
 		return 2;
 	}
-	dir = argv[1];
+	cov_dir = argv[1];
 	for (i = 2; i < argc; i++) {
 		const char *op = argv[i];
+		bool for_pair = !strncmp(op, "pair-", 5);
+		struct consumer *c = for_pair ? &pair : &single;
+		const char *verb = for_pair ? op + 5 : op;
 		long r;
 
-		if (!strcmp(op, "load")) {
-			r = kmodcov_register(&kshim_mod, &__kmodcov_ctors_begin + 1, &__kmodcov_ctors_end,
-					   dir);
-		} else if (!strcmp(op, "unload")) {
-			kmodcov_unregister(&kshim_mod);
-			kshim_group = NULL;
+		if (!strcmp(verb, "load")) {
+			r = load(c);
+		} else if (!strcmp(verb, "load-inside")) {
+			kshim_load_inside = c;
 			r = 0;
-		} else if (!strncmp(op, "run:", 4)) {
-			r = kc_loop(atoi(op + 4));
-		} else if (!strcmp(op, "dump") || !strcmp(op, "reset")) {
-			r = store(op);
+		} else if (!strcmp(verb, "unload")) {
+			kmodcov_unregister(&c->mod);
+			r = 0;
+		} else if (!strncmp(verb, "run:", 4)) {
+			r = c->run(atoi(verb + 4));
+		} else if (!strcmp(verb, "dump") || !strcmp(verb, "reset")) {
+			r = store(c, verb);
 		} else if (!strcmp(op, "outside-module")) {
 			kshim_within_module_result = false;
 			r = 0;
@@ -178,6 +251,15 @@ int main(int argc, char **argv)
 			r = 0;
 		} else if (!strncmp(op, "fail-alloc:", 11)) {
 			kshim_fail_in = atol(op + 11);
+			kshim_fired = false;
+			r = 0;
+		} else if (!strcmp(op, "fired")) {
+			r = kshim_fired;
+		} else if (!strcmp(op, "fail-dir")) {
+			kshim_fail_dir = true;
+			r = 0;
+		} else if (!strcmp(op, "fail-files")) {
+			kshim_fail_files = true;
 			r = 0;
 		} else if (!strcmp(op, "held")) {
 			r = kshim_held;
@@ -206,7 +288,7 @@ int main(int argc, char **argv)
 			memset(&unit, 0, sizeof(unit));
 			unit.version = strtoul(op + 9, NULL, 0);
 			same = gcov_info_built_by_this_compiler((struct gcov_info *)&unit,
-								kshim_mod.name, &have, &want);
+								single.mod.name, &have, &want);
 			printf("%s %d %d %d\n", op, same, have, want);
 			fflush(stdout);
 			continue;

@@ -4,10 +4,11 @@ The library files (``src/otto/kmodcov``) compile unchanged against
 ``kshim.h``: every ``<linux/...>`` header they include is generated into the
 build directory as a one-line include of the shim, and this directory's
 ``kmodcov_local.h`` is force-included the way Kbuild force-includes a real
-one. The instrumented "module" is ``unit.c``, bracketed by the two sentinels
-and folded through ``kmodcov.lds`` at an ``ld -r`` link exactly as a
-consumer's intermediate link is, so ``kmodcov_register()`` walks the same
-constructor array a kernel module's would.
+one. An instrumented "module" is bracketed by the two sentinels and folded
+through ``kmodcov.lds`` at an ``ld -r`` link exactly as a consumer's
+intermediate link is, so ``kmodcov_register()`` walks the same constructor
+array a kernel module's would. There are two: ``unit.c``, and the pair, which
+is ``unit.c`` twice (``PAIR``) with another gcov format.
 """
 
 import re
@@ -20,6 +21,8 @@ from tests._fixtures.paths import CHECKOUT_ROOT
 
 HERE = Path(__file__).resolve().parent
 LIBRARY = CHECKOUT_ROOT / "src" / "otto" / "kmodcov"
+PAIR = ("one", "two")
+"""The pair's units: each is ``unit.c`` under these names."""
 _LINUX_INCLUDE = re.compile(r"^#include <linux/([a-z_]+\.h)>", re.MULTILINE)
 
 
@@ -81,6 +84,46 @@ def _run(argv: list[str], cwd: Path) -> None:
         raise AssertionError(f"{' '.join(argv)} failed:\n{result.stdout}\n{result.stderr}")
 
 
+def _instrumented(
+    tc: Toolchain, name: str, stamp: str | None, defines: list[str], obj: Path
+) -> None:
+    """Compile ``unit.c`` as *name*, without the compiler's own gcov runtime: the library is it."""
+    forced = [] if stamp is None else ["-Xclang", f"-coverage-version={stamp}"]
+    flags = ["-O0", "-fprofile-arcs", "-ftest-coverage", *forced, *defines]
+    _run([tc.cc, *flags, "-c", str(HERE / "unit.c"), "-o", f"{name}.o"], obj)
+
+
+def _link_consumer(units: list[str], out: str, obj: Path) -> None:
+    script = str(LIBRARY / "kmodcov.lds")
+    _run(["ld", "-r", "-T", script, "begin.o", *units, "end.o", "-o", out], obj)
+
+
+def _version_word(notes: Path) -> bytes:
+    """The gcov version word of a ``.gcno``, as it lies in the file (``b"*33B"`` for gcc 13.3)."""
+    return notes.read_bytes()[4:8]
+
+
+def _other_stamp(tc: Toolchain, obj: Path) -> str | None:
+    """A clang stamp unlike the single unit's; gcc has no option for one."""
+    if tc.family == "gcc":
+        return None
+    return "408*" if _version_word(obj / "unit.gcno") == b"*11B" else "B11*"
+
+
+def _patch_to_another_minor(unit: Path) -> None:
+    """Give a gcc unit the version word of the same major's next minor, in its object and notes.
+
+    The library takes a unit of its own major, and then wants every unit's word the same.
+    """
+    notes = unit.with_suffix(".gcno")
+    word = _version_word(notes)
+    minor = b"%d" % ((int(word[1:2]) + 1) % 10)
+    for path in (notes, unit.with_suffix(".o")):
+        data = path.read_bytes()
+        assert data.count(word) == 1, f"{path.name} holds {data.count(word)} version words"
+        path.write_bytes(data.replace(word, word[:1] + minor + word[2:]))
+
+
 def build(tc: Toolchain, out: Path) -> Path:
     """Build the harness for *tc* under *out*; returns the program's path."""
     linux = out / "include" / "linux"
@@ -116,39 +159,23 @@ def build(tc: Toolchain, out: Path) -> Path:
         _run([tc.cc, *cflags, "-c", str(LIBRARY / name), "-o", name[:-2] + ".o"], obj)
     _run([tc.cc, *cflags, "-c", str(HERE / "harness.c"), "-o", "harness.o"], obj)
     _run([tc.cc, *cflags, "-c", "begin.c", "end.c"], obj)
-    # The "module": instrumented, linked without the compiler's own gcov
-    # runtime — the library provides every symbol its constructor calls.
-    forced: list[str] = []
-    if tc.coverage_version is not None:
-        forced = ["-Xclang", f"-coverage-version={tc.coverage_version}"]
+    _instrumented(tc, "unit", tc.coverage_version, [], obj)
+    _link_consumer(["unit.o"], "consumer.o", obj)
+    for name in PAIR:
+        renamed = [f"-D{fn}=kc_{name}_{fn[3:]}" for fn in ("kc_loop", "kc_never")]
+        _instrumented(tc, name, _other_stamp(tc, obj), renamed, obj)
+        if tc.family == "gcc":
+            _patch_to_another_minor(obj / name)
+    _link_consumer([f"{name}.o" for name in PAIR], "pair.o", obj)
     _run(
         [
-            tc.cc,
-            "-O0",
-            "-fprofile-arcs",
-            "-ftest-coverage",
-            *forced,
-            "-c",
-            str(HERE / "unit.c"),
-            "-o",
-            "unit.o",
+            "objcopy",
+            "--redefine-sym=__kmodcov_ctors_begin=kc_pair_ctors_begin",
+            "--redefine-sym=__kmodcov_ctors_end=kc_pair_ctors_end",
+            "pair.o",
         ],
         obj,
     )
-    _run(
-        [
-            "ld",
-            "-r",
-            "-T",
-            str(LIBRARY / "kmodcov.lds"),
-            "begin.o",
-            "unit.o",
-            "end.o",
-            "-o",
-            "consumer.o",
-        ],
-        obj,
-    )
-    objects = ["harness.o", "kmodcov.o", *(n[:-2] + ".o" for n in backend), "consumer.o"]
+    objects = ["harness.o", "kmodcov.o", *(n[:-2] + ".o" for n in backend), "consumer.o", "pair.o"]
     _run([tc.cc, "-o", "harness", *objects], obj)
     return obj / "harness"
