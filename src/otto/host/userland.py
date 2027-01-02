@@ -757,6 +757,8 @@ _LADDERS: "dict[str, _Ladder]" = {
     # spellings live). Being mutually exclusive is also why a spelling that
     # answers yes is a conclusion even if its sibling could not be asked.
     "timeout_style": _Ladder(
+        # The questions that tell which spelling the host's `timeout` takes.
+        # ast-grep-ignore: no-hand-typed-time-cap
         arms=(_Arm("coreutils", "timeout 1 true"), _Arm("dash-t", "timeout -t 1 true")),
         otherwise="absent",
         gate=_Arm("present", "command -v timeout"),

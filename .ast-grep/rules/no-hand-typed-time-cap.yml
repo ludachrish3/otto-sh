@@ -1,0 +1,30 @@
+id: no-hand-typed-time-cap
+language: python
+severity: error
+message: >-
+  this types a `timeout` of its own into a command for a host. GNU `timeout`
+  takes its command out of the terminal's foreground, where neither otto's
+  Ctrl-C nor a hang-up ends it, and some hosts spell it `timeout -t`. Build
+  the capped command with otto.host.userland.bounded_command.
+note: >
+  Seen: a string or f-string with `timeout` where a command starts (at its
+  start, or after a space, `;`, `&`, `|`, `(` or a backquote), followed by an
+  option, a number, a `{...}` or a `$...`, or at the string's end.
+  The function bounded_command, which owns the spelling, and a docstring are
+  not seen. Nor is a command given as a list of arguments
+  (`["timeout", "5", ...]`).
+files:
+- src/otto/**/*.py
+rule:
+  kind: string
+  regex: '(^[fFrRbBuU]{0,2}["'']+|[\s;&|(`])timeout\s+(-|\{|\$|\d|["'']+$)'
+  not:
+    any:
+    - inside:
+        kind: expression_statement
+    - inside:
+        kind: function_definition
+        stopBy: end
+        has:
+          field: name
+          regex: '^bounded_command$'
