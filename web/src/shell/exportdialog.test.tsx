@@ -23,6 +23,14 @@ describe("exportFileName", () => {
     ["run-edited.json", 1, "run-edited.json"],
     ["cap.db", 0, "cap.json"],
     ["messung-öl.json", 1, "messung-öl-edited.json"],
+    // A path-holding name (a server source, an upload's name header) keeps
+    // only its basename, so no browser-sanitised path reaches the download.
+    ["/tmp/web-ux-review/astra/review.db", 0, "review.json"],
+    ["/tmp/web-ux-review/astra/review.json", 1, "review-edited.json"],
+    ["C:\\captures\\run.db", 0, "run.json"],
+    ["server", 0, "server.json"],
+    ["captures/", 0, "captures.json"],
+    ["/", 0, LIVE_EXPORT_NAME],
   ])("%s with %i unsaved gives %s", (sourceName, unsaved, expected) => {
     expect(exportFileName({ mode: "review", sourceName, unsaved })).toBe(expected);
   });
