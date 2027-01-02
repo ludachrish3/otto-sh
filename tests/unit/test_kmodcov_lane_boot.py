@@ -92,6 +92,18 @@ LEAK = "unreferenced object 0xffff880019359180 (size 80):"
 SAYS_SO = "kmemleak: 1 new suspected memory leaks (see /sys/kernel/debug/kmemleak)\n"
 
 
+@pytest.fixture(autouse=True)
+def paused(monkeypatch) -> "list[float]":
+    """Every pause made on this machine, none of which takes any time here."""
+    made: "list[float]" = []
+
+    async def sleep(seconds: float) -> None:
+        made.append(seconds)
+
+    monkeypatch.setattr(boot.asyncio, "sleep", sleep)
+    return made
+
+
 class _DetectorGuest:
     """A guest that answers the leak detector's requests, and notes every command."""
 
@@ -131,6 +143,14 @@ def test_a_report_at_the_end_of_a_boot_clears_nothing(tmp_path):
     guest = _DetectorGuest(LEAK, "")
     assert asyncio.run(boot.leak_report(guest)) == LEAK  # type: ignore[arg-type]
     assert "echo clear > /sys/kernel/debug/kmemleak" not in guest.asked
+
+
+def test_the_pause_between_two_scans_starts_no_process_on_the_guest(paused):
+    """A ``sleep`` there ended just before the second scan, which then named its credentials."""
+    guest = _DetectorGuest("", "")
+    asyncio.run(boot.leak_report(guest))  # type: ignore[arg-type]
+    assert paused == [boot.LEAK_SCAN_PAUSE_S]
+    assert not [c for c in guest.asked if "sleep" in c]
 
 
 def test_another_fault_before_the_library_still_fails(tmp_path):

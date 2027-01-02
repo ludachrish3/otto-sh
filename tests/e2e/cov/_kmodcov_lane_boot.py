@@ -44,7 +44,10 @@ OUT = f"{REMOTE}/out"
 """Where the lane's guest script writes, on the guest."""
 
 LEAK_SCAN_PAUSE_S = 6
-"""The leak detector reports a block only once it is five seconds old."""
+"""The leak detector reports a block only once it is five seconds old, by its own clock: there is
+no event to wait for. The pause is made on this machine. A ``sleep`` on the guest ends just before
+the second scan, and 2.6.32 had then not freed the process's credentials yet: the scan named
+them in 13 of 80 series, and in none of 80 with the pause here (measured 2027-01-01)."""
 
 LEAK_SCAN_LIMIT_S = 600
 """One scan takes 4 s, and now and then, on emulated 2.6.32, up to 119: 2 of 120 did, working
@@ -214,7 +217,7 @@ async def leak_report(guest: Guest, *, forget: bool = False) -> str:
     await guest.ok("mount -t debugfs none /sys/kernel/debug")
     try:
         await guest.ok("echo scan > /sys/kernel/debug/kmemleak", LEAK_SCAN_LIMIT_S)
-        await guest.ok(f"sleep {LEAK_SCAN_PAUSE_S}")
+        await asyncio.sleep(LEAK_SCAN_PAUSE_S)
         await guest.ok("echo scan > /sys/kernel/debug/kmemleak", LEAK_SCAN_LIMIT_S)
         report = (await guest.ok("cat /sys/kernel/debug/kmemleak")).strip()
         if forget:
