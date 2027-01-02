@@ -1,13 +1,15 @@
 """The report: structural table asserts, footnotes only with content, the pin only-and-differing."""
 
 import json
+from dataclasses import dataclass, field
 
 import pytest
 from rich.table import Table
 from rich.text import Text
 
 from otto.host.lab_record import host_record
-from otto.host.os_profile import register_os_profile
+from otto.host.options import TelnetOptions
+from otto.host.os_profile import register_host_class, register_os_profile
 from otto.host.survey.engine import NcFailedStrategy, Survey
 from otto.host.survey.report import (
     DriftRow,
@@ -21,6 +23,7 @@ from otto.host.survey.report import (
     survey_pin_notes,
 )
 from otto.host.survey.verdict import UNKNOWN_STATES, ProtocolVerdict
+from otto.host.unix_host import UnixHost
 from otto.host.userland import Contradiction
 from tests._fixtures.host_build import build_host
 
@@ -760,6 +763,42 @@ def test_a_pinned_telnet_port_does_not_take_accepts_iac_nop_along(
     still_preferred = build_host(_paste(entry, pin), preferences=preferences).telnet_options
     assert still_preferred.accepts_iac_nop is (preferred is True)
     assert survey_pin_notes(host, s) == ([_PREFERRED_NOTE] if preferred else [])
+
+
+@pytest.mark.parametrize("written", [None, {"port": 23}], ids=["no-table", "only-the-port"])
+def test_a_class_default_counts_only_where_no_table_is_written(written):
+    """An entry that writes only the port has the value off, whatever its host class says.
+
+    So the pin turns off what the class has on, and adds nothing where the
+    entry's table already hid it. Pasted, the value is off in both cases.
+    """
+
+    @dataclass(eq=False, slots=True)
+    class FastTelnetHost(UnixHost):
+        telnet_options: TelnetOptions = field(
+            default_factory=lambda: TelnetOptions(accepts_iac_nop=True)
+        )
+
+    register_host_class("t-fast-telnet", FastTelnetHost)
+    register_os_profile("t-fast-telnet", base="t-fast-telnet")
+    entry = {"ip": "10.0.0.1", "os_type": "t-fast-telnet"}
+    if written is not None:
+        entry["telnet_options"] = written
+    host = build_host(entry)
+    assert host.telnet_options.accepts_iac_nop is (written is None)
+    s = _survey(
+        verdicts=[_v("telnet", 23, "closed", tier="dial"), _v("telnet", 2323, "supported")],
+        declared_ports={"telnet": 23},
+        working_ports={"telnet": 2323},
+        supported=["telnet"],
+    )
+    pin = survey_pin(host, s, written=host_record(host))
+    off = {_NOP: False} if written is None else {}
+    assert json.loads("{" + ",".join(m for m in pin if "telnet_options" in m) + "}") == {
+        "telnet_options": {"port": 2323, **off}
+    }
+    pasted = build_host(_paste(entry, pin)).telnet_options
+    assert (pasted.port, pasted.accepts_iac_nop) == (2323, False)
 
 
 def test_a_written_accepts_iac_nop_is_pinned_off_without_a_host():

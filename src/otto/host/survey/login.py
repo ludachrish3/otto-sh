@@ -67,6 +67,17 @@ def on_at_the_declared_port(host: object, key: str) -> list[str]:
     return [n for n in OF_THE_DECLARED_PORT if any(getattr(t, n, False) for t in tables)]
 
 
+def kept_on_by_a_preference(host: object, key: str) -> list[str]:
+    """Return which of :data:`OF_THE_DECLARED_PORT` a product's preference has on in table *key*.
+
+    ``[host_preferences]`` win over the lab entry, so turning one of these off
+    in the entry alone would not keep it off for *host*.
+    """
+    preferred = getattr(getattr(host, "lab_entry", None), "option_preferences", {}).get(key, {})
+    table = getattr(host, key, None)
+    return [n for n in OF_THE_DECLARED_PORT if n in preferred and getattr(table, n, False)]
+
+
 @dataclass(frozen=True, slots=True)
 class LoginOutcome:
     """What one login attempt against one (protocol, port) established."""

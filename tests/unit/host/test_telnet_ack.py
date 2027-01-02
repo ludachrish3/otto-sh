@@ -86,12 +86,14 @@ async def _exchange(reader: Any, writer: Any) -> bool:
     return at_once
 
 
+@pytest.mark.parametrize("forwarded", [False, True], ids=["direct", "forwarded"])
 @pytest.mark.parametrize("watched", [False, True], ids=["plain", "with-on-answer"])
-async def test_every_read_asks_before_it_is_handed_on(watched: bool):
+async def test_every_read_asks_before_it_is_handed_on(watched: bool, forwarded: bool):
     """The kernel forgets the request, so it is made again for each read.
 
     With *on_answer*, which wraps the first read only and then puts back the
-    method it found, later reads must still ask.
+    method it found, later reads must still ask. A connection through a
+    forward asks like any other.
     """
     seen: list[Any] = []
 
@@ -113,6 +115,7 @@ async def test_every_read_asks_before_it_is_handed_on(watched: bool):
         single_client=False,
         record=record,
         on_answer=(lambda: None) if watched else None,
+        forwarded=forwarded,
     )()
     protocol.connection_made(_Transport())
     # What the opener does once the stream is the caller's.

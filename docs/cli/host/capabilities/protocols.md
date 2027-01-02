@@ -324,7 +324,9 @@ it was on: the server found there was not tested for it
 Two or more supported ports that
 are all undeclared produce no fragment at all — just a footnote naming the
 choice: `ssh: supported on 2222 and 2223; choose one in ssh_options.port`.
-For telnet it also says to turn `accepts_iac_nop` off there, if that was on.
+For telnet it also says to turn `accepts_iac_nop` off there, if that was on, and
+names a product's `[host_preferences]` if those have it on: they win over the
+host's entry.
 Nothing is applied for you.
 
 (netcat-strategy-probe)=
