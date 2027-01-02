@@ -80,7 +80,6 @@ ExecStartPre=/usr/bin/timeout 10 /bin/sh -c 'until [ -e /dev/ttyV0 ]; do sleep 0
 ExecStart=-/sbin/agetty -L 115200 ttyV0 vt220
 Type=idle
 Restart=always
-RestartSec=1
 UtmpIdentifier=ttyV0
 KillMode=process
 IgnoreSIGPIPE=no
