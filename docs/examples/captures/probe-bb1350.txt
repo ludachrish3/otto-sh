@@ -11,6 +11,9 @@ INFO     @test1 > | 2
 INFO     @test1   | exit()
 INFO     Connected to <Peer 127.0.0.1 <port>>
 INFO     Connected to <Peer 127.0.0.1 <port>>
+INFO     @bb1350 qemu > | same
+INFO     @bb1350 qemu > | other
+INFO     @bb1350 qemu > | same
 INFO     Connection closed to <Peer 127.0.0.1 <port>>
 INFO     Connection closed to <Peer 127.0.0.1 <port>>
 INFO     Connection closed to <Peer 127.0.0.1 <port>>
@@ -68,6 +71,8 @@ so the declared value stays in the pin as written.
 not applicable to this family: console, tftp
 terminal mapping (ssh): onlcr
 terminal mapping (telnet): onlcr
+telnet_options.accepts_iac_nop: on port 23 a word with telnet's no-operation command in it arrived
+intact; the setting is on
 own commands (session:telnet, as root, a terminal): aliases passed
 own commands (session:telnet, as root, a terminal): shadowing functions passed
 

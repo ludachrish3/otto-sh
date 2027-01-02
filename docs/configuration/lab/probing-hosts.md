@@ -62,6 +62,10 @@ Only settled answers appear in the pin, so a partial pin is normal. Leave
 `assumed` or `unmeasured` values unset, and never fill them in by hand; a
 later probe may measure them.
 
+For a host behind a hop that you reach by telnet or over a console, `probe` also
+says whether commands can be made faster, and prints that setting apart from the
+pin ({ref}`telnet-through-a-hop`).
+
 ## Where the pins go
 
 - **A host in a lab file:** its host entry.

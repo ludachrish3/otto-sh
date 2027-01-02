@@ -9,8 +9,9 @@ from rich.text import Text
 
 from otto.host.lab_record import host_record
 from otto.host.options import TelnetOptions
-from otto.host.os_profile import register_host_class, register_os_profile
+from otto.host.os_profile import copy_host, register_host_class, register_os_profile
 from otto.host.survey.engine import NcFailedStrategy, Survey
+from otto.host.survey.login import ordinary_options
 from otto.host.survey.report import (
     DriftRow,
     drift_rows,
@@ -29,9 +30,9 @@ from tests._fixtures.host_build import build_host
 
 _NOP = "accepts_iac_nop"
 _PREFERRED_NOTE = (
-    "telnet_options: a product's [host_preferences] has accepts_iac_nop on for this host and wins "
-    "over the false above; turn it off in that product's .otto/settings.toml too before you use "
-    "port 2323"
+    "telnet_options: a product's [host_preferences] sets accepts_iac_nop for this host and wins "
+    "over the lab entry: turn accepts_iac_nop off there, beside the port it is for, then run probe "
+    "again without overrides, which shows what otto then uses"
 )
 
 
@@ -765,6 +766,27 @@ def test_a_pinned_telnet_port_does_not_take_accepts_iac_nop_along(
     assert survey_pin_notes(host, s) == ([_PREFERRED_NOTE] if preferred else [])
 
 
+@pytest.mark.parametrize(("preferred", "on"), [("true", True), ("false", False)])
+def test_a_preference_is_read_as_the_host_is_built_from_it(preferred, on):
+    """A caller of ``host_context`` may pass a string, which is validated to a bool."""
+    preferences = {".*": {"telnet_options": {_NOP: preferred}}}
+    host = build_host({"ip": "10.0.0.1"}, preferences=preferences)
+    assert host.telnet_options.accepts_iac_nop is on
+    s = _survey(declared_ports={"telnet": 23}, working_ports={"telnet": 2323})
+    assert survey_pin_notes(host, s) == ([_PREFERRED_NOTE] if on else [])
+
+
+def test_a_caller_hides_nothing_that_a_preference_keeps_on():
+    """``get_host(..., telnet_options=...)`` is this caller's, not the next run's."""
+    entry = {"ip": "10.0.0.1", "telnet_options": {"port": 23}}
+    host = build_host(entry, preferences={".*": {"telnet_options": {_NOP: True}}})
+    host = copy_host(host, telnet_options=TelnetOptions())
+    s = _survey(declared_ports={"telnet": 23}, working_ports={"telnet": 2323})
+    pin = survey_pin(host, s, written=host_record(host))
+    assert '"telnet_options": {"port": 2323, "accepts_iac_nop": false}' in pin
+    assert survey_pin_notes(host, s) == [_PREFERRED_NOTE]
+
+
 @pytest.mark.parametrize("written", [None, {"port": 23}], ids=["no-table", "only-the-port"])
 def test_a_class_default_counts_only_where_no_table_is_written(written):
     """An entry that writes only the port has the value off, whatever its host class says.
@@ -799,6 +821,39 @@ def test_a_class_default_counts_only_where_no_table_is_written(written):
     }
     pasted = build_host(_paste(entry, pin)).telnet_options
     assert (pasted.port, pasted.accepts_iac_nop) == (2323, False)
+
+
+@pytest.mark.parametrize(
+    "preferred",
+    [{}, {"cols": 99}, {"port": 2424}, {_NOP: False}, {_NOP: "true"}],
+    ids=str,
+)
+@pytest.mark.parametrize("profile", [{}, {"port": 2525}], ids=str)
+@pytest.mark.parametrize("written", [None, {"port": 23}, {_NOP: True}], ids=str)
+@pytest.mark.parametrize("os_type", ["unix", "t-fast-telnet"])
+def test_an_ordinary_run_is_what_the_host_would_be_without_the_caller(
+    os_type, written, profile, preferred
+):
+    """Read from the layers below the caller's, it equals the host that is built from them."""
+
+    @dataclass(eq=False, slots=True)
+    class FastTelnetHost(UnixHost):
+        telnet_options: TelnetOptions = field(
+            default_factory=lambda: TelnetOptions(port=2323, accepts_iac_nop=True)
+        )
+
+    register_host_class("t-fast-telnet", FastTelnetHost)
+    register_os_profile(
+        "t-usual", base=os_type, defaults={"telnet_options": profile} if profile else {}
+    )
+    entry = {"ip": "10.0.0.1", "os_type": "t-usual"}
+    if written is not None:
+        entry["telnet_options"] = written
+    host = build_host(entry, preferences={".*": {"telnet_options": preferred}})
+    built = {name: getattr(host.telnet_options, name) for name in ("port", _NOP)}
+    for given in (TelnetOptions(port=1), TelnetOptions(port=1, accepts_iac_nop=True)):
+        now = copy_host(host, telnet_options=given)
+        assert ordinary_options(now, "telnet_options") == built
 
 
 def test_a_written_accepts_iac_nop_is_pinned_off_without_a_host():

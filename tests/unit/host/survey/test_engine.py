@@ -1,6 +1,7 @@
 """The engine: tiers in order, nothing guessed, budgets injected, resolution by the spec's rule."""
 
 import asyncio
+import dataclasses
 import gc
 import json
 import re
@@ -22,6 +23,7 @@ from otto.host.options import (
     SshOptions,
     TelnetOptions,
 )
+from otto.host.os_profile import copy_host
 from otto.host.survey import engine
 from otto.host.survey.dial import DialOutcome
 from otto.host.survey.inventory import Inventory, Listener
@@ -635,27 +637,43 @@ async def test_two_supported_undeclared_ports_produce_no_pin_and_a_footnote(seam
     assert "ssh: supported on 2222 and 2223; choose one in ssh_options.port" in s.footnotes
 
 
+def test_the_rows_are_still_the_first_argument_of_a_survey():
+    """It is exported: a field added later takes no place of an older one."""
+    assert engine.Survey([], ["nc"]).not_applicable == ["nc"]
+    added = [f.name for f in dataclasses.fields(engine.Survey) if f.kw_only]
+    assert added == ["record", "noop"]
+
+
 _OFF_THERE = " and turn accepts_iac_nop off there until that server was checked"
 _OFF_IN_THE_PRODUCT_TOO = (
-    "; a product's [host_preferences] has accepts_iac_nop on for this host and wins over the lab "
-    "entry, so turn it off in that product's .otto/settings.toml too"
+    "; a product's [host_preferences] sets accepts_iac_nop for this host and wins over "
+    "the lab entry: turn accepts_iac_nop off there, beside the port it is for, then run probe "
+    "again without overrides, which shows what otto then uses"
 )
 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    ("written", "preferred", "clause"),
+    ("written", "preferred", "given", "clause"),
     [
-        (True, None, _OFF_THERE),
-        (None, None, ""),
-        (None, True, _OFF_THERE + _OFF_IN_THE_PRODUCT_TOO),
-        (True, True, _OFF_THERE + _OFF_IN_THE_PRODUCT_TOO),
-        (True, False, _OFF_THERE),
+        (True, None, None, _OFF_THERE),
+        (None, None, None, ""),
+        (None, True, None, _OFF_THERE + _OFF_IN_THE_PRODUCT_TOO),
+        (None, True, TelnetOptions(), _OFF_THERE + _OFF_IN_THE_PRODUCT_TOO),
+        (True, True, None, _OFF_THERE + _OFF_IN_THE_PRODUCT_TOO),
+        (True, False, None, _OFF_THERE),
     ],
-    ids=["written", "off", "preferred", "written-and-preferred", "written-and-preferred-off"],
+    ids=[
+        "written",
+        "off",
+        "preferred",
+        "preferred-and-off-for-the-caller",
+        "written-and-preferred",
+        "written-and-preferred-off",
+    ],
 )
 async def test_the_choice_between_two_telnet_ports_says_to_turn_accepts_iac_nop_off(
-    seams, monkeypatch, written, preferred, clause
+    seams, monkeypatch, written, preferred, given, clause
 ):
     """No pin moves the port here, so the line that names the two says what the pin would do.
 
@@ -688,6 +706,8 @@ async def test_the_choice_between_two_telnet_ports_says_to_turn_accepts_iac_nop_
         },
         preferences={} if preferred is None else {".*": {key: {name: preferred}}},
     )
+    if given is not None:  # as get_host(..., telnet_options=...) does
+        host = copy_host(host, telnet_options=given)
     s = await engine.run_survey(host)
     assert "telnet" not in s.working_ports
     line = f"telnet: supported on 2323 and 2324; choose one in telnet_options.port{clause}"
@@ -2815,7 +2835,7 @@ def test_a_written_nc_port_is_not_a_service_port():
         lab_entry=_lab_entry({"nc_options": {"port": 9000}, "ftp_options": {"port": 2121}})
     )
     cands, _other = engine._family_candidates("unix", lambda n, k: 1)
-    assert engine._written_ports(host, cands) == {"ftp": 2121}
+    assert engine._written_ports(engine._record(host), cands) == {"ftp": 2121}
 
 
 async def _embedded_console_moved(monkeypatch, **extra):

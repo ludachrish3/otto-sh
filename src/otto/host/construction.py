@@ -296,7 +296,9 @@ def _declared_default(cls: object, name: str, *, call_factory: bool = False) -> 
     return None
 
 
-def _effective_default(spec: object, cls: object, name: str) -> object:
+def _effective_default(
+    spec: object, cls: object, name: str, *, call_factory: bool = False
+) -> object:
     """Return the value field *name* reaches the host with: the entry's, else *cls*'s default.
 
     A field the entry set (directly or through its profile) is forwarded, so
@@ -305,7 +307,7 @@ def _effective_default(spec: object, cls: object, name: str) -> object:
     """
     if name in getattr(spec, "model_fields_set", ()):
         return getattr(spec, name, None)
-    return _declared_default(cls, name)
+    return _declared_default(cls, name, call_factory=call_factory)
 
 
 def profile_inputs(spec: type) -> frozenset[str]:
@@ -348,6 +350,10 @@ class LabEntry:
         default_factory=dict, repr=False
     )
     """The ``[host_preferences]`` option values that were merged over it, by options table."""
+
+    preferred_spec: "HostSpec | None" = dataclasses.field(default=None, repr=False, kw_only=True)
+    """The validated spec with the ``[host_preferences]`` option values merged over the entry,
+    which the host is built from."""
 
 
 @final

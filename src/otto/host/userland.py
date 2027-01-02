@@ -884,11 +884,11 @@ class Contradiction:
     """A declared value the measurement shows cannot work on this host."""
 
     attribute: str
-    declared: str
+    declared: "str | bool"
     # ``None`` when the round settled no value for the key: the declared
     # value got a definite no, but nothing else was measured in its place.
     # Only ever a measured value, never a reason: the why goes in ``detail``.
-    measured: "str | None"
+    measured: "str | bool | None"
     # Why the declared value cannot work, for the warning, when ``measured``
     # alone does not say (a dead protocol: ``closed on declared port 23``).
     detail: str = ""
@@ -2675,8 +2675,7 @@ class UserlandHost:
         if is_dry_run():
             return Result(status=Status.Skipped, value=_dry_run_report())
         from .capability_grid import SessionIdentity
-        from .lab_record import host_record
-        from .survey.engine import run_survey
+        from .survey.engine import leave_output_unanswered, run_survey
         from .survey.report import (
             survey_contradictions,
             survey_menu_pins,
@@ -2714,6 +2713,7 @@ class UserlandHost:
         declared_frame = None if own is None else own._command_frame  # noqa: SLF001 — same-module read
         verdicts: list[KeyVerdict] = []
         sudo_login: "str | None" = None
+        leave_output_unanswered(as_host)  # run_survey() does too, but measuring comes first
         async with self.measuring() as userland:
             if userland is not None:
                 await userland.resolve()
@@ -2737,7 +2737,7 @@ class UserlandHost:
         for c in contradictions:
             _probe_logger.warning("%s", c.warning(host_name))
         by_name = {v.name: v for v in verdicts}
-        written = host_record(as_host) or {}
+        written = survey.record
         # The raw entry, read only for which keys it writes (never a value).
         lab_entry = getattr(self, "lab_entry", None)
         entry = {} if lab_entry is None else lab_entry.entry
