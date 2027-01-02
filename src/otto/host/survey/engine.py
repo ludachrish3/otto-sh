@@ -294,20 +294,25 @@ class _Deadline:
         return self.remaining() <= 0.0
 
 
-def _alternate_term_hint(
-    rows: "list[ProtocolVerdict]", term: str, declared_ports: dict[str, int]
-) -> str:
+def _alternate_term_hint(host: "UnixHost", survey: Survey, rows: list[ProtocolVerdict]) -> str:
     """Recommend only a different term that actually logged in."""
+    logins: dict[str, list[int]] = {}
     for row in rows:
         if (
             row.tier == "login"
             and row.state == "supported"
             and row.protocol in _LOGIN_TERMS
-            and row.protocol != term
+            and row.protocol != host.term
         ):
-            port = "" if row.port == declared_ports.get(row.protocol) else f" on port {row.port}"
-            return f"{row.protocol} logged in{port} — set term={row.protocol} to use it"
-    return ""
+            logins.setdefault(row.protocol, []).append(row.port)
+    if not logins:
+        return ""
+    other, ports = next(iter(logins.items()))
+    choice = _port_choice(host, survey, other, ports)
+    if isinstance(choice, str):
+        return f"set term={other} — {choice}"
+    port = "" if choice is None else f" and {port_table(other)}.port={choice}"
+    return f"{other} logged in — set term={other}{port} to use it"
 
 
 def _own_session_failure(rows: "list[ProtocolVerdict]", term: str, hint: str = "") -> str:
@@ -1110,21 +1115,30 @@ def _resolve(survey: Survey, host: "BaseHost") -> None:
     for proto, ports in by_proto.items():
         if not _own_service_port(kinds[proto], proto):
             continue  # it rides a term's port: the term's row carries the move
-        declared = survey.declared_ports.get(proto)
-        if declared in ports:
-            continue
-        undeclared = sorted(set(ports))
-        if len(undeclared) == 1:
-            survey.working_ports[proto] = undeclared[0]
-        else:
-            key = port_table(proto)
-            joined = " and ".join(map(str, undeclared))
-            note = f"{proto}: supported on {joined}; choose one in {key}.port"
-            if on := on_at_the_declared_port(host, key):
-                note += f" and turn {' and '.join(on)} off there until that server was checked"
-            if kept_on_by_a_preference(host, key):
-                note += f"; {turned_in_the_product(host, key, on=False)}"
-            survey.footnotes.append(note)
+        choice = _port_choice(host, survey, proto, ports)
+        if isinstance(choice, int):
+            survey.working_ports[proto] = choice
+        elif choice:
+            survey.footnotes.append(choice)
+
+
+def _port_choice(
+    host: "BaseHost", survey: Survey, proto: str, ports: list[int]
+) -> int | str | None:
+    """Keep a working declared port, pin a unique move, or explain the choice."""
+    if survey.declared_ports.get(proto) in ports:
+        return None
+    undeclared = sorted(set(ports))
+    if len(undeclared) == 1:
+        return undeclared[0]
+    key = port_table(proto)
+    joined = " and ".join(map(str, undeclared))
+    note = f"{proto}: supported on {joined}; choose one in {key}.port"
+    if on := on_at_the_declared_port(host, key):
+        note += f" and turn {' and '.join(on)} off there until that server was checked"
+    if kept_on_by_a_preference(host, key):
+        note += f"; {turned_in_the_product(host, key, on=False)}"
+    return note
 
 
 class _UnixSurvey:
@@ -1173,7 +1187,7 @@ class _UnixSurvey:
             self.survey.nc_rungs = await self.nc_rung_tier()
             self._nc_row_from_listener()
         else:
-            hint = _alternate_term_hint(self.rows, self.host.term, self.survey.declared_ports)
+            hint = _alternate_term_hint(self.host, self.survey, self.rows)
             self.survey.own_session_failure = _own_session_failure(self.rows, self.host.term, hint)
             self.no_session_rows(hint)
         await _check_noop(self.host, self.survey, self.deadline)
@@ -1363,7 +1377,8 @@ class _UnixSurvey:
                 self.rows.append(
                     _verdict(c, "not-checkable", "session", self.session_vantage, _TFTP_REASON)
                 )
-        self.survey.footnotes.append("no term logged in: inventory not run")
+        why = "own term did not log in" if hint else "no term logged in"
+        self.survey.footnotes.append(f"{why}: inventory not run")
 
     async def session_tier(self) -> None:
         self.userland = self.host.userland()

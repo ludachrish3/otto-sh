@@ -393,13 +393,29 @@ async def test_a_term_that_logged_in_is_named_when_the_own_term_did_not(
     assert _row(s, "shell", 1).detail == (
         "needs the host's own term (ssh); telnet logged in — set term=telnet to use it"
     )
+    assert "own term did not log in: inventory not run" in s.footnotes
     assert s.own_session_failure == (
         f"ssh on port 1: {failure.detail}; telnet logged in — set term=telnet to use it"
     )
 
 
 @pytest.mark.asyncio
-async def test_failed_ssh_names_the_telnet_port_that_logged_in_during_scan(seams, monkeypatch):
+@pytest.mark.parametrize(
+    ("ports", "remedy"),
+    [
+        ("9000", "telnet logged in — set term=telnet and telnet_options.port=9000 to use it"),
+        (
+            "9000,9001",
+            (
+                "set term=telnet — telnet: supported on 9000 and 9001; "
+                "choose one in telnet_options.port"
+            ),
+        ),
+    ],
+)
+async def test_failed_ssh_names_the_telnet_port_that_logged_in_during_scan(
+    seams, monkeypatch, ports, remedy
+):
     async def own(host, timeout, *, who=None):
         return LoginOutcome("closed", "connection refused")
 
@@ -407,7 +423,7 @@ async def test_failed_ssh_names_the_telnet_port_that_logged_in_during_scan(seams
         return DialOutcome(state="open", service="telnet", detail="login:")
 
     async def term(host, protocol, port, *, login, timeout):
-        if port != 9000:
+        if port not in (9000, 9001):
             return LoginOutcome("closed", "connection refused")
         return LoginOutcome("supported", "session opened")
 
@@ -415,12 +431,9 @@ async def test_failed_ssh_names_the_telnet_port_that_logged_in_during_scan(seams
     monkeypatch.setattr(engine, "dial_direct", dial)
     monkeypatch.setattr(engine, "attempt_term_login", term)
     host = _unix(valid_terms=["ssh"], valid_transfers=["shell"])
-    s = await engine.run_survey(host, scan_ports="9000")
+    s = await engine.run_survey(host, scan_ports=ports)
     assert _row(s, "telnet", 9000).state == "supported"
-    assert s.own_session_failure == (
-        "ssh on port 1: connection refused; telnet logged in on port 9000"
-        " — set term=telnet to use it"
-    )
+    assert s.own_session_failure == f"ssh on port 1: connection refused; {remedy}"
 
 
 @pytest.mark.asyncio
