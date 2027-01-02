@@ -1,25 +1,31 @@
 """Dial tier: banners decide; direct and hop-side arms share one outcome type."""
 
 import asyncio
-import shlex
+import contextlib
+import os
 import shutil
 import socket
 import struct
+import subprocess
+from functools import partial
+from pathlib import Path
 
 import pytest
 
+from otto.host.shell_quote import bash_script
 from otto.host.survey.dial import (
     HOP_DIAL_BASH,
     HOP_DIAL_NC,
     DialOutcome,
-    _reader_timeout,
     classify_banner,
     dial_direct,
     dial_via_hop,
     hop_dial_script,
 )
+from otto.host.userland import bounded_command
 from otto.result import CommandResult
-from otto.utils import Status
+from otto.utils import Status, wait_for_async
+from tests._fixtures.interactive_shell import SHELLS
 from tests._fixtures.loopback_servers import closed_port
 
 
@@ -37,7 +43,14 @@ def test_classify_banner(data, service):
     assert classify_banner(data) == service
 
 
-async def _serve(banner: bytes | None, *, hold: bool = False):
+def _unread(address: "tuple[str, int]") -> int:
+    """How many bytes the socket at *address* of this machine has received and not read yet."""
+    local = f":{address[1]:04X}"
+    rows = [row.split() for row in Path("/proc/net/tcp").read_text().splitlines()[1:]]
+    return sum(int(row[4].split(":")[1], 16) for row in rows if row[1].endswith(local))
+
+
+async def _serve(banner: bytes | None, *, hold: bool = False, more: "tuple[bytes, ...]" = ()):
     """A loopback server. With a banner: writes it, then hangs around briefly before closing.
 
     With ``banner=None``: holds the connection open FOREVER (blocks on an
@@ -48,7 +61,8 @@ async def _serve(banner: bytes | None, *, hold: bool = False):
     ``hold=True`` with a banner is the shape a REAL service has: it sends its
     greeting and then waits for the client, forever. That combination is what
     the hop script has to survive — a reader that only ever sees the bytes
-    arrive, never EOF.
+    arrive, never EOF. Each piece of *more* follows once the client has read
+    what came before it.
     """
     handlers: set[asyncio.Task] = set()
 
@@ -60,6 +74,13 @@ async def _serve(banner: bytes | None, *, hold: bool = False):
             if banner is not None:
                 writer.write(banner)
                 await writer.drain()
+                client = writer.get_extra_info("peername")
+                for piece in more:
+                    await wait_for_async(
+                        lambda: _unread(client) == 0, 10, interval=0.01, on_timeout="never read"
+                    )
+                    writer.write(piece)
+                    await writer.drain()
                 if hold:
                     await asyncio.Event().wait()
                 else:
@@ -205,62 +226,60 @@ class _Userland:
         return "present" if self._nc else "absent"
 
 
-def _bash_script(t: int, ip: str, port: int) -> str:
-    """The bash arm as :func:`hop_dial_script` renders it, for the expectation side.
-
-    The address and port follow the quoted script as bash's ``$1`` and ``$2``.
-    """
-    body = HOP_DIAL_BASH.format(reader=f"timeout {_reader_timeout(t):g} cat", n=256)
-    return f"timeout {t} bash -c {shlex.quote(body)} _ {ip} {port} 2>&1; echo OTTO_RC=$?"
-
-
 def test_hop_script_prefers_bash_dev_tcp_then_nc_z_then_none():
     """Mutation: pick nc before bash and every hop loses its banner."""
-    bash_script = _bash_script(2, "192.0.2.1", 23)
-    assert hop_dial_script("192.0.2.1", 23, timeout=2.0, userland=_Userland()) == bash_script
-    ash = _Userland(dialect="ash", nc=True, timeout_style="dash-t")
+
+    def script(userland):
+        return hop_dial_script("192.0.2.1", 23, timeout=2.0, userland=userland)
+
+    bash = bounded_command(
+        bash_script(HOP_DIAL_BASH, "192.0.2.1", "23"), 2, timeout_style="coreutils"
+    )
+    assert bash in script(_Userland())
     nc = HOP_DIAL_NC.format(t=2, ip="192.0.2.1", port=23)
-    nc_script = f"timeout -t 2 {nc} 2>&1; echo OTTO_RC=$?"
-    assert hop_dial_script("192.0.2.1", 23, timeout=2.0, userland=ash) == nc_script
-    no_nc = _Userland(dialect="ash", nc=False)
-    assert hop_dial_script("192.0.2.1", 23, timeout=2.0, userland=no_nc) is None
-    assert hop_dial_script("192.0.2.1", 23, timeout=2.0, userland=None) == bash_script
+    ash = _Userland(dialect="ash", nc=True, timeout_style="dash-t")
+    assert script(ash) == f"timeout -t 2 {nc} 2>&1 && echo OTTO_RC=0 || echo OTTO_RC=$?"
+    assert script(_Userland(dialect="ash", nc=False)) is None
+    # Nobody measured the hop's `timeout`: the watcher needs none.
+    assert script(None) == script(_Userland(timeout_style="absent"))
     # A project's own frame over a bash shell is declared under its own name.
-    own = _Userland(dialect="mybash")
-    assert hop_dial_script("192.0.2.1", 23, timeout=2.0, userland=own) == bash_script
+    assert script(_Userland(dialect="mybash")) == script(_Userland())
 
 
-def test_a_host_without_timeout_bounds_both_arms_with_the_posix_fallback():
-    """Issue #1765: neither arm may name ``timeout`` on a host that has none.
-
-    Before, the bash arm hard-coded ``timeout`` (failing with 127 there) and
-    the nc arm dropped its bound altogether.
-    """
-    bash_arm = hop_dial_script(
-        "192.0.2.1", 23, timeout=2.0, userland=_Userland(timeout_style="absent")
+def test_a_limit_below_a_second_is_a_whole_one_on_both_arms():
+    """An old BusyBox ``timeout -t`` refuses ``0.5``, which is what the embedded sweep asks."""
+    bash = hop_dial_script("192.0.2.1", 23, timeout=0.5, userland=_Userland(timeout_style="dash-t"))
+    nc = hop_dial_script(
+        "192.0.2.1", 23, timeout=0.5, userland=_Userland("ash", timeout_style="dash-t")
     )
-    nc_arm = hop_dial_script(
-        "192.0.2.1", 23, timeout=2.0, userland=_Userland("ash", timeout_style="absent")
+    assert bash is not None
+    assert "timeout -t 1 bash -c " in bash
+    assert nc is not None
+    assert nc.startswith("timeout -t 1 nc -z -w 1 192.0.2.1 23 ")
+
+
+@pytest.mark.parametrize("dialect", ["bash", "ash"])
+@pytest.mark.parametrize("name", [name for name, _ in SHELLS])
+def test_the_status_comes_back_from_a_login_shell_with_settings_of_its_own(name, dialect, tmp_path):
+    """Under ``set -e`` the line must not end at the dial; and it may assign no variable."""
+    for program in ("bash", "nc"):
+        stub = tmp_path / program
+        stub.write_text("#!/bin/sh\nexit 3\n")
+        stub.chmod(0o755)
+    argv = dict(SHELLS)[name]
+    shell = shutil.which(argv[0])
+    assert shell is not None
+    script = hop_dial_script("192.0.2.1", 23, timeout=2.0, userland=_Userland(dialect))
+    done = subprocess.run(
+        [shell, *argv[1:], "-c", f"set -eu\nreadonly rc=7\n{script}"],
+        env={**os.environ, "PATH": f"{tmp_path}:{os.environ['PATH']}"},
+        capture_output=True,
+        text=True,
+        timeout=20,
+        check=False,
     )
-    for script in (bash_arm, nc_arm):
-        assert script is not None
-        assert "timeout " not in script, script
-        assert script.startswith("sh -c "), script
-        assert "kill -TERM $p" in script, script
-        assert script.endswith(" 2>&1; echo OTTO_RC=$?"), script
-
-
-def test_a_dash_t_host_dials_in_whole_seconds():
-    """BusyBox's ``timeout -t`` is given whole seconds, the reader one inside the outer bound.
-
-    The sweep dials at 0.5s, which rendered ``timeout -t 0.5 cat`` for the
-    reader -- a bound older BusyBox ``timeout`` may not parse.
-    """
-    bash_over_busybox = _Userland(timeout_style="dash-t")
-    script = hop_dial_script("192.0.2.1", 23, timeout=0.5, userland=bash_over_busybox)
-    assert script is not None
-    assert script.startswith("timeout -t 2 bash -c "), script
-    assert "timeout -t 1 cat" in script, script
+    # BusyBox may run its own `nc` for the stub, which then refuses `-z`: any failure serves.
+    assert done.stdout.splitlines()[-1].strip() in ("OTTO_RC=3", "OTTO_RC=1"), done
 
 
 class _HopRun:
@@ -282,16 +301,33 @@ async def test_hop_dial_decodes_the_hex_banner():
     assert out.state == "open"
     assert out.service == "ssh"
     assert out.banner == "SSH-2.0-x\r\n"
-    assert run.cmds == [_bash_script(2, "192.0.2.1", 22)]
+    assert run.cmds == [hop_dial_script("192.0.2.1", 22, timeout=2.0, userland=_Userland())]
 
 
 @pytest.mark.asyncio
-async def test_hop_dial_rc_124_is_timeout_and_refused_is_closed():
+async def test_a_read_that_fails_is_told_from_a_silent_port():
+    run = _HopRun("OTTO_STATE=open\nOTTO_RC=1\n")
+    out = await dial_via_hop(run, "test4", "192.0.2.1", 23, timeout=2.0, userland=_Userland())
+    detail = "open, but hop test4 could not read a banner (exit status 1)"
+    assert out == DialOutcome(state="open", detail=detail)
+
+
+@pytest.mark.asyncio
+async def test_a_blank_line_from_a_service_is_not_reported_as_silence_or_a_close():
+    run = _HopRun("OTTO_STATE=open\n 0d 0a\nOTTO_RC=0\n")
+    out = await dial_via_hop(run, "test4", "192.0.2.1", 23, timeout=2.0, userland=_Userland())
+    assert out == DialOutcome(state="open", banner="\r\n", detail="")
+
+
+@pytest.mark.asyncio
+async def test_hop_dial_the_cap_s_status_is_timeout_and_refused_is_closed():
     """Mutation: treat every non-zero rc as closed and a Zephyr 3.7 dead port lies."""
-    out = await dial_via_hop(
-        _HopRun("OTTO_RC=124\n"), "test4", "192.0.2.1", 2323, timeout=0.5, userland=_Userland()
-    )
-    assert out.state == "timeout"
+    for rc in (124, 143, 271):  # `timeout`'s own, a TERM's, a TERM's as ksh93 reports it
+        capped = _HopRun(f"OTTO_RC={rc}\n")
+        out = await dial_via_hop(
+            capped, "test4", "192.0.2.1", 2323, timeout=0.5, userland=_Userland()
+        )
+        assert out.state == "timeout", rc
     refused = _HopRun("bash: connect: Connection refused\nOTTO_RC=1\n")
     out = await dial_via_hop(refused, "test4", "192.0.2.29", 22, timeout=0.5, userland=_Userland())
     assert out.state == "closed"
@@ -322,8 +358,8 @@ async def test_hop_echoed_command_does_not_false_positive_as_open():
     vantage that echoes its command back would turn a refused dial into a
     false open — the worst error this tier can make.
     """
-    echoed_cmd = _bash_script(2, "192.0.2.1", 23)
-    text = echoed_cmd + "\nbash: connect: Connection refused\nOTTO_RC=1\n"
+    echoed_cmd = hop_dial_script("192.0.2.1", 23, timeout=2.0, userland=_Userland())
+    text = f"{echoed_cmd}\nbash: connect: Connection refused\nOTTO_RC=1\n"
     run = _HopRun(text)
     out = await dial_via_hop(run, "test4", "192.0.2.1", 23, timeout=2.0, userland=_Userland())
     assert out.state == "closed"
@@ -372,38 +408,40 @@ async def test_hop_wire_failure_is_not_checkable_with_the_reason():
     assert "hop session died" in out.detail
 
 
-_HELD_BANNER = b"SSH-2.0-OpenSSH_9.6p1 Ubuntu-3ubuntu13.14\r\n"
-"""43 bytes — the length a real sshd greeting has, and far short of ``head -c 256``."""
+_HELD_BANNER = b"SSH-2.0-OpenSSH_9.6p1 Ubuntu-3ubuntu13.14\r\n\x00\xff"
+"""What a service sends and then waits, and not all of it text."""
 
-_PRE_FIX_HOP_DIAL_BASH = (
-    "timeout {t} bash -c 'exec 3<>/dev/tcp/{ip}/{port} && echo OTTO_STATE=open && "
-    "head -c 256 <&3 | od -An -v -tx1' 2>&1; echo OTTO_RC=$?"
-)
-"""The shape that shipped before the reader was given its own timeout.
-
-Kept as the RED control of the test below, not as history: it is the only way
-to demonstrate that the observation this tier makes about a live service
-actually changed. ``head -c 256`` writes nothing until it has 256 bytes or
-sees EOF, and coreutils ``timeout`` kills its whole process group — bash,
-head AND od — so a service that sent 43 bytes and waited produced no hex at
-all and read as ``open, no banner``.
-"""
+_TIMEOUTS = ["gnu", "busybox", "absent"]
 
 
-async def _bash_hop_run(cmd: str):
-    """Run the hop script HERE, with bash, exactly as a hop session would run it.
+def _hop_path(timeout: str, bin_dir: Path) -> str:
+    """A ``PATH`` in *bin_dir* with the dial's tools and *timeout*'s kind of ``timeout``."""
+    found = {tool: tool for tool in ("bash", "sh", "dd", "od", "sleep")}
+    if timeout != "absent":
+        found["timeout"] = "timeout" if timeout == "gnu" else "busybox"
+    for tool, program in found.items():
+        real = shutil.which(program)
+        if real is None:
+            pytest.skip(f"{program} is not installed")
+        (bin_dir / tool).symlink_to(real)
+    return str(bin_dir)
 
-    The point of the test is the script text itself, which no scripted
-    ``run`` double can exercise: the defect it fixes lived entirely in how
-    ``timeout``, ``head`` and ``od`` compose. Nothing is contacted but this
-    process's own loopback server.
+
+async def _hop_run(cmd: str, *, shell: str = "bash", path: "str | None" = None):
+    """Run the hop script HERE, with *shell*, exactly as a hop session would run it.
+
+    How the cap, ``dd`` and ``od`` compose shows in no scripted ``run``
+    double. Nothing is contacted but this process's own loopback server.
     """
+    program = shutil.which(shell)
+    assert program is not None
     proc = await asyncio.create_subprocess_exec(
-        "bash",
+        program,
         "-c",
         cmd,
         stdout=asyncio.subprocess.PIPE,
         stderr=asyncio.subprocess.STDOUT,
+        env=None if path is None else {"PATH": path},
     )
     out, _ = await proc.communicate()
     return CommandResult(
@@ -414,84 +452,94 @@ async def _bash_hop_run(cmd: str):
     )
 
 
-@pytest.mark.asyncio
-async def test_the_real_hop_script_reads_a_banner_from_a_service_that_holds_the_port():
-    """A held-open service's banner must reach the decoder — the whole of C2.
+def _userland_for(timeout: str) -> _Userland:
+    return _Userland(timeout_style="absent" if timeout == "absent" else "coreutils")
 
-    ssh, ftp and telnet all send a short greeting and then WAIT for the
-    client, so the reader never sees EOF on its own. The pre-fix control
-    below is the red: same server, same bash, no banner.
-    """
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("timeout", _TIMEOUTS)
+async def test_the_real_hop_script_reads_a_banner_from_a_service_that_holds_the_port(
+    timeout, tmp_path
+):
+    """ssh, ftp and telnet greet and then WAIT: the dial ends with the greeting, not its limit."""
+    run = partial(_hop_run, path=_hop_path(timeout, tmp_path))
     server, port = await _serve(_HELD_BANNER, hold=True)
-    assert len(_HELD_BANNER) == 43
     try:
-        out = await dial_via_hop(
-            _bash_hop_run, "local", "127.0.0.1", port, timeout=1.0, userland=_Userland()
+        dial = dial_via_hop(
+            run, "local", "127.0.0.1", port, timeout=60.0, userland=_userland_for(timeout)
         )
-        pre_fix = await _bash_hop_run(_PRE_FIX_HOP_DIAL_BASH.format(t=1, ip="127.0.0.1", port=port))
+        out = await asyncio.wait_for(dial, 20)
     finally:
         await _close(server)
-    assert out.state == "open", out
-    assert out.service == "ssh", out
-    assert out.banner.startswith("SSH-2.0-OpenSSH_9.6p1"), out
-    # The red, reproduced in the same process against the same server: the
-    # pre-fix script reported the port open and then died at its own timeout
-    # with not one hex byte of the banner it had been holding since
-    # millisecond one.
-    assert "OTTO_STATE=open" in str(pre_fix.output), pre_fix.output
-    assert "OTTO_RC=124" in str(pre_fix.output), pre_fix.output
-    assert "53 53 48" not in str(pre_fix.output), (
-        "the pre-fix script emitted hex; the red this test controls for is gone"
-    )
+    assert (out.state, out.service) == ("open", "ssh"), out
+    assert out.banner == _HELD_BANNER.decode("utf-8", "replace")
 
 
 @pytest.mark.asyncio
-async def test_without_timeout_the_real_hop_script_still_reads_the_held_banner(tmp_path):
-    """Issue #1765, run for real: the fallback keeps the reader-only bound's banner.
-
-    The same held-open ssh greeting as above, with ``timeout_style`` absent
-    and no ``timeout`` on ``PATH`` at all: the reader is stopped alone, so the
-    43 bytes it holds still reach ``od``.
-    """
-    bin_dir = tmp_path / "bin"
-    bin_dir.mkdir()
-    for tool in ("bash", "sh", "cat", "head", "od", "sleep", "kill"):
-        found = shutil.which(tool)
-        assert found is not None, f"this test needs {tool} on PATH"
-        (bin_dir / tool).symlink_to(found)
-
-    async def run_without_timeout(cmd: str):
-        proc = await asyncio.create_subprocess_exec(
-            "bash",
-            "-c",
-            cmd,
-            stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.STDOUT,
-            env={"PATH": str(bin_dir)},
-        )
-        out, _ = await proc.communicate()
-        return CommandResult(
-            status=Status.Success,
-            output=out.decode("utf-8", "replace"),
-            command=cmd,
-            retcode=proc.returncode or 0,
-        )
-
-    server, port = await _serve(_HELD_BANNER, hold=True)
+@pytest.mark.parametrize("timeout", _TIMEOUTS)
+@pytest.mark.parametrize(
+    ("service", "pieces", "limit"),
+    [
+        pytest.param("ssh", [b"SS", b"H-2.0-x\r\n"], 20.0, id="ssh"),
+        pytest.param("ftp", [b"2", b"2", b"0 ready\r\n"], 20.0, id="ftp"),
+        pytest.param("telnet", [b"\xff", b"\xfd\x18\xff\xfd\x80"], 20.0, id="telnet"),
+        pytest.param(None, [b"\r\n", b"\r\n login: "], 20.0, id="newlines"),
+        pytest.param(None, [b"\x00\xff\x01\x02\x03"], 20.0, id="a-nul-is-no-telnet"),
+        pytest.param(None, [b"2\x0020\x00\x00"], 20.0, id="a-nul-is-no-ftp"),
+        pytest.param("telnet", [b"\xff\xfd\x18"], 1.0, id="three-bytes-and-no-more"),
+    ],
+)
+async def test_a_greeting_in_pieces_is_read_whole(service, pieces, limit, timeout, tmp_path):
+    server, port = await _serve(pieces[0], hold=True, more=tuple(pieces[1:]))
     try:
         out = await dial_via_hop(
-            run_without_timeout,
+            partial(_hop_run, path=_hop_path(timeout, tmp_path)),
             "local",
             "127.0.0.1",
             port,
-            timeout=2.0,
-            userland=_Userland(timeout_style="absent"),
+            timeout=limit,
+            userland=_userland_for(timeout),
         )
     finally:
         await _close(server)
-    assert out.state == "open", out
-    assert out.service == "ssh", out
-    assert out.banner.startswith("SSH-2.0-OpenSSH_9.6p1"), out
+    assert (out.state, out.service) == ("open", service), out
+    assert out.banner == b"".join(pieces).decode("utf-8", "replace")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("shell", [n for n in ("bash", "ksh") if shutil.which(n)])
+@pytest.mark.parametrize("timeout", _TIMEOUTS)
+async def test_a_connect_that_hangs_is_a_timeout(timeout, shell, tmp_path):
+    """A listener whose queue is full answers no connect, as a firewall that drops does."""
+    run = partial(_hop_run, shell=shell, path=_hop_path(timeout, tmp_path))
+    with contextlib.ExitStack() as held:
+        listener = held.enter_context(socket.socket())
+        listener.bind(("127.0.0.1", 0))
+        listener.listen(0)
+        address = listener.getsockname()
+        held.enter_context(socket.create_connection(address))  # fills the queue
+        out = await dial_via_hop(
+            run, "local", *address, timeout=1.0, userland=_userland_for(timeout)
+        )
+    assert out.state == "timeout", out
+
+
+@pytest.mark.asyncio
+async def test_a_hanging_nc_ends_at_the_limit_on_a_host_without_timeout(tmp_path):
+    path = _hop_path("absent", tmp_path)
+    nc = tmp_path / "nc"
+    nc.write_text("#!/bin/sh\nexec sleep 300\n")
+    nc.chmod(0o755)
+    dial = dial_via_hop(
+        partial(_hop_run, path=path),
+        "local",
+        "127.0.0.1",
+        23,
+        timeout=0.5,
+        userland=_Userland("ash", timeout_style="absent"),
+    )
+    out = await asyncio.wait_for(dial, 20)
+    assert out == DialOutcome(state="timeout", detail="no connect within 1s (from hop local)")
 
 
 @pytest.mark.asyncio
@@ -500,7 +548,7 @@ async def test_the_real_hop_script_calls_a_silent_held_open_port_open_with_no_ba
     server, port = await _serve(None)
     try:
         out = await dial_via_hop(
-            _bash_hop_run, "local", "127.0.0.1", port, timeout=1.0, userland=_Userland()
+            _hop_run, "local", "127.0.0.1", port, timeout=1.0, userland=_Userland()
         )
     finally:
         await _close(server)
@@ -511,10 +559,45 @@ async def test_the_real_hop_script_calls_a_silent_held_open_port_open_with_no_ba
 
 
 @pytest.mark.asyncio
+async def test_the_real_hop_script_says_that_the_peer_closed_before_any_banner():
+    """No time ran out: the words are the direct dial's."""
+    server = await asyncio.start_server(lambda _reader, writer: writer.close(), "127.0.0.1", 0)
+    try:
+        out = await dial_via_hop(
+            _hop_run, "local", *server.sockets[0].getsockname(), timeout=20.0, userland=_Userland()
+        )
+    finally:
+        server.close()
+        await server.wait_closed()
+    assert out == DialOutcome(state="open", detail="open, closed by peer before any banner")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("timeout", _TIMEOUTS)
+async def test_a_hop_without_dd_says_that_it_read_only_the_start_of_the_banner(timeout, tmp_path):
+    path = _hop_path(timeout, tmp_path)
+    (tmp_path / "dd").unlink()
+    server, port = await _serve(_HELD_BANNER, hold=True)
+    try:
+        out = await dial_via_hop(
+            partial(_hop_run, path=path),
+            "local",
+            "127.0.0.1",
+            port,
+            timeout=20.0,
+            userland=_userland_for(timeout),
+        )
+    finally:
+        await _close(server)
+    detail = "SSH- (hop local could not read the rest, exit status 127)"
+    assert out == DialOutcome(state="open", service="ssh", banner="SSH-", detail=detail)
+
+
+@pytest.mark.asyncio
 async def test_the_real_hop_script_reports_a_refused_port_as_closed():
     """The rc semantics the restructure had to preserve: no OTTO_STATE, and bash's own rc."""
     with closed_port() as port:
         out = await dial_via_hop(
-            _bash_hop_run, "local", "127.0.0.1", port, timeout=1.0, userland=_Userland()
+            _hop_run, "local", "127.0.0.1", port, timeout=1.0, userland=_Userland()
         )
     assert out.state == "closed", out

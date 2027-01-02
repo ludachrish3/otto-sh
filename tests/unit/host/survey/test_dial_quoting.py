@@ -1,8 +1,8 @@
 """The hop dial passes the address as data: one literal argument, never script text.
 
 Each arm's command is run for real under ``sh -c`` against recording stubs
-(:mod:`tests._fixtures.argv_stub`): ``timeout`` for the bash arm, which wraps
-the whole ``bash -c``, and ``nc`` for the applet arm. A stub records its argv
+(:mod:`tests._fixtures.argv_stub`): ``bash`` for the bash arm, under the
+host's own ``timeout``, and ``nc`` for the applet arm. A stub records its argv
 and exits, so nothing is dialed.
 """
 
@@ -31,19 +31,14 @@ def _cases(tmp_path):
 
 def test_the_bash_arm_hands_bash_the_address_as_its_first_positional_parameter(tmp_path):
     marker, values = _cases(tmp_path)
-    env = stub_env(tmp_path, ["timeout"])
+    env = stub_env(tmp_path, ["bash"])
     for value in values:
         script = hop_dial_script(value, 23, timeout=2.0, userland=None)
         assert script is not None
         run_sh(script, env)
-    calls = recorded(tmp_path, "timeout")
-    assert sorted(call[6] for call in calls) == sorted(values)
-    for call in calls:
-        # timeout 2 bash -c <script> _ <ip> <port>: the script is the constant, untouched.
-        assert call[:4] == ["timeout", "2", "bash", "-c"]
-        assert call[5:] == ["_", call[6], "23"]
-        assert call[4] == HOP_DIAL_BASH.format(reader="timeout 1 cat", n=256)
-        assert '"$1"' in call[4]
+    # bash -c <script> _ <ip> <port>: the script is the constant, untouched.
+    calls = recorded(tmp_path, "bash")
+    assert sorted(calls) == sorted(["bash", "-c", HOP_DIAL_BASH, "_", v, "23"] for v in values)
     assert not marker.exists()
 
 

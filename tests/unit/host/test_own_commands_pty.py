@@ -8,17 +8,25 @@ alias and, in zsh, a global alias that rewrites a bare word.
 """
 
 import asyncio
+import os
 import re
 import shlex
+import shutil
+import socket
+from collections.abc import Awaitable, Callable
 from pathlib import Path
 
 import pytest
 
 from otto.host.command_frame import BashFrame, ExecInput, ExecRestore
 from otto.host.session import render_payload
+from otto.host.survey.dial import _bounded as _dial_bounded
+from otto.host.survey.dial import hop_dial_script
+from otto.host.userland import bounded_command
 from otto.result import CommandResult
-from otto.utils import wait_for
+from otto.utils import wait_for, wait_for_async
 from scripts.process_group import process_state, session_members
+from tests.unit.host._nc_listener_helpers import userland
 from tests.unit.host._pty_session import PTY_SHELLS, PtySession, pty_session
 from tests.unit.host.test_exec_frame import ARMED, _cancel_once_armed
 from tests.unit.host.test_exec_stdin import _FD3_SHELLS
@@ -247,6 +255,27 @@ async def test_a_signal_death_reports_the_same_status_owned_and_unowned(name, sh
 _ENDS = ["ctrl-c", "hang-up"]
 
 
+def _gnu(command: str) -> str:
+    return bounded_command(command, 40, timeout_style="coreutils")
+
+
+_CAPS: "dict[str, tuple[Callable[[str], str], str]]" = {
+    "none": (str, ""),
+    "gnu": (_gnu, ""),
+    "gnu-without-job-control": (_gnu, "set +m"),
+    "busybox": (_gnu, ""),
+    "no-timeout": (lambda command: _dial_bounded(command, 40, "absent"), ""),
+}
+"""Each time cap otto puts on a command of its own, and what the shell ran before it."""
+_TWO_SHELLS = [name for name in ("bash", "ksh", "dash") if name in PTY_SHELLS][:2]
+"""For the caps that never had the fault: ksh93 reports and forks unlike the others."""
+
+
+def _shells(cap: str) -> "list[str]":
+    """Every shell with GNU ``timeout``, which can hide a command from the terminal, or no cap."""
+    return PTY_SHELLS if cap in ("none", "gnu", "coreutils") else _TWO_SHELLS
+
+
 def _left(shell: int) -> "list[int]":
     """What still runs of the session the *shell* leads, the shell itself left out."""
     return [
@@ -259,17 +288,25 @@ def _left(shell: int) -> "list[int]":
 @pytest.mark.asyncio
 @pytest.mark.parametrize("how", _ENDS)
 @pytest.mark.parametrize("shape", _SHAPES)
-@pytest.mark.parametrize("name", PTY_SHELLS)
-async def test_a_command_of_ottos_ends_with_its_terminal(name, shape, how):
+@pytest.mark.parametrize(("name", "cap"), [(n, cap) for cap in _CAPS for n in _shells(cap)])
+async def test_a_command_of_ottos_ends_with_its_terminal(name, shape, cap, how, tmp_path: Path):
     """Ctrl-C and a lost connection end it, and the shell answers after a Ctrl-C.
 
     The payload is a program that waits as a hung one does. Its first line says it runs.
     """
-    payload = "sh -c 'echo arm\"\"ed; exec sleep 300'"
+    capped, setup = _CAPS[cap]
+    payload = capped("sh -c 'echo arm\"\"ed; exec sleep 300'")
+    env = {}
+    if cap == "busybox":
+        busybox = shutil.which("busybox")
+        if busybox is None:
+            pytest.skip("busybox is not installed")
+        (tmp_path / "timeout").symlink_to(busybox)
+        env["PATH"] = f"{tmp_path}:{os.environ['PATH']}"
     exec_input = None
     if shape == "exec":
         exec_input = ExecInput(stdin_eof=True, restore=ExecRestore.BASELINE)
-    async with pty_session(name) as s:
+    async with pty_session(name, setup=setup, env=env) as s:
         assert s._pty is not None
         shell = s._pty.proc.pid
         if how == "ctrl-c":
@@ -288,3 +325,60 @@ async def test_a_command_of_ottos_ends_with_its_terminal(name, shape, how):
             await asyncio.wait_for(s.read_transport_until(pattern=re.compile(ARMED)), 5)
             s._pty.disconnect()
         wait_for(lambda: not _left(shell), 5, on_timeout=lambda: f"still runs: {_left(shell)}")
+
+
+async def _end_it(
+    s: PtySession, cmd: str, shape: str, how: str, running: "Callable[[], Awaitable[object]]"
+) -> None:
+    """Type *cmd*, await *running*, end it as *how* says; nothing of it may be left."""
+    assert s._pty is not None
+    shell = s._pty.proc.pid
+    if how == "ctrl-c":
+        task = asyncio.ensure_future(_go(s, cmd, shape, True, timeout=40))
+        await asyncio.wait_for(running(), 5)
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        assert (await s.run_cmd(cmd="echo again", timeout=5)).output == "again"
+    else:
+        exec_input = None
+        if shape == "exec":
+            exec_input = ExecInput(stdin_eof=True, restore=ExecRestore.BASELINE)
+        typed = render_payload(
+            s._frame, cmd, m=s._markers, exec_input=exec_input, terminal=True, owned=True
+        )
+        await s.write_transport(data=typed)
+        await asyncio.wait_for(running(), 5)
+        s._pty.disconnect()
+    await wait_for_async(
+        lambda: not _left(shell), 5, on_timeout=lambda: f"still runs: {_left(shell)}"
+    )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("how", _ENDS)
+@pytest.mark.parametrize("shape", _SHAPES)
+@pytest.mark.parametrize(
+    ("name", "timeout_style"),
+    [(name, style) for style in ("coreutils", "absent") for name in _shells(style)],
+)
+async def test_the_check_of_a_silent_port_ends_with_its_terminal(name, shape, timeout_style, how):
+    """The dial as a hop runs it, its pipeline included: it runs once the port has its connect."""
+    with socket.create_server(("127.0.0.1", 0)) as server:
+        server.setblocking(False)
+        script = hop_dial_script(
+            *server.getsockname(), timeout=40, userland=userland(timeout_style)
+        )
+        assert script is not None
+        async with pty_session(name) as s:
+            loop = asyncio.get_running_loop()
+            held: list[socket.socket] = []
+
+            async def connected() -> None:
+                held.append((await loop.sock_accept(server))[0])
+
+            try:
+                await _end_it(s, script, shape, how, connected)
+            finally:
+                for conn in held:
+                    conn.close()

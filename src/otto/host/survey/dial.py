@@ -8,77 +8,67 @@ with no banner is open and unclassified, never folded into a timeout.
 
 import asyncio
 import re
+import shlex
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Literal
 
 from ..connections import teardown_step
 from ..shell_quote import bash_script, shell_operand
-from ..userland import bounded_command
+from ..userland import bounded_command, whole_seconds
 
 if TYPE_CHECKING:
     from ...result import CommandResult
     from ..userland import Userland
 
+_BANNER_BYTES = 256
 HOP_DIAL_BASH = (
-    'exec 3<>/dev/tcp/"$1"/"$2" && echo OTTO_STATE=open && '
-    "{reader} <&3 | head -c {n} | od -An -v -tx1"
+    'exec 3<>/dev/tcp/"$1"/"$2" && echo OTTO_STATE=open >&2 && { LC_ALL=C; '
+    'for i in 1 2 3 4; do IFS= read -r -n1 -d "" b <&3 || break; '
+    '[ -n "$b" ] && printf %s "$b" || printf "\\0"; done; '
+    f"exec dd bs={_BANNER_BYTES - 4} count=1 <&3 2>/dev/null; }}"
 )
-"""The bash arm's script: connect, then read the banner with only the reader under a timeout.
+"""The bash arm's script: connect, say so on stderr, then become the reader of the banner.
 
-:func:`hop_dial_script` runs it as ``timeout {t} bash -c '<this>' _ <ip>
-<port> 2>&1; echo OTTO_RC=$?`` (:func:`~otto.host.shell_quote.bash_script`):
-the address and port reach it as ``$1`` and ``$2``, so a value from lab data
-is never part of the script text. ``{reader}`` is ``timeout {r} cat``. Both
-bounds are spelled by :func:`~otto.host.userland.bounded_command` for the
-host's ``timeout_style``, so a host with no ``timeout`` gets its POSIX
-fallback, which likewise stops only the command it runs (issue #1765).
+The address and port reach it as ``$1`` and ``$2``
+(:func:`~otto.host.shell_quote.bash_script`), so a value from lab data is
+never part of the script text. bash reads the first four bytes itself, one at
+a time (an empty value is a NUL): they tell the service, and a greeting
+can arrive in pieces. They are out before the limit ends bash, and no child
+outlives it. ``dd`` then makes one read: a service greets and waits for the
+client, so a reader that waits for more would sit out the whole limit.
 
-The reader has to be the last thing killed and the only thing killed. The
-first shape of this script was ``timeout {t} ... head -c 256 <&3 | od``, and
-it could never report a banner from a real service: ``head -c`` writes
-nothing until it has all 256 bytes or sees EOF, and ssh/ftp/telnet send 12-43
-bytes and then WAIT for the client -- so ``head`` sat on the bytes, and
-``timeout`` killed its whole process group (bash, head AND od) on expiry, so
-no hex ever reached stdout. Every hopped open port read ``open, no banner
-within Ns`` about a service that had answered in milliseconds, which killed
-discovery and the swept-console promotion on every hopped host.
-
-``timeout {r} cat`` fixes it because coreutils ``timeout`` runs its child in
-a NEW process group: expiry kills ``cat`` alone. ``cat`` does not buffer, so
-what arrived is already in the pipe; ``head`` then sees EOF, bounds the
-bytes and exits; ``od`` -- outside the inner timeout's group, and still
-inside the outer one, which has not fired -- runs to completion and prints
-the partial banner.
-
-The OUTER timeout stays and is what bounds the CONNECT: ``exec 3<>/dev/tcp``
-is a bash builtin with no bound of its own, so a SYN-dropped port would
-otherwise hang for the kernel's ~2 minutes. The reader's bound is therefore
-strictly smaller than the outer one (:func:`_reader_timeout`) so that the
-whole command still costs at most ``t`` -- the budget the sweep sizes itself
-against -- and ``OTTO_RC=124`` keeps meaning exactly one thing: the connect
-never completed.
+:func:`hop_dial_script` puts one time cap on the connect and the read
+together; only a port that sends fewer than five bytes or never answers
+reaches it. The state and the exit status go to stderr, past the ``od`` that
+prints the banner.
 """
 HOP_DIAL_NC = "nc -z -w {t} {ip} {port}"
 """The applet fallback: ``nc -z`` is zero-I/O by construction, so no banner.
 
 *ip* arrives quoted as one operand (:func:`~otto.host.shell_quote.shell_operand`).
 
-Nothing here reads bytes, so the buffering defect HOP_DIAL_BASH had cannot
-exist in this arm, and its ``open (... no banner read)`` detail already says
-what it did rather than claiming a banner failed to arrive. Reading one would
+Nothing here reads bytes, and the ``open (... no banner read)`` detail says so
+rather than claiming a banner failed to arrive. Reading one would
 cost a SECOND connect to the port (a BusyBox ``nc`` that is not in ``-z``
 mode gives no separable exit status once it is in a pipeline), and a second
 client on a port whose first verdict is already in hand is precisely what
 the embedded sweep was corrected NOT to do.
 """
-_BANNER_BYTES = 256
-_READER_GRACE_S = 1.0
-"""Seconds of the outer bound reserved for the connect, ``od`` and the fork costs."""
-_READER_FLOOR_S = 0.5
-"""The reader's smallest bound; a real banner arrives in single-digit milliseconds."""
+_CLOSED_BY_PEER = "open, closed by peer before any banner"
 _RC = re.compile(r"^OTTO_RC=(\d+)$")
-_TIMEOUT_RCS = {"124", "143"}
+_TIMEOUT_RCS = {"124", "143", "271"}
+"""``timeout``'s own status, then a ``TERM``'s as most shells report it, and as ksh93 does."""
+_WATCHED = (
+    "(n={n}; while [ $n -gt 0 ]; do sleep 1; kill -0 $$ || exit; n=$((n-1)); done; kill $$) "
+    '</dev/null >/dev/null 2>&1 & exec "$@"'
+)
+"""The ``sh`` script that becomes its arguments, beside a watcher that ends them after *n* seconds.
+
+The command stays in the terminal's foreground, where a Ctrl-C and a hang-up
+reach it. The watcher looks once a second and is gone within one of the
+command.
+"""
 
 
 @dataclass(frozen=True, slots=True)
@@ -142,7 +132,7 @@ async def dial_direct(ip: str, port: int, *, timeout: float) -> DialOutcome:
         if reset:
             detail = "reset after connect"
         elif eof:
-            detail = "open, closed by peer before any banner"
+            detail = _CLOSED_BY_PEER
         else:
             detail = f"open, no banner within {timeout:g}s"
         return DialOutcome(state="open", detail=detail)
@@ -151,42 +141,33 @@ async def dial_direct(ip: str, port: int, *, timeout: float) -> DialOutcome:
     return DialOutcome(state="open", service=classify_banner(data), banner=text, detail=detail)
 
 
-def _reader_timeout(t: int) -> float:
-    """Return the banner read's own bound, always strictly inside the outer bound *t*.
-
-    What is left over is the connect's budget: at least
-    :data:`_READER_GRACE_S`, which over a hop's own link is three orders of
-    magnitude more than a TCP handshake costs. Keeping the sum at *t* is what
-    lets the embedded sweep keep sizing its budget from the per-dial timeout
-    it was given.
-    """
-    return max(_READER_FLOOR_S, t - _READER_GRACE_S)
+def _bounded(command: str, seconds: int, timeout_style: "str | None") -> str:
+    """:func:`bounded_command`, with a watcher where that gives no cap."""
+    capped = bounded_command(command, seconds, timeout_style=timeout_style)
+    if capped != command:
+        return capped
+    return f"sh -c {shlex.quote(_WATCHED.format(n=seconds))} _ {command}"
 
 
 def hop_dial_script(
     ip: str, port: int, *, timeout: float, userland: "Userland | None"
 ) -> str | None:
     """Return the command the hop runs, or ``None`` when the hop offers no dial tool."""
-    t = int(max(1, round(timeout)))
-    # No userland: the GNU convention otto assumed before it measured one.
-    style = "coreutils" if userland is None else userland.timeout_style
+    t = whole_seconds(timeout)
+    style = None if userland is None else userland.timeout_style
+    # `&& … || …` on both arms: the login shell may have `set -e` on, where a failing
+    # command alone would end the line, and may hold any variable name read-only.
     # Every frame but ash dials with bash: a project's own frame over a bash shell
     # is declared under its own name.
     if userland is None or userland.command_frame != "ash":
-        r: float = _reader_timeout(t)
-        if style != "coreutils":
-            # BusyBox's `timeout -t` and the POSIX fallback count whole
-            # seconds, so the reader's bound stays strictly inside the outer
-            # one only with a second between.
-            t = max(2, t)
-            r = t - 1
-        reader = bounded_command("cat", r, timeout_style=style)
-        body = HOP_DIAL_BASH.format(reader=reader, n=_BANNER_BYTES)
-        dial = bounded_command(bash_script(body, ip, str(port)), t, timeout_style=style)
-        return f"{dial} 2>&1; echo OTTO_RC=$?"
+        dial = _bounded(bash_script(HOP_DIAL_BASH, ip, str(port)), t, style)
+        return (
+            f"{{ {{ {dial} && echo OTTO_RC=0 >&2 || echo OTTO_RC=$? >&2; }}"
+            " | od -An -v -tx1; } 2>&1"
+        )
     if userland.has_applet(applet="nc") == "present":
         nc = HOP_DIAL_NC.format(t=t, ip=shell_operand(ip), port=port)
-        return f"{bounded_command(nc, t, timeout_style=style)} 2>&1; echo OTTO_RC=$?"
+        return f"{_bounded(nc, t, style)} 2>&1 && echo OTTO_RC=0 || echo OTTO_RC=$?"
     return None
 
 
@@ -226,8 +207,16 @@ def _outcome_from_hop_output(text: str, hop_id: str, timeout: float) -> DialOutc
     if any(line == "OTTO_STATE=open" for line in lines):
         data = _decode_hex(body)
         banner = data.decode("utf-8", "replace")
-        no_banner = f"open, no banner within {timeout:g}s"
-        detail = banner.strip().splitlines()[0][:80] if banner.strip() else no_banner
+        if data:
+            detail = banner.strip().splitlines()[0][:80] if banner.strip() else ""
+            if rc and rc != "0" and rc not in _TIMEOUT_RCS:  # a hop without `dd`, say
+                detail += f" (hop {hop_id} could not read the rest, exit status {rc})"
+        elif rc == "0":
+            detail = _CLOSED_BY_PEER
+        elif rc in _TIMEOUT_RCS:
+            detail = f"open, no banner within {timeout:g}s"
+        else:
+            detail = f"open, but hop {hop_id} could not read a banner (exit status {rc or '?'})"
         service = classify_banner(data)
         return DialOutcome(state="open", service=service, banner=banner, detail=detail)
     if rc in _TIMEOUT_RCS:
@@ -264,4 +253,4 @@ async def dial_via_hop(
         detail = f"hop {hop_id}: {type(exc).__name__}: {exc}"
         return DialOutcome(state="not-checkable", detail=detail)
     text = result.output
-    return _outcome_from_hop_output(text, hop_id, timeout)
+    return _outcome_from_hop_output(text, hop_id, whole_seconds(timeout))

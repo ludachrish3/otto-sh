@@ -30,8 +30,7 @@ what today:
 ``timeout_style``
     ``otto.host.transfer.nc.NcFileTransfer._listener_prefix_for``, and
     :func:`bounded_command`, which spells every other bound otto puts on a
-    command it sends (``otto.host.survey.dial.hop_dial_script``) and gives a
-    host with no ``timeout`` a POSIX fallback rather than no bound at all
+    command it sends (``otto.host.survey.dial.hop_dial_script``)
 ``stat_size``
     ``otto.host.transfer.shell.ShellFileTransfer.run_get`` (via
     ``_remote_size``) — ``transfer/nc.py`` still writes its own remote stat
@@ -141,7 +140,6 @@ import json
 import logging
 import math
 import re
-import shlex
 import time
 from collections.abc import AsyncGenerator, Callable, Coroutine, Iterable, Mapping, Sequence
 from contextlib import AbstractAsyncContextManager, asynccontextmanager, nullcontext
@@ -425,72 +423,50 @@ _APPLET_PREFIX = "applet_"
 # the two drift into a declaration nothing consults.
 
 
-_KILL_GRACE_S = 2
-"""Seconds between the fallback's ``TERM`` and its ``KILL``, as ``timeout -k`` would give."""
-
-_FALLBACK_WATCHER = (
-    "(trap 'kill $s 2>/dev/null; exit 1' TERM; sleep {n} & s=$!; wait $s && kill -{sig} $p) "
-    "9<&- >/dev/null 2>&1"
-)
-"""One watcher of the fallback: after *n* seconds, send *sig* to the command.
-
-Stopped early (the command finished), it kills its own ``sleep`` and exits 1,
-so ``wait`` on it tells a watcher that fired (0) from one that was stopped.
-It closes fd 9, the saved standard input, so a watcher never holds the
-caller's input open."""
+def whole_seconds(seconds: float) -> int:
+    """Return the limit :func:`bounded_command` types for *seconds*: rounded up, at least one."""
+    return max(1, math.ceil(seconds))
 
 
 def bounded_command(command: str, seconds: float, *, timeout_style: "str | None") -> str:
-    """Return *command* run under a time bound of *seconds*, spelled for *timeout_style*.
+    """Return *command* run under the host's own ``timeout``, spelled for *timeout_style*.
 
-    The one place a command otto sends to a host is bounded (issue #1765).
-    ``coreutils`` uses the host's own ``timeout`` with *seconds* as given.
-    ``dash-t`` (BusyBox's ``timeout -t``) uses it too, rounded up to whole
-    seconds, which every BusyBox ``timeout`` parses. Any other style
-    (``absent``, or ``None`` when nothing was measured) gets a POSIX ``sh``
-    equivalent that needs only ``sleep``, ``kill`` and ``wait``, likewise in
-    whole seconds: the command runs in the background, a watcher sends it
-    ``TERM`` after the bound and another ``KILL`` two seconds later, and the
-    exit status is the command's own, or ``124`` when the ``TERM`` was sent,
-    as ``timeout`` reports.
+    The one place a command otto sends to a host is bounded. *seconds* become
+    :func:`whole_seconds`, which every ``timeout`` parses. ``dash-t`` is
+    BusyBox's ``timeout -t``. ``coreutils`` is every other ``timeout``, asked
+    on the host for ``--foreground``: GNU's moves the command to a process
+    group of its own without it, where neither a Ctrl-C nor the end of the
+    terminal reaches the command. BusyBox's has no such option and needs none.
+    GNU's has it from 8.13 on; with an older one the command goes on.
+
+    Any other style is a host without ``timeout``: *command* comes back as it
+    is, without a bound. ``None``, where nobody measured the host, is such a
+    style: a wrong spelling is a command that never runs, a missing cap only
+    one that can stay. The dial then brings a watcher of its own, a netcat
+    listener does without. One caller says ``coreutils`` unasked,
+    :func:`otto.host.daemon.user_unit_command`: where that is wrong, its line
+    fails at once and the launcher's fallback starts the process.
 
     *command* is shell text: a simple command, without a trailing ``&`` or
-    ``;``. Append its redirections at the call site; in the fallback they
-    apply to the ``sh -c`` and reach the command through it, standard input
-    included (it is kept, not the ``/dev/null`` a background command gets).
-
-    Like BusyBox ``timeout``, the fallback stops the command itself, not the
-    processes it started. The ``sh -c`` has no job control, so no job notice
-    reaches the output otto reads. At the boundary the status can read either
-    way: a command that exits just as the ``TERM`` is sent may report ``124``,
-    and one the ``TERM`` reached as it was exiting may report ``143``.
+    ``;``. Append its redirections at the call site.
 
     >>> from otto.host.userland import bounded_command
     >>> bounded_command("cat", 2.5, timeout_style="coreutils")
-    'timeout 2.5 cat'
+    'timeout $(timeout --foreground --version >/dev/null 2>&1 && echo --foreground) 3 cat'
     >>> bounded_command("cat", 2.5, timeout_style="dash-t")
     'timeout -t 3 cat'
-    >>> fallback = bounded_command("cat", 2.5, timeout_style="absent")
-    >>> fallback.startswith("sh -c 'exec 9<&0; 0<&9 9<&- cat & p=$!;")
-    True
-    >>> "sleep 3 & s=$!; wait $s && kill -TERM $p" in fallback
-    True
-    >>> "sleep 5 & s=$!; wait $s && kill -KILL $p" in fallback
-    True
+    >>> bounded_command("cat", 2.5, timeout_style="absent")
+    'cat'
     """
+    t = whole_seconds(seconds)
     if timeout_style == "coreutils":
-        return f"timeout {seconds:g} {command}"
-    t = max(1, math.ceil(seconds))
+        # Known limit: a login shell whose `IFS` holds a `-` splits this option, and the
+        # command does not run. Quotes would hand a `timeout` without it an empty word.
+        foreground = "$(timeout --foreground --version >/dev/null 2>&1 && echo --foreground)"
+        return f"timeout {foreground} {t} {command}"
     if timeout_style == "dash-t":
         return f"timeout -t {t} {command}"
-    script = (
-        f"exec 9<&0; 0<&9 9<&- {command} & p=$!; "
-        f"{_FALLBACK_WATCHER.format(n=t, sig='TERM')} & w=$!; "
-        f"{_FALLBACK_WATCHER.format(n=t + _KILL_GRACE_S, sig='KILL')} & k=$!; "
-        "wait $p 2>/dev/null; rc=$?; kill $w $k 2>/dev/null; "
-        "wait $w 2>/dev/null && rc=124; wait $k 2>/dev/null; exit $rc"
-    )
-    return f"sh -c {shlex.quote(script)}"
+    return command
 
 
 def applet_capability(applet: str) -> str:
