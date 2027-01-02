@@ -27,6 +27,7 @@ from otto.host.session import ShellSession
 from tests._fixtures.clock import LONG_DEADLINE
 from tests.unit.host._session_feed import (
     FeedAfterWriteMixin,
+    ReadsInChunksMixin,
     identity_handshake_reply,
     run_cmd_expired_after,
     running_at,
@@ -456,7 +457,6 @@ def test_effective_log_composes_host_and_command():
 # The host log receives the lines of a command's value
 # ---------------------------------------------------------------------------
 
-import codecs
 
 from pydantic import SecretStr
 
@@ -465,7 +465,6 @@ from otto.host.terminal_mapping import IDENTITY, ONLCR, UNMEASURED
 from otto.host.terminal_mapping import Measurement as _Measurement
 from otto.logger.relay import log_lines
 from otto.testing import EXACT_OUTPUT_CASES, OutputCase
-from otto.utils import wait_for_async
 
 _MAPPINGS = {
     "onlcr": _Measurement(ONLCR, calibrated=True),
@@ -473,26 +472,8 @@ _MAPPINGS = {
 }
 
 
-class _ScriptedSession(MockSession):
+class _ScriptedSession(ReadsInChunksMixin, MockSession):
     """A MockSession that reads in whole chunks, and says when it waits for more."""
-
-    def __init__(self) -> None:
-        super().__init__()
-        self._unread = ""
-        self._decoder = codecs.getincrementaldecoder("utf-8")()
-        self.starved = asyncio.Event()
-
-    async def read_transport_until(self, pattern: re.Pattern[str]) -> str:
-        assert self._out_reader is not None
-        while (match := pattern.search(self._unread)) is None:
-            self.starved.set()
-            chunk = await self._out_reader.read(65536)
-            if not chunk:
-                raise asyncio.IncompleteReadError(self._unread.encode(), None)
-            self._unread += self._decoder.decode(chunk)
-        self.starved.clear()
-        data, self._unread = self._unread[: match.end()], self._unread[match.end() :]
-        return data
 
 
 @pytest_asyncio.fixture
@@ -538,12 +519,22 @@ async def test_a_shell_command_logs_the_lines_of_its_value(
     assert logged == log_lines(result.output), f"output={result.output!r}"
 
 
+async def _typed(
+    s: _ScriptedSession, sink: "Callable[[str], None]"
+) -> "asyncio.Task[CommandResult]":
+    """Start a command on *s* and return it once its line is written."""
+    typed = s.feed_after_write(timeout=LONG_DEADLINE)
+    run = asyncio.create_task(s.run_cmd(cmd="two lines", on_output=sink))
+    await typed
+    return run
+
+
 async def _logged_after(s: _ScriptedSession, text: str, event: asyncio.Event) -> None:
     """Feed *text*, then wait until *event* is set and the session waits for more."""
     s.starved.clear()
     s.feed(text)
-    await asyncio.wait_for(event.wait(), 5)
-    await asyncio.wait_for(s.starved.wait(), 5)
+    await result_within(event.wait(), LONG_DEADLINE)
+    await s.held_line()
 
 
 @pytest.mark.asyncio
@@ -559,10 +550,7 @@ async def test_under_onlcr_a_line_is_logged_before_the_next_one_arrives(
         logged.append(line)
         first.set()
 
-    run = asyncio.create_task(s.run_cmd(cmd="two lines", on_output=sink))
-    await wait_for_async(
-        lambda: len(s.written) > 0, 5, interval=0.005, on_timeout="the command was never written"
-    )
+    run = await _typed(s, sink)
     await _logged_after(s, f"{s._begin_marker}\r\none\r\n", first)
     assert logged == ["one"]
     s.feed(f"two\r\n{s._end_marker_prefix}0__\r\n")
@@ -583,13 +571,10 @@ async def test_under_an_unknown_mapping_a_line_is_logged_once_the_next_one_arriv
         logged.append(line)
         first.set()
 
-    run = asyncio.create_task(s.run_cmd(cmd="two lines", on_output=sink))
-    await wait_for_async(
-        lambda: len(s.written) > 0, 5, interval=0.005, on_timeout="the command was never written"
-    )
+    run = await _typed(s, sink)
     s.starved.clear()
     s.feed(f"{s._begin_marker}\r\none\r\n")
-    await asyncio.wait_for(s.starved.wait(), 5)
+    await s.held_line()
     assert logged == []
     await _logged_after(s, "two\r\n", first)
     assert logged == ["one\r"]
@@ -755,7 +740,7 @@ async def test_a_sink_failing_on_the_held_line_never_replaces_a_shell_command_s_
 
     async def held() -> None:
         await feed
-        await asyncio.wait_for(s.starved.wait(), 5)
+        await s.held_line()
 
     if how == "timeout":
         # Expired only once the line is held, however late the loop runs this test.
@@ -811,10 +796,7 @@ async def test_under_identity_a_line_is_logged_before_the_next_one_arrives(
         logged.append(line)
         first.set()
 
-    run = asyncio.create_task(s.run_cmd(cmd="two lines", on_output=sink))
-    await wait_for_async(
-        lambda: len(s.written) > 0, 5, interval=0.005, on_timeout="the command was never written"
-    )
+    run = await _typed(s, sink)
     await _logged_after(s, f"{s._begin_marker}\none\r\n", first)
     assert logged == ["one\r"]
     s.feed(f"two\n{s._end_marker_prefix}0__\n")
@@ -829,13 +811,10 @@ async def test_unmeasured_on_a_crlf_terminal_holds_the_newest_line(
     s = scripted_session
     s._terminal = _CRLF_MAPPINGS["unmeasured"]
     logged: list[str] = []
-    run = asyncio.create_task(s.run_cmd(cmd="two lines", on_output=logged.append))
-    await wait_for_async(
-        lambda: len(s.written) > 0, 5, interval=0.005, on_timeout="the command was never written"
-    )
+    run = await _typed(s, logged.append)
     s.starved.clear()
     s.feed(f"{s._begin_marker}\r\none\r\n")
-    await asyncio.wait_for(s.starved.wait(), 5)
+    await s.held_line()
     assert logged == []
     s.feed(f"two\r\n{s._end_marker_prefix}0__\r\n")
     result = await run

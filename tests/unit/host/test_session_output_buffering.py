@@ -12,7 +12,7 @@ import pytest_asyncio
 from otto.host.command_frame import BashFrame, ZephyrFrame, ZephyrSerialFrame
 from otto.host.session import ShellSession
 from otto.utils import wait_for_async
-from tests.unit.host._session_feed import FeedAfterWriteMixin, handshake_reply
+from tests.unit.host._session_feed import FeedAfterWriteMixin, ReadsInChunksMixin, handshake_reply
 
 
 class FrameMockSession(FeedAfterWriteMixin, ShellSession):
@@ -418,25 +418,8 @@ _SESSION_ID = re.compile(r"__OTTO_[0-9a-f]+_")
 _TAIL = re.compile(r"~\$|^-?\d+$|retCode")
 
 
-class _ChunkedSession(FrameMockSession):
+class _ChunkedSession(ReadsInChunksMixin, FrameMockSession):
     """A FrameMockSession that reads in whole chunks, and says when it waits for more."""
-
-    def __init__(self, command_frame=None) -> None:
-        super().__init__(command_frame=command_frame)
-        self._unread = ""
-        self.starved = asyncio.Event()
-
-    async def read_transport_until(self, pattern: re.Pattern[str]) -> str:
-        assert self._out_reader is not None
-        while (match := pattern.search(self._unread)) is None:
-            self.starved.set()
-            chunk = await self._out_reader.read(65536)
-            if not chunk:
-                raise asyncio.IncompleteReadError(self._unread.encode(), None)
-            self._unread += chunk.decode()
-        self.starved.clear()
-        data, self._unread = self._unread[: match.end()], self._unread[match.end() :]
-        return data
 
 
 def _help_chunks(name: str, s: ShellSession) -> list[str]:
@@ -459,7 +442,7 @@ async def _fed(s: _ChunkedSession, chunk: str) -> None:
     """Feed *chunk*, then wait until the session has read all of it and waits for more."""
     s.starved.clear()
     s.feed(chunk)
-    await asyncio.wait_for(s.starved.wait(), 5)
+    await s.held_line()
 
 
 _REPLAYS = [

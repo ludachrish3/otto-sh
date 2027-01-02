@@ -24,6 +24,7 @@ symptom was an unrelated-looking read timeout or hang).
 """
 
 import asyncio
+import codecs
 import re
 from collections.abc import AsyncGenerator, Awaitable, Callable, Coroutine
 from contextlib import asynccontextmanager
@@ -123,6 +124,34 @@ async def wait_for_milestones(
         for state in done:
             state.result()
         pending.difference_update(done)
+
+
+class ReadsInChunksMixin:
+    """Mixin for ShellSession test doubles: reads whole chunks, and says when it waits for more."""
+
+    _out_reader: "asyncio.StreamReader | None"
+
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        super().__init__(*args, **kwargs)
+        self._unread = ""
+        self._decoder = codecs.getincrementaldecoder("utf-8")()
+        self.starved = asyncio.Event()
+
+    async def read_transport_until(self, pattern: re.Pattern[str]) -> str:
+        assert self._out_reader is not None
+        while (match := pattern.search(self._unread)) is None:
+            self.starved.set()
+            chunk = await self._out_reader.read(65536)
+            if not chunk:
+                raise asyncio.IncompleteReadError(self._unread.encode(), None)
+            self._unread += self._decoder.decode(chunk)
+        self.starved.clear()
+        data, self._unread = self._unread[: match.end()], self._unread[match.end() :]
+        return data
+
+    async def held_line(self) -> None:
+        """Wait until the session has read all that was fed, and waits for more."""
+        await result_within(self.starved.wait(), LONG_DEADLINE)
 
 
 class FeedAfterWriteMixin:
