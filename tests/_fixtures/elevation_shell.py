@@ -40,6 +40,11 @@ _SU_EOF = "exec </dev/null; "
 _SUDO_TRIES = 3
 
 
+def mask(password: str) -> str:
+    """Return what sudo 1.8.9 prints for a typed *password* with ``pwfeedback``, as recorded."""
+    return "*" * len(password) + "\b \b" * len(password)
+
+
 class ElevationShell:
     """The shell's state: who it is, what sudo has cached, what a command prints.
 
@@ -54,6 +59,9 @@ class ElevationShell:
         wedged: the recover probe is never answered.
         terminal: the shell has one, so sudo and su end the line of the prompt
             once the password is typed. On a pipe the output follows the prompt.
+        feedback: sudo has ``pwfeedback`` on and is old enough to show it under
+            ``-S``, which takes a terminal: a ``*`` for each byte of the password,
+            then each of them erased (:func:`mask`).
     """
 
     def __init__(
@@ -66,6 +74,7 @@ class ElevationShell:
         outputs: dict[str, str] | None = None,
         wedged: bool = False,
         terminal: bool = True,
+        feedback: bool = False,
     ) -> None:
         self.user = user
         self.password = password
@@ -74,6 +83,7 @@ class ElevationShell:
         self.outputs = outputs or {}
         self.wedged = wedged
         self.terminal = terminal
+        self.feedback = feedback
         self.writes: list[str] = []
         self._pending: tuple[str, str, str, BashFramed] | None = None  # kind, prompt, cmd, end
         self._tries = 0
@@ -127,7 +137,8 @@ class ElevationShell:
             return "^C\n"
         if text == f"{self.password}\n":
             self._pending = None
-            return ("\n" if self.terminal else "") + self._finish(cmd, end)
+            shown = mask(self.password) if self.feedback and kind == "sudo" else ""
+            return shown + ("\n" if self.terminal else "") + self._finish(cmd, end)
         if kind == "su":
             self._pending = None
             return "\nsu: Authentication failure\n" + f"{end_record_for(end, 1)}\n"

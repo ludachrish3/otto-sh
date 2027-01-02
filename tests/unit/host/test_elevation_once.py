@@ -28,7 +28,7 @@ from otto.logger.mode import LogMode
 from otto.models.base import Cred
 from otto.result import CommandResult, Results
 from otto.utils import Status, wait_for_async
-from tests._fixtures.elevation_shell import ElevationSession, ElevationShell
+from tests._fixtures.elevation_shell import ElevationSession, ElevationShell, mask
 
 PLANTED = "PLANTED-SECRET-7f3a"
 _TIMEOUT = 5.0
@@ -378,10 +378,15 @@ async def _said_as_root(
     *,
     asks: bool = True,
     terminal: bool = True,
+    feedback: bool = False,
 ) -> tuple[str, str]:
     """Return the output of ``root_run`` on *host*, and of the ``run`` below it."""
     shell = ElevationShell(
-        password=PLANTED, cached=not asks, outputs={"tc show": output}, terminal=terminal
+        password=PLANTED,
+        cached=not asks,
+        outputs={"tc show": output},
+        terminal=terminal,
+        feedback=feedback,
     )
     shown: list[str] = []
 
@@ -417,7 +422,20 @@ async def test_the_prompt_is_no_part_of_what_a_command_of_ottos_said(
     assert shown != output, "the premise: a run shows the prompt"
 
 
-@pytest.mark.parametrize("output", ["", *SAYS])
+@pytest.mark.parametrize("output", ["", *SAYS, "***\n*", "\b \bx"])
+@pytest.mark.asyncio
+async def test_the_mask_sudo_prints_for_a_typed_password_is_no_part_of_it_either(
+    host, output, monkeypatch
+):
+    """``pwfeedback``: the mask stands behind the prompt, on its line, and nothing else goes."""
+    said, shown = await _said_as_root(
+        host, monkeypatch, f"{output}\n" if output else "", feedback=True
+    )
+    assert said == output
+    assert mask(PLANTED) in shown, "the premise: a run shows the mask"
+
+
+@pytest.mark.parametrize("output", ["", *SAYS, "*\b \bvalue"])
 @pytest.mark.asyncio
 async def test_on_a_pipe_the_prompt_of_sudo_leaves_the_first_line_whole(host, output, monkeypatch):
     """The local host's ``run`` reads a pipe, where sudo ends the prompt with no newline."""

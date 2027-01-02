@@ -208,7 +208,16 @@ A captured log normalises the nonce with it, since each command's prompt differs
 """
 
 
-_SUDO_ASKED_RE = re.compile(rf"\A(?:.*\n)??{SUDO_PROMPT_SHAPE.pattern}\r*\n?", re.DOTALL)
+_SUDO_MASK = r"(?:\*+(?:\x08 \x08)+(?=\r*(?:\n|\Z)))?"
+"""What ``pwfeedback`` adds on a terminal: a ``*`` for each byte typed, then each one erased.
+
+Only with the end of its line, which a terminal always has: on a pipe it is output.
+On a terminal under ``-S`` sudo 1.8.9 prints it and sudo 1.9.15 does not.
+"""
+
+_SUDO_ASKED_RE = re.compile(
+    rf"\A(?:.*\n)??{SUDO_PROMPT_SHAPE.pattern}{_SUDO_MASK}\r*\n?", re.DOTALL
+)
 """What sudo prints to ask: a first login's lecture, then the prompt, at the start of a line.
 
 On a terminal it ends that line once the password is typed. On a pipe, as for the local host's
