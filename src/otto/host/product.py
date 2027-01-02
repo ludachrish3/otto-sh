@@ -1877,7 +1877,7 @@ async def root_work_results(
     unread: a dry run's decline included. :func:`run_root_work` reads it.
     """
     from ..result import Results
-    from .host import exec_own, run_own  # function-local: off the host import path
+    from .host import exec_own, run_own, run_turn  # function-local: off the host import path
 
     work = live_root_work(host)
     if work.user is not None:
@@ -1886,9 +1886,11 @@ async def root_work_results(
         else:
             one = await exec_own(host, command, user=work.user, timeout=timeout)
         return Results.collect(items=[one])
-    if timeout is None:
-        return await run_own(host, command, sudo=work.sudo)
-    return await run_own(host, command, sudo=work.sudo, timeout=timeout)
+    async with run_turn(host):
+        sudo = live_root_work(host).sudo  # read again: another task may have switched the user
+        if timeout is None:
+            return await run_own(host, command, sudo=sudo)
+        return await run_own(host, command, sudo=sudo, timeout=timeout)
 
 
 async def run_root_work(host: "Host", command: str, *, timeout: float | None = None) -> Result:
