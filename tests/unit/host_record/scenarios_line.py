@@ -243,7 +243,7 @@ def scenarios() -> list[Scenario]:
             id="unix-console",
             family="unix",
             # The one that needs no network service: the shell backend moves the bytes over
-            # the one line. nc is off a console's menu (capability.console_transfer_menu);
+            # the one line. nc is off a console's menu (capability.transfer_menu);
             # scp, sftp and ftp dial the host's own address, which this console-only world
             # does not serve.
             backends=("shell",),

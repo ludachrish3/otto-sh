@@ -35,7 +35,7 @@ the factory. This records what a host came out with.
 
 from dataclasses import dataclass
 
-from otto.host.capability import console_transfer_menu
+from otto.host.capability import transfer_menu
 from otto.host.embedded_host import EmbeddedHost
 from otto.host.factory import create_host_from_dict
 from tests._fixtures.labdata import element_of, entry_of, flat_hosts, register_custom_hosts
@@ -219,7 +219,7 @@ def axis_space(lab: str, tech: str = "tech1") -> list[Cell]:
     ``console``/``nc`` pair is refused at load). So ``test2``'s
     ``['telnet', 'ssh', 'console']`` x ``['nc', 'scp', 'sftp', 'ftp']`` is 11
     cells, not 12. The narrowing is read from the product's own rule
-    (:func:`otto.host.capability.console_transfer_menu`) rather than restated,
+    (:func:`otto.host.capability.transfer_menu`) rather than restated,
     so a cell the factory would refuse never enters the space.
     """
     # Membership is the one axis with no host-side answer to defer to. Since
@@ -242,13 +242,6 @@ def axis_space(lab: str, tech: str = "tech1") -> list[Cell]:
         cells += [
             Cell(element, t, x)
             for t in axes.terms
-            for x in _transfers_on_term(element, t, axes.transfers)
+            for x in transfer_menu(axes.transfers, host=element, term=t)
         ]
     return cells
-
-
-def _transfers_on_term(element: str, term: str, transfers: list[str]) -> list[str]:
-    """The transfer menu otto resolves from when *element* runs on *term*."""
-    if term != "console":
-        return transfers
-    return console_transfer_menu(element, transfers, None)

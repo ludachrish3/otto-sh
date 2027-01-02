@@ -50,6 +50,15 @@ class ReasonlessHost(UnixHost):
 
 
 @dataclasses.dataclass(slots=True, kw_only=True)
+class WordyCopyHost(UnixHost):
+    extra: str = dataclasses.field(
+        default="x",
+        init=False,
+        metadata={"otto": RuntimeOnly(reason="r", kept_on_copy="false")},  # ty: ignore[invalid-argument-type]
+    )
+
+
+@dataclasses.dataclass(slots=True, kw_only=True)
 class ContradictoryHost(UnixHost):
     widget: str = dataclasses.field(default="s", metadata={"otto": RuntimeOnly(reason="r")})
 
@@ -113,6 +122,14 @@ def test_a_runtime_only_without_a_reason_is_refused():
         ValueError, match=r"ReasonlessHost\.extra: RuntimeOnly needs a non-empty reason"
     ):
         register_host_class("t-reasonless", ReasonlessHost)
+
+
+def test_a_kept_on_copy_that_is_not_a_boolean_is_refused():
+    with pytest.raises(
+        ValueError,
+        match=r"WordyCopyHost\.extra: RuntimeOnly kept_on_copy must be True or False, got 'false'",
+    ):
+        register_host_class("t-wordy", WordyCopyHost)
 
 
 def test_class_metadata_that_is_not_a_runtime_only_is_refused():

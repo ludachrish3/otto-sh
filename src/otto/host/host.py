@@ -2237,7 +2237,12 @@ class BaseHost(ABC):
     for the network, so no other class can say yes. It is about the interfaces: a command for
     the host itself runs through its own session, as on any host."""
 
-    source_lab: str = field(default="", init=False, repr=False)
+    source_lab: str = field(
+        default="",
+        init=False,
+        repr=False,
+        metadata={"otto": RuntimeOnly(reason="stamped by the loader", kept_on_copy=True)},
+    )
     """Name of the lab this host came from — assigned by the LOADER, not lab data.
 
     Not a ``lab.json`` field: the host specs are ``extra='forbid'``, so a lab

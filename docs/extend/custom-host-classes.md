@@ -295,6 +295,29 @@ class LoggedGadgetHost(GadgetHost):
     )
 ```
 
+otto works on a copy of the host for `--term`, `--transfer` and any override
+given to `get_host()`, such as `term=`. The copy keeps every constructor field. A
+field declared `init=False` starts afresh in the copy, which is right for state
+such as an open connection. If yours says which host this is, have the copy keep it:
+
+```python
+from dataclasses import dataclass, field
+
+from otto.host import RuntimeOnly
+
+
+@dataclass(slots=True, kw_only=True)
+class TaggedGadgetHost(GadgetHost):
+    asset_tag: str = field(
+        default="",
+        init=False,
+        metadata={"otto": RuntimeOnly(reason="read by our setup code", kept_on_copy=True)},
+    )
+```
+
+The copy then holds the very same object as the original, set after the copy's
+own `__post_init__` has run.
+
 A family with its own `__post_init__` calls `RemoteHost.__post_init__(self)`,
 or that of the class it extends: it checks the fields that every remote host has,
 such as `release_quiet`.

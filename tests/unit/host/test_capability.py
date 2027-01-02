@@ -20,6 +20,7 @@ from otto.host.capability import (
     select_option_defaults,
     select_preferences,
     settle_selections,
+    transfer_menu,
     user_pin,
 )
 from otto.host.remote_host import RemoteHost
@@ -233,6 +234,15 @@ def test_the_console_rule_is_applied_from_the_resolved_term():
         _select(console | {"transfer": ["nc"]})
     embedded = menu_capabilities("embedded")
     assert _select({"term": ["console"]}, caps=embedded)["transfer"] == "console"
+
+
+def test_only_a_console_takes_nc_off_the_list():
+    menu = ["nc", "scp"]
+    for term in ("ssh", "telnet", "acme", None):
+        offered = transfer_menu(menu, host="h", term=term, pin="nc")
+        assert offered == menu
+        assert offered is not menu
+    assert transfer_menu(menu, host="h", term="console") == ["scp"]
 
 
 def test_settle_selections_sets_each_pin_and_leaves_the_lists():

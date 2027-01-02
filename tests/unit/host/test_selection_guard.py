@@ -41,6 +41,7 @@ from otto.host.unix_host import UnixHost
 from otto.link.impairer import IMPAIRERS
 from otto.logger.mode import LogMode
 from otto.registry import resolved
+from otto.run_context import _apply_option_overrides
 from tests._fixtures.host_build import build_host
 from tests._fixtures.lab_projection import register_fixture_host_extensions
 from tests._fixtures.paths import TESTS_ROOT
@@ -355,6 +356,67 @@ def test_a_console_term_refuses_an_nc_pin(route):
 def test_a_console_term_refuses_a_list_of_only_nc(route):
     with pytest.raises(ValueError, match="leaves a console term no transfer"):
         _unix(route, valid_terms=["console"], valid_transfers=["nc"])
+
+
+# --- a host built on a console, and a host whose term is switched to it -------
+
+
+def _built_on_console(**fields: Any) -> RemoteHost:
+    return _unix("constructor", valid_terms=["console", "ssh"], **fields)
+
+
+def _switched_to_console(**fields: Any) -> RemoteHost:
+    """The host ``--term console`` acts on: built on ssh, then switched."""
+    host = _unix("constructor", valid_terms=["ssh", "console"], **fields)
+    assert host.term == "ssh"
+    return _apply_option_overrides(host, term="console")
+
+
+@pytest.mark.parametrize("on_console", [_built_on_console, _switched_to_console])
+def test_a_switch_to_a_console_selects_as_a_build_on_one(on_console):
+    host = on_console(valid_transfers=["nc", "shell"])
+    assert (host.term, host.transfer) == ("console", "shell")
+    assert is_default_selection(host.transfer)
+    with pytest.raises(ValueError, match=r"g: valid_transfers \['nc'\] leaves a console term no"):
+        on_console(valid_transfers=["nc"])
+
+
+def test_an_nc_pin_is_refused_by_a_build_on_a_console_and_replaced_by_a_switch():
+    """Meant: the two differ here, because the pin answers a different question.
+
+    In an entry whose term is console, the pin contradicts the entry, and the
+    user can correct it. In an entry whose term is ssh, the pin is right for
+    ssh; ``--term console`` leaves that term for one command, so the command
+    takes a transfer the console has.
+    """
+    with pytest.raises(ValueError, match="transfer 'nc' cannot run on a console term"):
+        _built_on_console(transfer="nc", valid_transfers=["nc", "shell"])
+    assert _switched_to_console(transfer="nc", valid_transfers=["nc", "shell"]).transfer == "shell"
+
+
+@pytest.mark.parametrize("term", ["telnet", "console"])
+def test_a_switch_refuses_a_transfer_that_code_took_off_the_list(term):
+    host = _unix("constructor", valid_terms=["ssh", "telnet", "console"], transfer="scp")
+    host.valid_transfers = ["sftp", "nc"]
+    with pytest.raises(ValueError, match="transfer 'scp' is not in this host's transfer menu"):
+        _apply_option_overrides(host, term=term)
+
+
+def test_a_switch_replaces_an_nc_pin_that_code_took_off_the_list():
+    """A console cannot use nc, on the list or not."""
+    host = _unix("constructor", valid_terms=["ssh", "console"], transfer="nc")
+    host.valid_transfers = ["shell"]
+    assert _apply_option_overrides(host, term="console").transfer == "shell"
+
+
+def test_a_switch_gives_no_transfer_to_a_class_without_one():
+    @dataclasses.dataclass
+    class TermOnly:
+        name: str
+        term: str
+
+    switched = _apply_option_overrides(TermOnly("g", "ssh"), term="console")  # ty: ignore[invalid-argument-type]
+    assert dataclasses.asdict(switched) == {"name": "g", "term": "console"}
 
 
 @pytest.mark.parametrize("route", _ROUTES)

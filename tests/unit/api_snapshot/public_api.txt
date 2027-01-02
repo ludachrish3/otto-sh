@@ -3411,9 +3411,10 @@ member	otto.host:Results.value	property:g--
 abstract	otto.host:Results	@final @manifest:subclass=false
 name	otto.host:RuntimeOnly	class
 mro	otto.host:RuntimeOnly	-
-call	otto.host:RuntimeOnly	sync	KO:reason:- KO:supplied_by:N
+call	otto.host:RuntimeOnly	sync	KO:reason:- KO:supplied_by:N KO:kept_on_copy:B:false
 member	otto.host:RuntimeOnly.__eq__	method	sync	PK:other:-
 member	otto.host:RuntimeOnly.__hash__	method	sync	-
+member	otto.host:RuntimeOnly.kept_on_copy	field
 member	otto.host:RuntimeOnly.reason	field
 member	otto.host:RuntimeOnly.supplied_by	field
 abstract	otto.host:RuntimeOnly	@final @manifest:subclass=false

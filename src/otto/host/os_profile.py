@@ -979,15 +979,25 @@ def construction_fields(os_type: str) -> ProfileFields | None:
 
 
 def copy_host(host: _H, /, **changes: object) -> _H:
-    """Return ``dataclasses.replace(host, **changes)``, keeping *host*'s resolved profile.
+    """Return ``dataclasses.replace(host, **changes)``, keeping what says which host it is.
 
-    ``dataclasses.replace`` skips ``init=False`` fields, so a copy would
-    otherwise resolve its profile afresh by name and lose a project data
-    profile the original was built from. Every host copy in otto goes
-    through here.
+    ``dataclasses.replace`` skips ``init=False`` fields. Most are state, and
+    the copy starts its own. One whose
+    :class:`~otto.host.construction.RuntimeOnly` marker says ``kept_on_copy``
+    (the lab the host came from) is carried over, and so is the resolved
+    profile, which the copy's constructor already reads: resolved afresh by
+    name, it would lose a project data profile the original was built from.
+    Every host copy in otto goes through here.
     """
+    from .construction import RuntimeOnly, class_marker  # off the startup graph on purpose
+
     with constructing_with(getattr(host, "os_type", ""), getattr(host, "_profile_fields", None)):
-        return dataclasses.replace(host, **changes)  # ty: ignore[invalid-argument-type]
+        copy = dataclasses.replace(host, **changes)  # ty: ignore[invalid-argument-type]
+    for f in dataclasses.fields(host):  # ty: ignore[invalid-argument-type]
+        marker = None if f.init else class_marker(type(host), f.name)
+        if isinstance(marker, RuntimeOnly) and marker.kept_on_copy and hasattr(host, f.name):
+            setattr(copy, f.name, getattr(host, f.name))
+    return copy
 
 
 def resolve_console_prompts(

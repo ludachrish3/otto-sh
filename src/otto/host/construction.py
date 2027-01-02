@@ -109,10 +109,18 @@ class RuntimeOnly:
     element; ``"lab_entry"`` means it passes the host's :class:`LabEntry`
     (read through ``otto.host.lab_record.host_record``); ``None`` means the
     field keeps its runtime default and is never passed.
+
+    *kept_on_copy* matters for an ``init=False`` field only. otto acts on a
+    copy of the host for ``--term``, ``--transfer`` and any override given to
+    ``get_host()``; the copy has every constructor field of the original, and
+    of the others only those with ``kept_on_copy=True``, set after the copy's
+    ``__post_init__``. Set it on a field that says which host this is; leave
+    it out for state, such as a connection or what was learned through one.
     """
 
     reason: str
     supplied_by: "Supplier | None" = None
+    kept_on_copy: bool = False
 
 
 _SUPPLIERS: "tuple[str | None, ...]" = (None, *(str(name) for name in get_args(Supplier)))
@@ -256,6 +264,11 @@ def check_coverage(where: str, cls: type, spec: type) -> None:
             problems.append(
                 f"{cls.__name__}.{f.name}: RuntimeOnly supplied_by must be one of "
                 f"{_SUPPLIERS!r}, got {marker.supplied_by!r}"
+            )
+        if not isinstance(marker.kept_on_copy, bool):
+            problems.append(
+                f"{cls.__name__}.{f.name}: RuntimeOnly kept_on_copy must be True or False, "
+                f"got {marker.kept_on_copy!r}"
             )
     spec_fields = spec.model_fields  # ty: ignore[missing-attribute] — a HostSpec subclass
     for name in _required_params(cls):
