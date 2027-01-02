@@ -90,6 +90,7 @@ if TYPE_CHECKING:
     from rich.panel import Panel
 
     from ..invocation import HostRegistration
+    from ..lifecycle import OwnWork
     from .capability_grid import HostCapabilities, RunOption
     from .command_frame import ExecInput
     from .dev_tool import DevTool
@@ -97,7 +98,7 @@ if TYPE_CHECKING:
     from .errors import ReachFailure
     from .power import PowerController
     from .product import Product
-    from .session import HostSession, SessionManager
+    from .session import HostSession, SessionManager, ShellSession
 
 # The one home of the expect-pattern alias: (regex_pattern, response). It
 # lives HERE rather than in session.py so ``get_type_hints`` can resolve it
@@ -1997,6 +1998,58 @@ class _LineTurn:
             lock.release()
 
 
+@final
+class _UserBlocks:
+    """The ``as_user()`` blocks open on one host, each with the session it switched.
+
+    The host's, and handed to each session manager it serves through: a
+    restarted device gets a new manager, and the block is still open.
+    """
+
+    __slots__ = ("_open",)
+
+    def __init__(self) -> None:
+        self._open: list[tuple[str, ShellSession | None, OwnWork | None]] = []
+
+    @contextmanager
+    def entered(self, user: str, session: "ShellSession | None") -> Generator[None, None, None]:
+        """Hold a block of *user* open, whose commands belong in *session*."""
+        from ..lifecycle import current_own_work  # off the startup graph
+
+        block = (user, session, current_own_work())
+        self._open.append(block)
+        try:
+            yield
+        finally:
+            self._open = [held for held in self._open if held is not block]
+
+    def refuse_ended(self, live: "ShellSession | None", *, host: str) -> bool:
+        """Refuse a call when the session of an open block is no longer *live*, the default one.
+
+        Not otto's own work that began after the block (:class:`~otto.lifecycle.OwnWork`): an
+        undo has to run. The answer is then ``True`` while there is no live session: whom the
+        ended one names is not who the undo runs as.
+
+        Raises:
+            ~otto.host.errors.SwitchedSessionEndedError: it is not.
+        """
+        exempt = False
+        for user, session, opened_in in reversed(self._open):
+            if session is None or session is not live:
+                from ..lifecycle import current_own_work  # a refusal only
+                from .errors import SwitchedSessionEndedError
+
+                work = current_own_work()
+                exempt = work is not None and work is not opened_in
+                if not exempt:
+                    raise SwitchedSessionEndedError(
+                        f"{host}: the session of as_user({user!r}) has ended, and a new one would "
+                        f"not run as {user!r}; nothing was typed. Leave the block and enter it "
+                        f"again (run(user=...) is a block too: make the call again)"
+                    )
+        return exempt and live is None
+
+
 def held_turn(turn: object) -> "AbstractAsyncContextManager[None]":
     """Hold *turn* for a block; nothing for ``None`` (no line yet) or a stand-in without one.
 
@@ -2301,6 +2354,11 @@ class BaseHost(ABC):
     (:meth:`_live_session_mgr`), whose default sessions type under it, so a
     rebuilt manager keeps the callers' order. Bound to the loop it is used
     on (:class:`_LineTurn`)."""
+
+    _user_blocks: "_UserBlocks" = field(
+        default_factory=_UserBlocks, init=False, repr=False, compare=False
+    )
+    """The ``as_user()`` blocks open on this host, handed to its session managers as the turn is."""
 
     _generation: int = field(default=0, init=False, repr=False, compare=False)
     """This host's connection epoch: bumped whenever its connection managers are replaced
@@ -3690,7 +3748,9 @@ class BaseHost(ABC):
         families whose default session can switch identity (every
         :class:`~otto.host.privilege.PosixPrivilege` host, and the remote
         family) report it from their session manager. The default is no ambient identity, which is
-        right for a family that cannot switch at all.
+        right for a family that cannot switch at all. Once the session of an
+        ``as_user()`` block has ended there is no right answer, so the session manager refuses
+        (:class:`~otto.host.errors.SwitchedSessionEndedError`).
         """
 
     @final
@@ -4297,11 +4357,15 @@ class BaseHost(ABC):
         shared line's turn here across the session they may have to open, so
         on a line that serves one client they never dial beside its holder;
         on any other host the session takes its own turn for each of them.
+
+        Inside the turn, a call of an ``as_user()`` block whose session has
+        ended is refused, whoever the call names.
         """
         self._claim_loop()
         self._refuse_establishing(verb)
         turn = self._default_line_turn() if default_session else self._line_turn()
         async with turn:
+            self._ambient_user()  # refuses for an ended block
             yield
 
     def _refuse_establishing(self, verb: str) -> None:
@@ -4415,6 +4479,7 @@ class BaseHost(ABC):
         mgr._host = self  # noqa: SLF001 — intra-package: the host's own manager
         # ... and the turn its default sessions type under: the host's own.
         mgr._line = self._line_lock  # noqa: SLF001 — intra-package: the host's own manager
+        mgr._user_blocks = self._user_blocks  # noqa: SLF001 — intra-package: the host's own manager
         return mgr
 
     @final
@@ -5520,7 +5585,10 @@ class BaseHost(ABC):
         if result.is_ok:
             self.rebuild_connections()
         if result.is_ok and wait:
-            return await self._wait_for_reboot(result, opts, _RebootClock(sent))
+            # Whether the host is back is asked as the login, in an as_user() block too.
+            from ..lifecycle import own_work  # off the startup graph
+
+            return await own_work(self._wait_for_reboot(result, opts, _RebootClock(sent)))
         return result
 
     async def _wait_for_reboot(

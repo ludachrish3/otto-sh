@@ -8,9 +8,12 @@ the next loop turn), never by wall-clock waits.
 """
 
 import asyncio
+import gc
+import inspect
 
 import pytest
 
+from otto.invocation import start_unstopped
 from otto.lifecycle import compensate
 
 
@@ -456,3 +459,25 @@ class TestCompensateTimeoutBound:
             "the shield compensate walked away from was left holding the rollback's failure, "
             "with nobody to retrieve it"
         )
+
+
+@pytest.mark.asyncio
+async def test_work_cancelled_before_its_first_step_is_closed(monkeypatch, recwarn) -> None:
+    """No "never awaited" warning for a rollback that the end of the loop did not let start."""
+
+    def started_and_cancelled(coro):
+        task = start_unstopped(coro)
+        task.cancel()
+        return task
+
+    async def undo() -> None:
+        raise AssertionError("it was not to start")
+
+    monkeypatch.setattr("otto.invocation.start_unstopped", started_and_cancelled)
+    work = undo()
+    with pytest.raises(asyncio.CancelledError):
+        await compensate(work)
+    assert inspect.getcoroutinestate(work) == inspect.CORO_CLOSED
+    del work
+    gc.collect()
+    assert [str(w.message) for w in recwarn if "never awaited" in str(w.message)] == []

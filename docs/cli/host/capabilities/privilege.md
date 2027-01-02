@@ -126,6 +126,28 @@ to the target user on entry and sends `exit` on the way out. The imperative form
 is {meth}`~otto.host.host.BaseHost.switch_user`. Target-user passwords come
 from `creds` when present, or pass `password=` explicitly. Embedded hosts raise
 `NotImplementedError`.
+
+The switch is the host's, so another task that uses the host while the block is open
+runs as that user too.
+
+The block ends early when its session ends: the connection is lost, the device restarts,
+a command does not stop, or a switch inside the block is refused or cancelled and the
+shell does not come back. On a console, `is_reachable()` and `login` close the session,
+so they end the block too.
+
+From then on every further command on the host raises
+{class}`~otto.host.errors.SwitchedSessionEndedError` until the block is left, in another
+task too: `run`, `exec`, `send`, `expect`, `switch_user`, a nested `as_user`, an
+elevated transfer, `reboot` and `shutdown`. Nothing runs as another user, and otto does
+not switch again by itself; what otto has to undo, such as an impairment, is still
+undone. Leave the block and enter it again; a console can still be logged in, and then
+needs `otto host <id> logout` first.
+
+A switch back that fails ends the session as well, so the next command after the block
+opens a new one as the login user. `switch_user` has no block: after its session ends,
+the next `run` does the same. A container is different: nothing is switched there, so no
+session of a block can end.
+
 Whether `--user` works on your kind of host, and how otto becomes that user, is in
 {doc}`../users`: what otto did when run against simulated hosts, not yet measured on a real one.
 

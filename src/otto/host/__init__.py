@@ -75,6 +75,7 @@ if TYPE_CHECKING:
     from .errors import RawLandingError as RawLandingError
     from .errors import SessionNameInUseError as SessionNameInUseError
     from .errors import SessionSetupError as SessionSetupError
+    from .errors import SwitchedSessionEndedError as SwitchedSessionEndedError
     from .errors import UnsupportedOptionError as UnsupportedOptionError
     from .factory import create_host_from_dict as create_host_from_dict
     from .factory import host_context as host_context
@@ -209,6 +210,7 @@ _LAZY_ATTRS: dict[str, str] = {
     "RawLandingError": "otto.host.errors",
     "SessionNameInUseError": "otto.host.errors",
     "SessionSetupError": "otto.host.errors",
+    "SwitchedSessionEndedError": "otto.host.errors",
     "create_host_from_dict": "otto.host.factory",
     "host_context": "otto.host.factory",
     "host_identity": "otto.host.factory",
@@ -401,6 +403,7 @@ __all__ = [
     "ShellSession",
     "ShellTool",
     "SuppressCommandOutput",
+    "SwitchedSessionEndedError",
     "TelnetSession",
     "TermBackendError",
     "TermConstructionError",

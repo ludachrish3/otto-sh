@@ -487,6 +487,21 @@ class SessionNameInUseError(OttoError, ValueError):
     """
 
 
+class SwitchedSessionEndedError(OttoError, RuntimeError):
+    """A call inside an ``as_user()`` block after the session of that block ended.
+
+    The session ends when the connection is lost, the device restarts, or a
+    command that otto stops does not give the shell back. The next session
+    would be the login's, so every further call of the block is refused before
+    anything is typed or opened. The message names the host and the user of the
+    block. Leave the block and enter it again; outside it the host works, as
+    the login user.
+
+    In a list of commands it is raised at the next one, and the results of the
+    earlier ones are then only in the log.
+    """
+
+
 class HostDirectoryError(OttoError, ValueError):
     """A host directory the lab or an entry declared cannot be used as given.
 

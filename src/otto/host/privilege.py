@@ -850,7 +850,7 @@ class PosixPrivilege(UserlandHost):
         chain via :func:`~otto.host.login_proxy.perform_switch`) and then
         records the new user so ``current_user`` reflects it. Mutates
         session state — affects subsequent ``run`` calls until the user
-        exits back.
+        exits back, or the session ends: the next one is the login's.
 
         See Also:
             :meth:`as_user` — the scoped form; prefer it unless the switch
@@ -875,6 +875,7 @@ class PosixPrivilege(UserlandHost):
         no other caller's line lands between the switch's lines.
         """
         async with self._default_line_turn():  # ty: ignore[missing-attribute]
+            self._ambient_user()  # refuses for an as_user() block whose session has ended
             mgr = self._live_session_mgr()  # ty: ignore[missing-attribute]
             return await switch_and_stamp(
                 io=_HostProxyIO(self),
@@ -907,6 +908,9 @@ class PosixPrivilege(UserlandHost):
         The scoped form of :meth:`switch_user` — same engine
         (:func:`~otto.host.login_proxy.perform_switch`), plus undo.
 
+        When the session ends inside the block, otto does not switch a new one: every further
+        call of the block raises :class:`~otto.host.errors.SwitchedSessionEndedError`.
+
         Raises:
             ~otto.result.CommandNotRunError: this is a dry run — see
                 :func:`~otto.host.host.refuse_declined_elevation`. It fires on
@@ -933,11 +937,12 @@ class PosixPrivilege(UserlandHost):
         # drags it onto every CLI --help path (import-budget guard).
         from ..lifecycle import undone_after
 
-        async with undone_after(
-            lambda: self._undo_switch(applied, prev, switched),
-            what=f"{getattr(self, 'name', '')}: as_user undo to {prev or 'login user'!r}",
-        ):
-            yield self
+        with self._user_blocks.entered(user or ROOT_LOGIN, switched):  # ty: ignore[missing-attribute]
+            async with undone_after(
+                lambda: self._undo_switch(applied, prev, switched),
+                what=f"{getattr(self, 'name', '')}: as_user undo to {prev or 'login user'!r}",
+            ):
+                yield self
 
     async def _undo_switch(
         self, applied: "list[Cred]", prev: str, switched: "ShellSession | None"

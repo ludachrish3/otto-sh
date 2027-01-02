@@ -622,7 +622,9 @@ A refused switch leaves `su` waiting at that prompt, so otto stops it before
 the error is raised, as it stops a command that timed out: Ctrl+C, then the
 recovery probe, until the shell answers it. The session is kept only if the
 shell then names the user it was before. Otherwise it is ended, and the next
-command opens a new one. Nothing is undone first: after a refusal in the
+command opens a new one. Inside an `as_user()` block whose session ended, for this
+or any other reason, the next command is refused instead: the new session would be
+the login's. Nothing is undone first: after a refusal in the
 middle of a `via` chain the shell belongs to an account in between, and otto
 types no password and no custom undo into it. On a console, ending the session
 logs out one shell only. Unless that was the login's own, whatever ended the

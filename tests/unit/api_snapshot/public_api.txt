@@ -3588,6 +3588,10 @@ member	otto.host:SuppressCommandOutput.__eq__	method	sync	PK:other:-
 member	otto.host:SuppressCommandOutput.__exit__	method	sync	PK:exc_type:- PK:exc:- PK:tb:-
 member	otto.host:SuppressCommandOutput.host	field
 abstract	otto.host:SuppressCommandOutput	@final @manifest:subclass=false
+name	otto.host:SwitchedSessionEndedError	class
+mro	otto.host:SwitchedSessionEndedError	{otto.errors:OttoError} @builtin:builtins.RuntimeError @builtin:builtins.Exception @builtin:builtins.BaseException
+call	otto.host:SwitchedSessionEndedError	sync	@builtin:builtins.RuntimeError
+abstract	otto.host:SwitchedSessionEndedError	-
 name	otto.host:TelnetSession	class
 mro	otto.host:TelnetSession	{otto.host:ShellSession}
 call	otto.host:TelnetSession	sync	@manifest:construct=false

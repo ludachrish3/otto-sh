@@ -13,8 +13,6 @@ import pytest
 from pydantic import SecretStr
 
 from otto.host.element import Element
-from otto.host.elevated_transfer import transfer_elevation
-from otto.host.errors import StagingRefusedError
 from otto.host.login_proxy import LOGIN_PROXIES, LoginProxyError, register_login_proxy
 from otto.host.options import ConsoleOptions
 from otto.host.session import _INTERRUPT as INTERRUPT
@@ -311,25 +309,16 @@ async def test_a_cancel_during_the_identity_proof_ends_the_session_and_goes_on()
     assert not session.alive
 
 
-@pytest.mark.parametrize("switch", ["as_user", "switch_user"])
 @pytest.mark.asyncio
-async def test_a_console_exec_switches_again_once_the_switched_session_is_dead(switch: str) -> None:
+async def test_a_console_exec_switches_again_once_the_switched_session_is_dead() -> None:
     """The new session is the login's: ``exec(user="alice")`` must not run as the login there."""
     host = _host("console", [Cred(login="admin", password="a"), Cred(login="alice", password="w")])
     session = attach(host, ElevationSession(ElevationShell(accounts={"alice": "w"})))
     attach_next(host, ElevationSession(ElevationShell(accounts={"alice": "w"})))
-
-    async def asked_after_the_session_died() -> str:
-        assert (await host.exec("id -un", user="alice")).output == "alice"
-        session._alive = False  # as a stop that failed leaves it
-        return (await host.exec("id -un", user="alice")).output
-
-    if switch == "as_user":
-        async with host.as_user(user="alice"):
-            assert await asked_after_the_session_died() == "alice"
-    else:
-        await host.switch_user(user="alice")
-        assert await asked_after_the_session_died() == "alice"
+    await host.switch_user(user="alice")
+    assert (await host.exec("id -un", user="alice")).output == "alice"
+    session._alive = False  # as a stop that failed leaves it
+    assert (await host.exec("id -un", user="alice")).output == "alice"
     assert host.current_user == "admin"
 
 
@@ -359,15 +348,3 @@ async def test_sudo_after_a_refused_switch_gets_the_login_s_password() -> None:
         await host.switch_user(user="root")
     assert (await host.run("whoami", sudo=True, timeout=5)).only.is_ok
     assert (fresh.writes_of("a"), fresh.writes_of("w")) == (1, 0)
-
-
-@pytest.mark.asyncio
-async def test_an_elevated_transfer_inside_as_user_is_refused_once_its_session_is_dead() -> None:
-    """``exec`` still runs as alice there, and the bytes would move as admin."""
-    host = _host(creds=[Cred(login="admin", password="a"), Cred(login="alice", password="w")])
-    session = attach(host, ElevationSession(ElevationShell(accounts={"alice": "w"})))
-    host._live_session_mgr()._baseline_user = "admin"  # what opening the session records
-    async with host.as_user(user="alice"):
-        session._alive = False
-        with pytest.raises(StagingRefusedError, match="'alice'"):
-            await transfer_elevation(host)

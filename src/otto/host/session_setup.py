@@ -185,6 +185,7 @@ async def apply_session_setup(
     A ``ConsoleError`` the hook itself raises is wrapped like any other hook
     failure, its message kept in the ``SessionSetupError``'s.
     """
+    from ..lifecycle import marked_as
     from .errors import ConsoleError, RawLandingError
     from .host import _HOLDS
     from .session import _ESTABLISHING
@@ -194,9 +195,10 @@ async def apply_session_setup(
     # call back into it (or into any host opening above it) is refused by
     # name (BaseHost._refuse_establishing). The line's turn is lent to it: what
     # the hook runs is inside the turn its caller holds, and a task it leaves
-    # behind waits for the turn like any other caller.
+    # behind waits for the turn like any other caller. What the hook runs is the
+    # user's, also where the session opens for an undo of otto's.
     try:
-        with _HOLDS.lent(), _ESTABLISHING.claimed(ctx.host_id):
+        with _HOLDS.lent(), _ESTABLISHING.claimed(ctx.host_id), marked_as(None):
             await fn(handle, ctx)
     except (RawLandingError, SessionSetupError):
         raise
