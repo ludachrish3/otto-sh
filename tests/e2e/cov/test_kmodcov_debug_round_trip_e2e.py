@@ -26,9 +26,8 @@ from tests.e2e.cov._kmodcov_cells import (
     IN_PLACE_TREES,
     KernelLogWatch,
     build_cell,
-    cell,
     compiler_version,
-    round_trip_cells,
+    round_trips_from_env,
     staged_order,
     trees_kept_as_found,
 )
@@ -60,7 +59,7 @@ pytestmark = [
     pytest.mark.xdist_group("kmodcov_guests"),
 ]
 
-ROUND_TRIPS = staged_order([cell(spec) for spec in round_trip_cells()])
+ROUND_TRIPS = staged_order(round_trips_from_env())
 
 
 def _column(c) -> str:

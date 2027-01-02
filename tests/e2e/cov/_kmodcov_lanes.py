@@ -9,16 +9,28 @@ The declared variables ``OTTO_KMODCOV_LANE_GUESTS``, ``OTTO_KMODCOV_SCENARIOS`` 
 modules are built with and how often a guest is booted. A value that
 names nothing the lane knows, or a choice that leaves no test, is an error at
 collection, never a run that passes with nothing in it.
+
+A GitHub job chooses none of this by hand: ``OTTO_KMODCOV_JOB`` names it, and every function
+below asks the one plan what the job decides (``tests/_fixtures/kmodcov_nightly_plan.py``).
 """
 
 from dataclasses import dataclass
 from typing import Literal
 
 from tests._ambient_env import ambient
-from tests._fixtures.kmodcov_routes import ROUTES, SCENARIOS, chaos_guests, stability_guests
+from tests._fixtures.kmodcov_nightly_plan import asked_job, guests_asked, switch
+from tests._fixtures.kmodcov_routes import (
+    DEFAULT_COMPILER,
+    MEMORY_BOOTS,
+    PLANTED_LEAKS,
+    ROUTES,
+    SCENARIOS,
+    MemoryBoot,
+    chaos_guests,
+    planted_leak_guests,
+    stability_guests,
+)
 from tests.e2e.cov._kmodcov_memory import MIN_ROUNDS
-
-DEFAULT_COMPILER = "gcc"
 
 DEFAULT_BOOTS = 2
 """How often the stability lane boots each guest in one run that names no number."""
@@ -74,36 +86,6 @@ Every load adds to the lock prover's tables, and it turns itself off when one is
 The 64-bit 2.6.16 kernel keeps 9 finished threads of its own a round, with or without the
 library, and starts no process after about 450 rounds. The 32-bit one frees them and ran 600
 (measured 2027-01-01)."""
-
-
-@dataclass(frozen=True)
-class MemoryBoot:
-    """The boot a guest's memory is judged in, where its ordinary boots are too short for that.
-
-    Its lock prover is off from before the first round, in the control boot too, so the
-    guest's ceiling does not hold for it.
-    """
-
-    rounds: int
-    timeout_s: int
-    """As :data:`TIMEOUTS_S`. Under emulation 150 rounds of 3.13's debug guest took 380 s
-    (measured 2026-12-31), and the first test also builds and runs the control boot."""
-
-
-MEMORY_BOOTS = {"kg313-64": MemoryBoot(rounds=700, timeout_s=7200)}
-"""The guests whose ordinary boots have no memory verdict.
-
-3.13's debug guest stops at 150 rounds, and there half-empty pages of the leak detector's own
-records weigh too much: 4 of 22 boots with gcc were over the limit, and far longer boots showed no
-steady leak. The lock prover does not last that long (:data:`CEILINGS`). With it off, 16 boots ran
-700 rounds and logged no fault; of 16 that ran 1,000, 8 filled another of its tables (measured
-2027-01-01)."""
-
-PLANTED_LEAKS = {"kg617-64-plain": 512, "kg54-64-plain": 4096}
-"""The guests the memory check is proved on, and the bytes each round loses there on purpose.
-
-Over the guest's own rounds that is more than its limit even in a boot that loses 256 KiB less
-than its control, which is the most that was measured (2027-01-01)."""
 
 
 def load_budget(guest: str) -> "int | None":
@@ -225,6 +207,9 @@ class ChaosCase:
         return _name(self.guest, self.compiler, self.scenario)
 
 
+LANE_GUESTS = "OTTO_KMODCOV_LANE_GUESTS"
+
+
 def selected(names: "list[str]", variable: str) -> "list[str]":
     """Return the *names* that *variable* chooses, in the order of *names*; all when it is empty."""
     asked = [n.strip() for n in ambient(variable, "").split(",") if n.strip()]
@@ -244,25 +229,38 @@ def _number_asked(variable: str, what: str) -> "int | None":
     return int(text)
 
 
+def _guests_chosen(lane: str) -> "list[str]":
+    """Return the guests *lane* (``stability`` or ``chaos``) runs on: the job's or those chosen."""
+    guests = guests_asked(lane)
+    return selected(stability_guests(), LANE_GUESTS) if guests is None else list(guests)
+
+
 def compiler_asked() -> str:
     """Return the compiler the modules are built with, by its name in ``ROUTES``."""
+    job = asked_job()
+    if job is not None:
+        return job.compiler
     asked = ambient("OTTO_KMODCOV_COMPILER", "").strip() or DEFAULT_COMPILER
     if asked not in ROUTES:
         raise ValueError(f"OTTO_KMODCOV_COMPILER is {asked!r}; known are {', '.join(ROUTES)}")
     return asked
 
 
+def boots_of(guest: str) -> int:
+    """Return how often the stability lane boots *guest*."""
+    job = asked_job()
+    return boots_asked() if job is None else job.boots_of(guest)
+
+
 def boots_asked() -> int:
-    """Return how often the stability lane boots each guest."""
+    """Return how often a run by hand boots each guest."""
     return _number_asked("OTTO_KMODCOV_BOOTS", "boots") or DEFAULT_BOOTS
 
 
 def memory_boot_asked() -> bool:
     """Return whether the guests of :data:`MEMORY_BOOTS` are booted once more, for their memory."""
-    asked = ambient("OTTO_KMODCOV_MEMORY_BOOT", "").strip()
-    if asked not in ("", "0", "1"):
-        raise ValueError(f"OTTO_KMODCOV_MEMORY_BOOT is {asked!r}, neither 1 nor 0")
-    return asked == "1"
+    job = asked_job()
+    return switch("OTTO_KMODCOV_MEMORY_BOOT") if job is None else job.memory_boot
 
 
 def rounds_asked() -> "int | None":
@@ -311,15 +309,20 @@ def round_budget_s(guest: str) -> float:
 
 
 def timeout_s(guest: str, workload: Workload = "ordinary") -> int:
-    """How long one lane test on *guest* may take, its build and boots included."""
+    """How long one lane test on *guest* may take, its build and boots included.
+
+    A job's own limit is the smaller one: the guests' are for emulation.
+    """
     memory = _memory_boot(guest, workload)
-    return TIMEOUTS_S.get(guest, DEFAULT_TIMEOUT_S) if memory is None else memory.timeout_s
+    own = TIMEOUTS_S.get(guest, DEFAULT_TIMEOUT_S) if memory is None else memory.timeout_s
+    job = asked_job()
+    return own if job is None else min(own, job.test_limit_s)
 
 
 def stability_cases() -> "list[StabilityCase]":
     """Return the stability lane's cases: every chosen guest, each boot of it back to back."""
-    guests = selected(stability_guests(), "OTTO_KMODCOV_LANE_GUESTS")
-    compiler, boots, leak = compiler_asked(), boots_asked(), leak_asked()
+    guests = _guests_chosen("stability")
+    compiler, leak = compiler_asked(), leak_asked()
     workload: Workload = "ordinary" if leak is None else "leaking"
     if memory_boot_asked() and rounds_asked() is not None:
         raise ValueError(
@@ -336,7 +339,7 @@ def stability_cases() -> "list[StabilityCase]":
     for g in guests:
         cases += [
             StabilityCase(g, boot, rounds_for(g, workload), compiler, workload, leak or 0)
-            for boot in range(1, boots + 1)
+            for boot in range(1, boots_of(g) + 1)
         ]
         if g in for_memory:
             cases.append(StabilityCase(g, 1, rounds_for(g, "memory"), compiler, "memory"))
@@ -349,19 +352,19 @@ def stability_cases() -> "list[StabilityCase]":
 
 
 def planted_leak_cases() -> "list[StabilityCase]":
-    """Return the boots that prove the memory check: each chosen guest of :data:`PLANTED_LEAKS`.
+    """Return the boots that prove the memory check, on the chosen guests it is proved on.
 
-    The leaks are sized for the guests' own rounds, and the check does not depend on the
-    compiler, so a run with another number or another compiler has none. Neither has one that
-    loses memory on purpose everywhere.
+    The leaks are sized for the guests' own rounds, so a run with another number has none.
+    Neither has one that loses memory on purpose everywhere.
     """
-    guests = selected(stability_guests(), "OTTO_KMODCOV_LANE_GUESTS")
-    if compiler_asked() != DEFAULT_COMPILER or rounds_asked() or leak_asked():
+    guests = _guests_chosen("stability")
+    proved_on = planted_leak_guests(compiler_asked())
+    if rounds_asked() or leak_asked():
         return []
     return [
         StabilityCase(g, 1, rounds_for(g, "leaking"), DEFAULT_COMPILER, "leaking", PLANTED_LEAKS[g])
         for g in guests
-        if g in PLANTED_LEAKS
+        if g in proved_on
     ]
 
 
@@ -373,10 +376,10 @@ def chaos_cases() -> "list[ChaosCase]":
     """
     scenarios = selected(list(SCENARIOS), "OTTO_KMODCOV_SCENARIOS")
     runs_on = {s: chaos_guests(s) for s in scenarios}
-    guests = selected(stability_guests(), "OTTO_KMODCOV_LANE_GUESTS")
+    guests = _guests_chosen("chaos")
     compiler = compiler_asked()
     cases = [ChaosCase(g, s, compiler) for g in guests for s in scenarios if g in runs_on[s]]
-    if ambient("OTTO_KMODCOV_LANE_GUESTS", "").strip():
+    if ambient(LANE_GUESTS, "").strip():
         idle = [g for g in guests if not any(c.guest == g for c in cases)]
         if idle:
             raise ValueError(

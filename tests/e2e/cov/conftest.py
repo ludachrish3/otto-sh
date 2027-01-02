@@ -15,6 +15,7 @@ rather than swallow.
 
 import pytest
 
+from tests._fixtures.kmodcov_nightly_plan import asked_job
 from tests.e2e.cov._kmodcov_cells import (
     CellBuildCache,
     TreeStager,
@@ -68,6 +69,23 @@ def pytest_collection_modifyitems(items):
         ]
     )
     items[:] = [items[i] for i in order]
+
+
+def pytest_collection_finish(session):
+    """Refuse a run that a GitHub job started with other modules than one of its legs has.
+
+    A command that names too few of them would end green with tests missing. Asked after every
+    selection, so a marker expression that leaves a module no test is seen too. A module that
+    failed to collect fails the run by itself, with its own reason.
+    """
+    if session.testsfailed:
+        return
+    try:
+        job = asked_job()
+        if job is not None:
+            job.leg_of(item.nodeid.partition("::")[0] for item in session.items)
+    except ValueError as exc:
+        raise pytest.UsageError(str(exc)) from exc
 
 
 @pytest.fixture(scope="session")

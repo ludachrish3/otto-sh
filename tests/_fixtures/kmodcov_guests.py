@@ -264,6 +264,27 @@ def published_guests() -> "tuple[str, ...]":
     return tuple(g for g in guest_ids(load_guest_recipe()) if f"{g}.bzImage" in assets)
 
 
+def guests_of_kernel(kernel: str = "") -> "tuple[str, ...]":
+    """Return the published guests of one kernel of the build recipe, or every one when empty.
+
+    A kernel is named by its entry in the recipe's ``kernels`` (``kg313-64``); its guests are that
+    base guest and the entry's variants.
+
+    Raises:
+        KeyError: The recipe has no such kernel, or none of its guests is published.
+    """
+    if not kernel:
+        return published_guests()
+    kernels = load_guest_recipe()["kernels"]
+    if kernel not in kernels:
+        raise KeyError(f"{kernel} is not a kernel; the kernels are {', '.join(kernels)}")
+    mine = guest_ids({"kernels": {kernel: kernels[kernel]}})
+    found = tuple(gid for gid in published_guests() if gid in mine)
+    if not found:
+        raise KeyError(f"{kernel} has no published guest")
+    return found
+
+
 def rebuild_list() -> "dict[str, str]":
     """Return the published guests asked to be rebuilt, each with the release it is pinned to."""
     return dict(_load_pins().get("rebuild", {}))

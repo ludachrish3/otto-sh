@@ -169,6 +169,20 @@ AMBIENT_OPT_INS: "dict[str, str]" = {
         "comma-separated guest ids (tests/e2e/cov/_kmodcov_guests.py, read at "
         "collection). Stripped, every published guest is booted, one at a time"
     ),
+    "OTTO_KMODCOV_JOB": (
+        "the one GitHub job a run of the kmodcov guest tests is, <kernel>/<part>, where the part "
+        "is ordinary or a compiler of tests/_fixtures/kmodcov_routes.py ROUTES "
+        "(tests/_fixtures/kmodcov_nightly_plan.py asked_job, read at collection by every module "
+        "that runs on these guests; an unknown name is refused, and so is a job beside a variable "
+        "that chooses tests by hand, CHOSEN_BY_HAND); set by the job's own command. Stripped or "
+        "empty, a job would run every kernel's tests"
+    ),
+    "OTTO_KMODCOV_WEEKLY": (
+        "=1 makes the job of OTTO_KMODCOV_JOB the weekly one: two stability boots on a debug "
+        "guest, and the long boot that judges a guest's memory "
+        "(tests/_fixtures/kmodcov_nightly_plan.py asked_job; refused without a job); set by the "
+        "job's own command. Stripped, empty or 0, the nightly one"
+    ),
     "OTTO_KMODCOV_LANE_GUESTS": (
         "which guests the kmodcov stability and chaos lanes run on, comma-separated "
         "guest ids (tests/e2e/cov/_kmodcov_lanes.py, read at collection); set by "

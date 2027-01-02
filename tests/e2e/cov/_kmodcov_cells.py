@@ -9,7 +9,8 @@ kernel-gcov twin is no cell: it runs only the coverage-method comparison.
 (``kg2625-64-plain/gcc``); unset, the conformance suite measures the plain
 images' cells (:func:`default_cells`, :func:`~tests._fixtures.kmodcov_routes.clang_cells`),
 and each debug base keeps one round trip with its era gcc
-(:func:`round_trip_cells`). The matrix column a cell measures is
+(:func:`round_trip_cells`). In a GitHub job (``tests/_fixtures/kmodcov_nightly_plan.py``) all of
+these are the job's kernel's alone. The matrix column a cell measures is
 ``<guest>-gcc`` or ``<guest>-clang`` (``tests/_fixtures/kmodcov_matrix.py``).
 
 A gcc cell builds project5's kernel-module half IN PLACE (the library into
@@ -82,6 +83,7 @@ from tests._fixtures.kmodcov_kernel_log import (
     without_kernel_prefix,
 )
 from tests._fixtures.kmodcov_matrix import CLEARANCE, base_guest
+from tests._fixtures.kmodcov_nightly_plan import guests_asked
 from tests._fixtures.kmodcov_routes import (
     ROUTES,
     buildable_guests,
@@ -233,6 +235,13 @@ def _names(variable: str) -> "list[str]":
     return [n.strip() for n in ambient(variable, "").split(",") if n.strip()]
 
 
+def round_trips_from_env() -> "list[Cell]":
+    """The round-trip cells of this run: those of the job's debug guest, or every one."""
+    guests = guests_asked("round-trip")
+    found = [cell(spec) for spec in round_trip_cells()]
+    return found if guests is None else [c for c in found if c.guest in guests]
+
+
 def cells_from_env() -> "list[Cell]":
     """``OTTO_KMODCOV_GUEST_CELLS`` as cells, in the order given.
 
@@ -241,17 +250,23 @@ def cells_from_env() -> "list[Cell]":
 
     Unset or empty, every plain image's gcc cell and the clang cells whose tree
     the route serves (``clang_cells``): an unsupported clang route is left out,
-    neither failed nor skipped.
+    neither failed nor skipped. In a GitHub job, those cells of the job's plain guest.
     """
-    return [cell(n) for n in _names("OTTO_KMODCOV_GUEST_CELLS") or default_cells() + clang_cells()]
+    guests = guests_asked("conformance")
+    found = [cell(n) for n in _names("OTTO_KMODCOV_GUEST_CELLS") or default_cells() + clang_cells()]
+    return found if guests is None else [c for c in found if c.guest in guests]
 
 
 def method_guests_from_env() -> "list[str]":
     """``OTTO_KMODCOV_METHOD_GUESTS`` in the order given; unset or empty, every method guest.
 
     A name that is not a published kernel-gcov twin, a base guest's id included,
-    is a ValueError naming the twins there are.
+    is a ValueError naming the twins there are. In a GitHub job, its kernel's twin; a kernel
+    that has none is an error there, since unset means every twin.
     """
+    guests = guests_asked("methods")
+    if guests is not None:
+        return list(guests)
     allowed = method_guests()
     names = _names("OTTO_KMODCOV_METHOD_GUESTS")
     unknown = [n for n in names if n not in allowed]

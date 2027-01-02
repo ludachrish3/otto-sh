@@ -17,7 +17,10 @@ Every published guest is in exactly one of the last three.
 
 The nightly lanes choose from the same guests: :func:`stability_guests` and, per
 scenario of :data:`SCENARIOS`, :func:`chaos_guests`. How a guest's allocations are
-made to fail is :data:`INJECTION_METHODS`.
+made to fail is :data:`INJECTION_METHODS`. Which guest's memory has a boot of its own is
+:data:`MEMORY_BOOTS`, and on which the memory check itself is proved :data:`PLANTED_LEAKS`.
+What one job of a night runs of all this is ``kmodcov_nightly_plan.py``'s to say. That file and
+this one need the standard library alone.
 
 Whether the clang route serves a guest's tree is recorded once, in
 ``kmodcov_route_support.json``; every buildable guest's tree must be there
@@ -48,6 +51,9 @@ ROUTES = {
     "gcc": RouteDef(suffix="gcc", route="kbuild"),
     "clang21": RouteDef(suffix="clang", route="nokbuild", version="21.1.8"),
 }
+
+DEFAULT_COMPILER = "gcc"
+"""The compiler of a stability or chaos run that names none."""
 
 
 def _variant(gid: str, recipe: dict) -> "str | None":
@@ -150,6 +156,43 @@ FAULT_INJECTION_GUESTS = tuple(INJECTION_METHODS)
 def stability_guests() -> "list[str]":
     """Return the guests of the stability lane: every published image but the kernel-gcov twins."""
     return buildable_guests()
+
+
+@dataclass(frozen=True)
+class MemoryBoot:
+    """The boot a guest's memory is judged in, where its ordinary boots are too short for that.
+
+    Its lock prover is off from before the first round, in the control boot too, so the most
+    rounds the guest's other boots may run do not hold for it.
+    """
+
+    rounds: int
+    timeout_s: int
+    """The bound on its test. Under emulation 150 rounds of 3.13's debug guest took 380 s
+    (measured 2026-12-31), and the first test also builds and runs the control boot."""
+
+
+MEMORY_BOOTS = {"kg313-64": MemoryBoot(rounds=700, timeout_s=7200)}
+"""The guests whose ordinary boots have no memory verdict.
+
+3.13's debug guest stops at 150 rounds, and there half-empty pages of the leak detector's own
+records weigh too much: 4 of 22 boots with gcc were over the limit, and far longer boots showed no
+steady leak. The lock prover does not last that long. With it off, 16 boots ran 700 rounds and
+logged no fault; of 16 that ran 1,000, 8 filled another of its tables (measured 2027-01-01)."""
+
+PLANTED_LEAKS = {"kg617-64-plain": 512, "kg54-64-plain": 4096}
+"""The guests the memory check is proved on, and the bytes each round loses there on purpose.
+
+Over the guest's own rounds that is more than its limit even in a boot that loses 256 KiB less
+than its control, which is the most that was measured (2027-01-01)."""
+
+
+def planted_leak_guests(compiler: str) -> "list[str]":
+    """Return the guests of :data:`PLANTED_LEAKS` that a run with *compiler* proves the check on.
+
+    The check does not depend on the compiler, so one of them proves it.
+    """
+    return list(PLANTED_LEAKS) if compiler == DEFAULT_COMPILER else []
 
 
 def chaos_guests(scenario: str) -> "list[str]":

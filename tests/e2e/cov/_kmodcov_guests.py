@@ -33,6 +33,7 @@ from scripts.bed.common import BedError
 from tests._ambient_env import ambient
 from tests._fixtures import module_hosts
 from tests._fixtures.kmodcov_guests import GUEST_HOME, GUESTS, pinned_sha256, release_of, tree_id
+from tests._fixtures.kmodcov_nightly_plan import guests_asked
 from tests._fixtures.labdata import element_for, host_data
 from tests._fixtures.paths import CHECKOUT_ROOT
 from tests._fixtures.run_state import preserved_run_state
@@ -135,7 +136,13 @@ class GuestSession:
 
 
 def selected_guests() -> "list[str]":
-    """``OTTO_KMODCOV_GUESTS`` as a list of guest ids; unset or empty, every published guest."""
+    """``OTTO_KMODCOV_GUESTS`` as a list of guest ids; unset or empty, every published guest.
+
+    In a GitHub job (``tests/_fixtures/kmodcov_nightly_plan.py``), the guests of its kernel.
+    """
+    guests = guests_asked("access")
+    if guests is not None:
+        return list(guests)
     names = [n.strip() for n in ambient("OTTO_KMODCOV_GUESTS", "").split(",") if n.strip()]
     unknown = [n for n in names if n not in GUESTS]
     if unknown:
