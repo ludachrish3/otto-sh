@@ -1022,6 +1022,8 @@ _BOUNDED = (
     "bounded() { "
     'if [ -n "${OTTO_SCAN_END:-}" ]; then '
     'left=$(( $OTTO_SCAN_END - $(date +%s) )); [ "$left" -gt 0 ] || return 124; '
+    # A container's own `timeout`, run through docker with no terminal.
+    # ast-grep-ignore: no-hand-typed-time-cap
     'timeout -s KILL "$left" "$@"; '
     'else "$@"; fi; }\n'
 )
@@ -1055,6 +1057,8 @@ def _scan_script(root: str = "", limit: int = 0) -> str:
     skipped = "|".join(f"{r}/{name}" for name in _SKIPPED_TOP_DIRS)
     return (
         "unset OTTO_SCAN_END; "
+        # A container's own `timeout`, run through docker with no terminal.
+        # ast-grep-ignore: no-hand-typed-time-cap
         'if timeout 5 sh -c : 2>/dev/null && now=$(date +%s 2>/dev/null) && [ -n "$now" ]; '
         f"then OTTO_SCAN_END=$(( now + {limit} )); export OTTO_SCAN_END; fi\n"
         + _BOUNDED
