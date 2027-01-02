@@ -517,9 +517,9 @@ async def test_the_orphan_probe_sees_a_listener_of_each_implementation(nc_cell: 
 
     It relies on these private seams of the netcat backend, each the
     product's own decision read rather than restated here: ``prepare()``,
-    which resolves the host's userland; ``_nc_listener_prefix``, the lifetime
-    cap the product puts on every listener it spawns (the planted listener
-    carries it, so a kill that misses it still leaves it finite);
+    which resolves the host's userland; ``_listener_command``, which spells
+    every listener the product spawns, its lifetime cap included (so a kill
+    that misses the planted one still leaves it finite);
     ``_control_run``, through which the product's listener check counts the
     planted listener; ``_find_free_port`` and ``_release_port``, which choose
     and give back the port; and ``nc_module._NC_LISTENER_READY_TIMEOUT``,
@@ -539,20 +539,21 @@ async def test_the_orphan_probe_sees_a_listener_of_each_implementation(nc_cell: 
         backend = transfer_backend_of(
             host, bed_cell.cell, refusal_tail="it cannot be asked for a free port"
         )
-        # Resolves the userland, which the lifetime-cap prefix is read from.
+        # Resolves the userland, which the lifetime cap is spelled for.
         await backend.prepare()
-        cap = backend._nc_listener_prefix
-        assert cap, f"{label}: no lifetime cap for a planted listener on this host"
         port = await backend._find_free_port()
         pid = ""
         try:
+            bare = f"{exec_name} -l -p {port}"
+            listener = backend._listener_command(port, "< /dev/null > /dev/null 2>&1")
+            assert not listener.startswith(bare), f"{label}: the host's listener has no cap"
             before = _lines_for_port(await netcat_listeners(host, label), port)
             assert before == [], f"{label}: a listener on port {port} before planting: {before}"
             # The form measured on every netcat bed host, BusyBox telnet
             # sessions included: the pid is the last non-empty line. The
             # listener carries the product's own lifetime cap, so a kill
             # that misses it still leaves it finite.
-            plant = f"sh -c '{cap}{exec_name} -l -p {port} < /dev/null > /dev/null 2>&1 & echo $!'"
+            plant = f"sh -c '{listener} & echo $!'"
             planted = clean_labelled(await exec_own(host, plant), label, plant)
             lines = [line for line in planted.output.splitlines() if line]
             pid = lines[-1] if lines else ""
@@ -568,15 +569,19 @@ async def test_the_orphan_probe_sees_a_listener_of_each_implementation(nc_cell: 
             # `timeout` (GNU forks the program and stays; newer BusyBox
             # execs it in place and leaves a watchdog), so no arrangement
             # is assumed: one line is the netcat's exact argv, at most one
-            # is the capped command's, `$!` is among them, nothing else.
-            bare = f"{exec_name} -l -p {port}"
-            capped = " ".join(f"{cap}{bare}".split())
+            # is the capped command's, with or without the `--foreground` the
+            # host's own answer adds, `$!` is among them, nothing else.
+            cap = listener[: listener.index(bare)]
+            capped = {
+                " ".join(f"{re.sub(r'[$][(].*[)]', option, cap)}{bare}".split())
+                for option in ("", "--foreground")
+            }
             argvs = [line.split(" ", 1)[1] if " " in line else "" for line in seen]
             pids = [line.split(" ", 1)[0] for line in seen]
             arrangement = f"{label}: the probe printed {seen!r} for port {port} (pid {pid})"
             assert argvs.count(bare) == 1, arrangement
-            assert argvs.count(capped) <= 1, arrangement
-            assert set(argvs) <= {bare, capped}, arrangement
+            assert sum(argv in capped for argv in argvs) <= 1, arrangement
+            assert set(argvs) <= {bare, *capped}, arrangement
             assert pid in pids, arrangement
         finally:
             left = await _kill_port_listeners(host, port, pid if pid.isdigit() else "")

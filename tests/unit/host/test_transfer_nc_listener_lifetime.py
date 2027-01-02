@@ -17,6 +17,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 
 import otto.host.transfer.nc as transfer_mod
+from otto.host.userland import bounded_command
 from otto.result import CommandResult
 from otto.utils import Status
 from tests.unit.host._nc_listener_helpers import ReapRecorder, until, userland
@@ -96,7 +97,7 @@ def test_the_listener_command_is_spelled_in_one_place() -> None:
     coreutils = _make_ft(AsyncMock())
     coreutils._userland = userland("coreutils")
     assert coreutils._listener_command(_PORT, redirect) == (
-        "timeout 3600 nc -l -p 4000 < /dev/null > /dev/null 2> /dev/null"
+        bounded_command("nc -l -p 4000", 3600, timeout_style="coreutils") + f" {redirect}"
     )
     dash_t = _make_ft(AsyncMock())
     dash_t._userland = userland("dash-t")

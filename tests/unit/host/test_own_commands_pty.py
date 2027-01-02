@@ -8,6 +8,7 @@ alias and, in zsh, a global alias that rewrites a bare word.
 """
 
 import asyncio
+import contextlib
 import os
 import re
 import shlex
@@ -16,14 +17,18 @@ import socket
 from collections.abc import Awaitable, Callable
 from functools import partial
 from pathlib import Path
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
 from otto.host import daemon
 from otto.host.command_frame import BashFrame, ExecInput, ExecRestore
+from otto.host.connections import ConnectionManager
+from otto.host.options import NcOptions
 from otto.host.session import render_payload
 from otto.host.survey.dial import _bounded as _dial_bounded
 from otto.host.survey.dial import hop_dial_script
+from otto.host.transfer.nc import NcFileTransfer
 from otto.host.userland import bounded_command
 from otto.result import CommandResult
 from otto.utils import wait_for, wait_for_async
@@ -429,3 +434,59 @@ async def test_a_launch_stopped_while_systemd_run_hangs_starts_nothing(
         launch = daemon.launch_command("otto-test:v1:it", ["sleep", "300"])
         await _end_it(s, launch, shape, how, hangs)
     assert not fell.exists()
+
+
+def _listens(shell: int, port: int) -> bool:
+    """Whether a process of the session the *shell* leads listens on *port*.
+
+    Read without connecting to it: the listening socket of the kernel's table
+    is one that the process has open.
+    """
+    rows = [
+        row.split()
+        for table in ("/proc/net/tcp", "/proc/net/tcp6")  # BusyBox's netcat listens on IPv6
+        if Path(table).exists()
+        for row in Path(table).read_text().splitlines()[1:]
+    ]
+    listening = {
+        f"socket:[{row[9]}]" for row in rows if row[1].endswith(f":{port:04X}") and row[3] == "0A"
+    }
+    for pid in _left(shell):
+        with contextlib.suppress(OSError):  # the process, or a file of it, went meanwhile
+            if any(str(fd.readlink()) in listening for fd in Path(f"/proc/{pid}/fd").iterdir()):
+                return True
+    return False
+
+
+@pytest.mark.asyncio
+@pytest.mark.skipif(shutil.which("nc") is None, reason="netcat is not installed")
+@pytest.mark.parametrize("how", _ENDS)
+@pytest.mark.parametrize("name", PTY_SHELLS)
+async def test_a_netcat_listener_ends_with_its_terminal(name, how, tmp_path: Path):
+    """The listener of a put, as the backend spells it on a host with GNU ``timeout``."""
+    backend = NcFileTransfer(
+        connections=MagicMock(spec=ConnectionManager),
+        name="box",
+        transfer="nc",
+        nc_options=NcOptions(),
+        get_local_ip=lambda: "127.0.0.1",
+        exec_cmd=AsyncMock(),
+        userland=userland("coreutils"),
+    )
+    # Bound here and never listening, the port goes to no other process; a netcat
+    # reuses an address, so it can still listen on it.
+    with socket.socket() as held:
+        held.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        held.bind(("127.0.0.1", 0))
+        port = held.getsockname()[1]
+        line = backend._listener_command(port, f"< /dev/null > {tmp_path / 'dst'} 2>/dev/null")
+        async with pty_session(name) as s:
+            assert s._pty is not None
+            shell = s._pty.proc.pid
+            up = partial(
+                wait_for_async,
+                lambda: _listens(shell, port),
+                5,
+                on_timeout=lambda: f"no netcat listens, of {_left(shell)}",
+            )
+            await _end_it(s, line, "exec", how, up)

@@ -31,8 +31,8 @@ from otto.host.host import DEFAULT_COMMAND_TIMEOUT, _ProbeAnswer
 from otto.host.login_proxy import Cred
 from otto.host.options import NcOptions, SftpOptions, SshOptions, UserlandOptions
 from otto.host.session import ShellSession
-from otto.host.transfer.nc import _NC_LISTENER_HARD_CAP_S, _TIMEOUT_STYLE_PREFIXES
-from otto.host.userland import Userland
+from otto.host.transfer.nc import _NC_LISTENER_HARD_CAP_S
+from otto.host.userland import Userland, bounded_command
 from otto.logger.mode import LogMode
 from otto.result import CommandResult, Result
 from otto.utils import Status
@@ -272,8 +272,8 @@ class TestUserland:
     ):
         """End to end: a declared answer selects the listener's hard-cap spelling.
 
-        Compared against the backend's own mapping rather than a copied
-        string: which spelling each style maps to is pinned in
+        Compared against the shared spelling rather than a copied string: that
+        the backend uses it is pinned in
         ``tests/unit/host/test_transfer_nc_listener_reap.py``, and what THIS
         test adds is that the host's declaration is what picks the row. Both
         styles, because one alone is passed by a backend that ignores the
@@ -285,7 +285,7 @@ class TestUserland:
         declaration on the way to the resolver would probe, and the probe
         would reach for a connection to an address that does not answer. The
         stub converts that into ``timeout_style`` resolving to ``absent`` and
-        an empty prefix — a red that names the property — instead of a test
+        no cap — a red that names the property — instead of a test
         that hangs until the suite's per-test alarm, which reads the same as a
         genuine deadlock in a summary line.
         """
@@ -305,9 +305,8 @@ class TestUserland:
         )
         monkeypatch.setattr(h, "exec", _refuses)
         await h._userland().resolve()
-        assert h._file_transfer._nc_listener_prefix == _TIMEOUT_STYLE_PREFIXES[style].format(
-            cap=_NC_LISTENER_HARD_CAP_S
-        )
+        capped = bounded_command("nc -l -p 9000", _NC_LISTENER_HARD_CAP_S, timeout_style=style)
+        assert h._file_transfer._listener_command(9000, "") == f"{capped} "
 
     @pytest.mark.asyncio
     async def test_the_userland_probes_this_host_and_not_something_else(self, monkeypatch):

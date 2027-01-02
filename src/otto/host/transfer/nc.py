@@ -174,28 +174,11 @@ a listener that never got the close.
 """
 
 # Hard lifetime cap for a remote `nc -l`, applied via `timeout` (see
-# `_listener_prefix_for`). One hour, not `listener_timeout`: this is the backstop
-# for otto dying with a listener up, so it only needs to beat "unnoticed for
-# days" — and capping an ESTABLISHED transfer would truncate large files.
+# `_capped_listener_command`). One hour, not `listener_timeout`: this is the
+# backstop for otto dying with a listener up, so it only needs to beat
+# "unnoticed for days" — and capping an ESTABLISHED transfer would truncate
+# large files.
 _NC_LISTENER_HARD_CAP_S = 3600
-
-# The cap's spelling per `timeout` calling convention, keyed by
-# `Userland.timeout_style`, with the cap's seconds left as `{cap}`. Measured
-# against real BusyBox binaries: `-t SECS PROG` works up to 1.28.1, bare
-# `SECS PROG` from 1.31.0, and the two are mutually exclusive on every build
-# tested.
-#
-# `absent` is deliberately NOT a key, and neither is any style this table has
-# not been taught: both degrade to no prefix at all, which is exactly the
-# behaviour from before the cap existed. Wrapping in a convention the remote
-# rejects would be worse than not wrapping — the applet fails to exec and takes
-# the listener with it. Which styles exist is fixed by the `Literal` on
-# `UserlandOptionsSpec.timeout_style`, and the coverage of this table against
-# that vocabulary is pinned in tests/unit/host/test_transfer_nc_listener_reap.py.
-_TIMEOUT_STYLE_PREFIXES: dict[str, str] = {
-    "coreutils": "timeout {cap} ",
-    "dash-t": "timeout -t {cap} ",
-}
 
 # How many per-file transfers may be in flight at once, derived from a channel
 # budget rather than picked. A default OpenSSH server allows `MaxSessions 10`
@@ -1002,7 +985,7 @@ class NcFileTransfer(UnixFileTransfer):
         userland: "Userland | None",
         spawn_cmd: "Callable[..., Coroutine[Any, Any, asyncio.Task[CommandResult]]] | None" = None,
     ) -> None:
-        """Build an nc backend. See :meth:`_listener_prefix_for` for *userland*.
+        """Build an nc backend. See :meth:`_capped_listener_command` for *userland*.
 
         *userland* is the host's shared capability resolver, and it is the only
         thing that decides which ``timeout`` calling convention the hard cap is
@@ -1144,127 +1127,27 @@ class NcFileTransfer(UnixFileTransfer):
     def _nc_listener_cmd(self) -> str | None:
         return self._nc_options.listener_cmd
 
-    @property
-    def _nc_listener_prefix(self) -> str:
-        """Return the hard-cap prefix at :data:`_NC_LISTENER_HARD_CAP_S`.
+    def _capped_listener_command(self, port: int, cap_s: int) -> str:
+        """Spell the listener on *port* with a remote lifetime cap of *cap_s* seconds.
 
-        See :meth:`_listener_prefix_for`.
+        For an otto that is killed while a listener is up on a session that
+        does not hang up. Every other listener is ended by
+        :meth:`_cancel_and_reap` or by its terminal's hang-up, and OpenBSD
+        netcat ignores ``-w`` for listeners.
+
+        The cap is :func:`~otto.host.userland.bounded_command`'s, spelled for
+        the userland's ``timeout_style``, so :meth:`prepare` resolves the
+        userland before anything is spawned; read before that, it raises. The
+        listener is the bare one where there is no cap: on a host without
+        ``timeout``, on one whose probe round could not be asked, and on a
+        backend built with no userland. No cap leaves at worst a stale
+        listener; a wrong one is a listener that never starts.
         """
-        return self._listener_prefix_for(_NC_LISTENER_HARD_CAP_S)
+        # Imported here: otto's start loads this module and not the userland's.
+        from ..userland import bounded_command
 
-    def _listener_prefix_for(self, cap_s: int) -> str:
-        """Shell prefix giving the remote listener a hard lifetime cap of *cap_s* seconds.
-
-        The reap on otto's error paths is the primary defence, and it handles
-        every case where otto is alive to run it. This covers the one case it
-        cannot: otto being killed outright, or the SSH channel dying, after the
-        listener is up. Nothing on the remote side would then end it — OpenBSD
-        netcat ignores ``-w`` for listeners — and the process holds its port
-        until someone finds it. On the lab bed that took three days and six
-        listeners before anyone did.
-
-        Deliberately NOT ``listener_timeout``. That is 30s by default, and a
-        cap on the *whole* listener lifetime at 30s would sever an established
-        transfer of any real size mid-stream, turning a slow copy into a
-        silently truncated file. This cap exists to convert "forever" into
-        "finite", so it only has to be shorter than "nobody notices for days" —
-        an hour does that while being far longer than any legitimate transfer
-        on a lab network.
-
-        Keyed on the CALLING CONVENTION, not the binary's name. That something
-        called ``timeout`` exists does not say which of two spellings it
-        speaks:
-
-        ``SECS PROG``
-            GNU coreutils and BusyBox from 1.31.0.
-        ``-t SECS PROG``
-            BusyBox up to 1.28.1, which reads a bare leading number as the
-            PROGRAM. Getting it wrong there builds ``timeout 3600 nc -l``, the
-            applet fails to exec ``3600``, and the listener never starts — the
-            backstop becoming an outage, strictly worse than no backstop.
-
-        The answer comes from :attr:`~otto.host.userland.Userland.timeout_style`
-        and from nowhere else. This method used to embed a shell probe of its
-        own, which was correct but private — a sixth answer to a question five
-        sibling capabilities already resolve, cache and log through the
-        userland layer, and so a divergence waiting to happen.
-
-        **Resolution is this method's precondition, and it is synchronous.**
-        Every ``Userland`` capability raises if it is read before ``resolve()``
-        has been awaited, and there is no awaiting from here, so the error is
-        allowed to propagate rather than being caught and answered "no cap": a
-        silent fallback would reinstate the divergence the mapping removes, on
-        the path where the cap is the only defence left. What keeps it from
-        firing is :meth:`prepare`, which resolves the userland as its FIRST
-        statement — ahead of its own early return, so a host with both nc
-        strategies declared resolves too — and which every spawning path
-        reaches through ``_warmup_for_transfer``. Both halves are pinned in
-        ``tests/unit/host/test_transfer_nc_listener_reap.py``.
-
-        **On a terminal, the cap takes the listener out of its session's reach.**
-        This is GNU ``timeout``, which calls ``setpgid(0,0)``; BusyBox's stays
-        in its caller's group. The exec frame runs the command in a subshell,
-        whose process group is the one the terminal signals, so GNU ``timeout``
-        and its ``nc`` leave it: neither a Ctrl-C nor the hang-up of the
-        session ends them. Measured on a pty running bash. ``--foreground``
-        would keep them in reach, but BusyBox has no such option and
-        ``timeout_style`` does not tell the two apart (#2549).
-        While otto is alive :meth:`_cancel_and_reap` ends the listener; an
-        otto that was killed leaves it until this cap (#2548).
-
-        **Degrades to empty in FOUR cases, not three.** The device has no
-        ``timeout``; it has one whose style this build was never taught; no
-        userland is wired up at all; or — the one that is new, and the one
-        with no analogue before this — the userland's probe round could not be
-        ASKED. ``timeout_style``'s cannot-ask default is ``absent``, so a host
-        that HAS a working ``timeout`` spawns an uncapped listener whenever its
-        probes were refused, and ``Userland._RETRY_COOLDOWN_S`` holds that for
-        up to a minute. The refusal that causes it is sshd at its
-        ``MaxSessions`` ceiling, which is the very condition a bulk transfer's
-        own fan-out creates.
-
-        Which baseline that "degrades to" is measured against matters, because
-        there are two. Before the CAP existed there was no cap, and the
-        sentence is true. But the cap's first implementation resolved the
-        convention IN-BAND — a shell one-liner spliced into the spawn command
-        itself — so it cost nothing, could not fail independently of the spawn,
-        and was lost only when the device genuinely had no usable ``timeout``.
-        Against THAT baseline the fourth case is a regression, and this
-        docstring used to claim a parity it no longer has.
-
-        Shipped as it stands because the blast radius is narrow and the
-        direction is safe: it needs the probe round refused AND otto to die
-        during that transfer window, and no cap is a stale listener while a
-        WRONG cap (``timeout 3600`` on a ``-t`` host) is a transfer that never
-        starts. It is a backstop, not a dependency.
-
-        The third case is no longer the production state.
-        :class:`~otto.host.unix_host.UnixHost` builds one ``Userland`` per host
-        and passes it on the ``TransferContext``, so a registry-built backend
-        always has a resolver and the cap is live wherever the device's
-        ``timeout`` can carry it. ``None`` survives only for a backend
-        constructed directly with no host behind it, which is why
-        :meth:`__init__` makes the argument required — the degraded path
-        should be chosen, never inherited by omission.
-
-        Costs nothing at spawn time: the convention was resolved once, when the
-        host's userland was, so this is a dict lookup rather than the extra
-        fork of ``true`` per listener the embedded probe used to pay. That
-        saving and the fourth degradation case are the same trade seen from
-        its two ends.
-
-        The host class this rescues is no longer narrower than "BusyBox", and
-        it used to be: BusyBox's own ``nc`` applet wants ``-l -p PORT`` and has
-        no ``-N``, which is what otto emitted, so this cap covered a device otto
-        could not drive anyway and its only beneficiary was an old-BusyBox
-        userland with an OpenBSD-style netcat installed alongside (Alpine <=
-        3.8, OpenWrt <= 18.06). Since 2026-08-25 every listener here is spelled
-        the applet's own way, so the applet is in the class this covers.
-        """
-        if self._userland is None:
-            return ""
-        style = _TIMEOUT_STYLE_PREFIXES.get(self._userland.timeout_style)
-        return "" if style is None else style.format(cap=cap_s)
+        style = None if self._userland is None else self._userland.timeout_style
+        return bounded_command(self._bare_listener_command(port), cap_s, timeout_style=style)
 
     def _listener_command(
         self, port: int, redirect: str, *, cap_s: int = _NC_LISTENER_HARD_CAP_S
@@ -1277,10 +1160,10 @@ class NcFileTransfer(UnixFileTransfer):
         netcat the bed runs it with. It carries no ``-w``: once a client has
         connected, an inter-chunk gap longer than ``-w`` ends the connection
         on most netcats with status 0 and a partial file, so ``-w`` would cut
-        exactly a stalled transfer. The command is a plain foreground job,
-        which the cap's prefix needs (see :meth:`_listener_prefix_for`).
+        exactly a stalled transfer. The command is a plain foreground job, so
+        its terminal's Ctrl-C and hang-up reach it.
         """
-        return f"{self._listener_prefix_for(cap_s)}{self._bare_listener_command(port)} {redirect}"
+        return f"{self._capped_listener_command(port, cap_s)} {redirect}"
 
     def _bare_listener_command(self, port: int) -> str:
         """Spell the listener on *port* as :meth:`_listener_command` does, uncapped and bare.
@@ -1342,7 +1225,7 @@ class NcFileTransfer(UnixFileTransfer):
         The userland resolves FIRST, and that position is load-bearing rather
         than stylistic: everything below it is skipped whenever both strategies
         are declared, so a resolution placed after the early return would
-        happen only on hosts that use `auto` — and `_listener_prefix_for`, which
+        happen only on hosts that use `auto` — and `_capped_listener_command`, which
         is synchronous and cannot resolve on demand, would then raise on a
         perfectly legitimate configuration. `Userland.resolve()` is idempotent,
         concurrency-safe, and never raises for a failed probe, so calling it on
@@ -2416,12 +2299,10 @@ class NcFileTransfer(UnixFileTransfer):
         sender ever connects, nothing in the spawn ends the listener: it
         carries no ``-w`` at all, and an OpenBSD netcat ignored that option for
         listeners even when otto did pass it. A throwaway connect-and-close
-        reaps it now. This is not an optimisation over waiting out a timeout —
-        it is the only thing that ends the process at teardown speed, the
-        remote ``timeout`` prefix (``_NC_LISTENER_HARD_CAP_S``, an hour, and
-        only where the userland has a ``timeout`` -- see
-        ``_listener_prefix_for``) being a backstop for otto dying rather
-        than a bound anyone waits on.
+        reaps it now, and the command's exit status then says that it is
+        gone, which a stop does not. The remote cap
+        (``_NC_LISTENER_HARD_CAP_S``, see ``_capped_listener_command``) is a
+        backstop for otto dying, not a bound anyone waits on.
 
         Fully best-effort: a cancellation can land while the listener is
         still launching, so ``_connect_with_retry`` is given a short budget
@@ -2476,7 +2357,7 @@ class NcFileTransfer(UnixFileTransfer):
         off mid-flight, and this task is the only thing that observes the
         transfer finishing. The orphan case is bounded by
         :meth:`_remote_listener`'s teardown instead, and — where the userland
-        has a `timeout` (see `_listener_prefix_for`) — by the remote prefix as
+        has a `timeout` (see `_capped_listener_command`) — by the remote cap as
         well; never by a netcat option. Through the host's `spawn_cmd` the
         task is returned once the command is typed, so the readiness wait that
         follows does not time the session's open; without one it is spawned
@@ -2623,22 +2504,22 @@ class NcFileTransfer(UnixFileTransfer):
 
         The connect-and-close comes first, and what is waited for is the end
         of the listener's own command: its exit status says that no netcat is
-        left. The command is stopped only when that status does not come. The
-        stop cannot come first: over telnet it is a Ctrl-C, which a netcat
-        under GNU ``timeout`` never gets (see :meth:`_listener_prefix_for`),
-        so it used up :data:`_INTERRUPTED_REAP_TIMEOUT` and the close never ran.
+        left. The command is stopped only when that status does not come: a
+        stop gives none, so it cannot say that the netcat is gone.
         """
         # LEFT OPEN ON PURPOSE, to keep this simple. If one turns out to matter,
         # this is when it happens, what it does and where it is fixed:
         #
-        # 1. Through a hop, a close made before the listener has bound its port
-        #    is lost: the local forward accepts it all the same. Over telnet
-        #    the stop below does not reach netcat either, so the listener stays
-        #    until its cap and holds its port. Fix: a stop that reaches it
-        #    (#2549); or repeat the close in `_end_by_close` until the listener
-        #    has given its status.
-        # 2. The same early close, and the session dies before the stop: same
-        #    result. Fix: a hang-up that reaches netcat (#2548).
+        # 1. A close that cannot arrive (through a hop, one made before the
+        #    listener has bound its port; a firewall that blocks netcat's port)
+        #    leaves the listener to the stop, a Ctrl-C on a terminal. GNU
+        #    `timeout` before 8.13 keeps netcat out of its reach, and out of a
+        #    hang-up's: the listener holds its port until its cap. Fix: repeat
+        #    the close in `_end_by_close` until the listener has given its
+        #    status.
+        # 2. The same close, and the session dies before the stop, on a serial
+        #    console whose shell stays: no hang-up comes, and the listener
+        #    stays until its cap, or for good on a host without `timeout`.
         # 3. `asyncio.wait_for` on Python 3.10 and 3.11 drops a cancellation
         #    that lands in the loop turn its await finishes. In
         #    `_reap_nc_listener` and `_connect_with_retry` the teardown then
@@ -2649,10 +2530,7 @@ class NcFileTransfer(UnixFileTransfer):
         #    `_INTERRUPTED_REAP_TIMEOUT`, and the stop comes after it, so the
         #    teardown can take about ten seconds. Fix: start the stop while
         #    the close is still waiting.
-        # 5. A firewall lets telnet through and not netcat's port: no close can
-        #    arrive, and over telnet the stop does not either, so the listener
-        #    stays until its cap. Fix: a stop that reaches it (#2549).
-        # 6. A host class with its own `exec` does not say when a command was
+        # 5. A host class with its own `exec` does not say when a command was
         #    typed. A put cancelled before that can still type it here, which
         #    empties the destination file, as a put cancelled a moment later
         #    does anyway. Fix: stop the command first when nothing says that
@@ -2768,8 +2646,8 @@ class NcFileTransfer(UnixFileTransfer):
             # The lifetime cap's spelling needs it; a transfer's warm-up
             # otherwise provides it.
             await self._userland.resolve()
-        into.capped = bool(self._listener_prefix_for(cap_s))
         into.bare_command = self._bare_listener_command(into.port)
+        into.capped = self._capped_listener_command(into.port, cap_s) != into.bare_command
 
         def typed() -> None:
             into.spawned = True

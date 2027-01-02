@@ -26,7 +26,8 @@ picks the first free one from 32768, the bottom of Linux's ephemeral range).
 The listener's redirections are made by the shell before ``nc`` runs
 (``scripts_shell_backend.redirect_refused`` words a refusal); ``2>/dev/null``
 then silences nc's own complaints, a missing ``nc`` (127) included.
-``timeout 3600 nc ...`` (the hard cap) runs ``nc`` as its child: the same
+``timeout --foreground 3600 nc ...`` (the hard cap; its ``$(...)`` asks the host
+whether its ``timeout`` has the option) runs ``nc`` as its child: the same
 answers (a missing nc: ``timeout`` exits 127, observed with coreutils 9.4,
 its complaint dropped).
 """
@@ -114,7 +115,10 @@ LISTENER_CAP = 3600
 """``nc._NC_LISTENER_HARD_CAP_S``, typed literally in the capped listener."""
 LISTENER = "nc -l -p {port} < /dev/null > {dst} 2>/dev/null"
 """``NcFileTransfer._listener_command`` for a put, with no cap (no ``timeout``)."""
-LISTENER_CAPPED = f"timeout {LISTENER_CAP} {LISTENER}"
+LISTENER_CAPPED = (
+    "timeout $(timeout --foreground --version >/dev/null 2>&1 && echo --foreground) "
+    f"{LISTENER_CAP} {LISTENER}"
+)
 """The same under coreutils' ``timeout``."""
 LISTENER_CAPPED_T = f"timeout -t {LISTENER_CAP} {LISTENER}"
 """The same under an old BusyBox ``timeout -t``."""

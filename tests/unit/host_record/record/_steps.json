@@ -3736,12 +3736,6 @@
 "command": "( out=$(ss -tln -4 sport = :9000) || { echo OTTO_NC_TOOL_FAILED; exit 3; }; n4=$(printf '%s\\n' \"$out\" | { set -f; n=0; while read line; do set -- $line; case ${4##*:} in 9000) n=$((n+1));; esac; done; echo $n; }); out=$(ss -tln -6 sport = :9000) || out=\"\"; n6=$(printf '%s\\n' \"$out\" | { set -f; n=0; while read line; do set -- $line; case ${4##*:} in 9000) n=$((n+1));; esac; done; echo $n; }); [ $n4 -gt $n6 ] && echo $n4 || echo $n6; ) 2>/dev/null",
 "step": "ran"
 },
-"ran.05882d1c": {
-"as": "erin",
-"channel": "c1.ch2",
-"command": "timeout 3600 nc -l -p 9000 < /dev/null > /tmp/file.bin 2>/dev/null",
-"step": "ran"
-},
 "ran.062ce323": {
 "as": "alice",
 "channel": "c1.ch1",
@@ -3850,12 +3844,6 @@
 "command": "stat -c %s -- /tmp/otto-xfer-root-<R1>/in/nested.bin 2>/dev/null || echo MISSING",
 "step": "ran"
 },
-"ran.0a80fe5b": {
-"as": "root",
-"channel": "c1.ch1",
-"command": "timeout 3600 nc -l -p 9000 < /dev/null > /tmp/file.bin 2>/dev/null",
-"step": "ran"
-},
 "ran.0b39c140": {
 "as": "erin",
 "channel": "c1.ch2",
@@ -3902,12 +3890,6 @@
 "as": "alice",
 "channel": "c2.ch3",
 "command": "sh -c 'cd -- \"$1\" 2>/dev/null || exit 0; rm -rf -- ./* ./.[!.]* ./..?*; exit 0' sh /tmp/otto-xfer-root-<R0>/in",
-"step": "ran"
-},
-"ran.0fd81bf3": {
-"as": "root",
-"channel": "c1.ch2",
-"command": "timeout 3600 nc -l -p 9001 < /dev/null > /tmp/otto-xfer-root-<R1>/in/nested.bin 2>/dev/null",
 "step": "ran"
 },
 "ran.0fe5f826": {
@@ -3982,6 +3964,12 @@
 "command": "sh -c 'cd -- \"$1\" 2>/dev/null || exit 0; rm -rf -- ./* ./.[!.]* ./..?*; exit 0' sh /tmp/otto-xfer-root-<R0>/in",
 "step": "ran"
 },
+"ran.14991d76": {
+"as": "root",
+"channel": "c1.ch2",
+"command": "timeout $(timeout --foreground --version >/dev/null 2>&1 && echo --foreground) 3600 nc -l -p 9000 < /dev/null > /tmp/first.bin 2>/dev/null",
+"step": "ran"
+},
 "ran.1515d5fe": {
 "as": "root",
 "channel": "c1.ch2",
@@ -3998,6 +3986,12 @@
 "as": "erin",
 "channel": "c1.ch2",
 "command": "sh -c 'exec cat -- \"$1\" > \"$2\"' sh /tmp/otto-xfer-root-<R0>/hold/file.bin /home/erin/file.bin",
+"step": "ran"
+},
+"ran.1670cf49": {
+"as": "carol",
+"channel": "c1.ch1",
+"command": "timeout $(timeout --foreground --version >/dev/null 2>&1 && echo --foreground) 3600 nc -l -p 9000 < /dev/null > file.bin 2>/dev/null",
 "step": "ran"
 },
 "ran.16780b25": {
@@ -4030,6 +4024,12 @@
 "command": "stat -L -c '%s %F' -- /tmp/otto-xfer-root-<R2>/hold/top.bin",
 "step": "ran"
 },
+"ran.191e6434": {
+"as": "dave",
+"channel": "c1.ch2",
+"command": "timeout $(timeout --foreground --version >/dev/null 2>&1 && echo --foreground) 3600 nc -l -p 9000 < /dev/null > /tmp/file.bin 2>/dev/null",
+"step": "ran"
+},
 "ran.193bbf4e": {
 "as": "alice",
 "channel": "c1.ch1",
@@ -4048,6 +4048,12 @@
 "command": "mkdir -p /tmp/tree /tmp/tree/sub",
 "step": "ran"
 },
+"ran.19d95a03": {
+"as": "alice",
+"channel": "c1.ch1",
+"command": "timeout $(timeout --foreground --version >/dev/null 2>&1 && echo --foreground) 3600 nc -l -p 9001 < /dev/null > /tmp/otto-xfer-root-<R0>/in/nested.bin 2>/dev/null",
+"step": "ran"
+},
 "ran.19dab2cc": {
 "as": "alice",
 "channel": "t1",
@@ -4064,12 +4070,6 @@
 "as": "root",
 "channel": "c2.ch2",
 "command": "sh -c 'mkdir -m 0711 -- \"$1\" || exit; if mkdir -m 0700 -- \"$1/in\" && mkdir -m 0700 -- \"$1/hold\" && mkdir -m 0700 -- \"$1/new\" && chmod 0711 -- \"$1\" && chmod 0700 -- \"$1/in\" \"$1/hold\" \"$1/new\" && chown -h \"$2\" -- \"$1/in\"; then exit 0; fi; rm -rf -- \"$1\"; exit 1' sh /tmp/otto-xfer-root-<R2> 0",
-"step": "ran"
-},
-"ran.1ab3622f": {
-"as": "root",
-"channel": "c1.ch2",
-"command": "timeout 3600 nc -l -p 9000 < /dev/null > /tmp/tree/top.bin 2>/dev/null",
 "step": "ran"
 },
 "ran.1b194ab1": {
@@ -4162,12 +4162,6 @@
 "command": "port=proc; if command -v ss >/dev/null 2>&1; then port=ss; elif command -v netstat >/dev/null 2>&1; then port=netstat; elif command -v python >/dev/null 2>&1 || command -v python3 >/dev/null 2>&1; then port=python; fi; listener=proc; if command -v ss >/dev/null 2>&1; then listener=ss; elif command -v netstat >/dev/null 2>&1; then listener=netstat; fi; echo \"$port $listener\"",
 "step": "ran"
 },
-"ran.1eb063f4": {
-"as": "alice",
-"channel": "c1.ch2",
-"command": "timeout 3600 nc -l -p 9000 < /dev/null > /tmp/tree/top.bin 2>/dev/null",
-"step": "ran"
-},
 "ran.1f0e88a6": {
 "as": "root",
 "channel": "c1.ch2",
@@ -4186,34 +4180,16 @@
 "command": "( out=$(ss -tln -4 sport = :9000) || { echo OTTO_NC_TOOL_FAILED; exit 3; }; n4=$(printf '%s\\n' \"$out\" | { set -f; n=0; while read line; do set -- $line; case ${4##*:} in 9000) n=$((n+1));; esac; done; echo $n; }); out=$(ss -tln -6 sport = :9000) || out=\"\"; n6=$(printf '%s\\n' \"$out\" | { set -f; n=0; while read line; do set -- $line; case ${4##*:} in 9000) n=$((n+1));; esac; done; echo $n; }); [ $n4 -gt $n6 ] && echo $n4 || echo $n6; ) 2>/dev/null",
 "step": "ran"
 },
-"ran.2058ce54": {
-"as": "alice",
-"channel": "c1.ch2",
-"command": "timeout 3600 nc -l -p 9000 < /dev/null > /tmp/first.bin 2>/dev/null",
-"step": "ran"
-},
 "ran.206a2363": {
 "as": "(device shell)",
 "channel": "t1",
 "command": "kernel version",
 "step": "ran"
 },
-"ran.208aa3c2": {
-"as": "root",
-"channel": "c1.ch1",
-"command": "timeout 3600 nc -l -p 9001 < /dev/null > /tmp/tree/sub/nested.bin 2>/dev/null",
-"step": "ran"
-},
 "ran.20aa8925": {
 "as": "bob",
 "channel": "t3",
 "command": "( out=$(ss -tln) || { echo OTTO_NC_TOOL_FAILED; exit 3; }; printf '%s\\n' \"$out\" | { set -f; used=\"\"; while read line; do set -- $line; used=\"$used ${4##*:}\"; done; reserved=\"  \"; p=9000; while [ $p -le 65535 ]; do   case \"$reserved\" in *\" $p \"*) p=$((p+1)); continue;; esac;   case \" $used \" in *\" $p \"*) ;; *) echo $p; exit 0;; esac;   p=$((p+1)); done; exit 1; } ) 2>/dev/null",
-"step": "ran"
-},
-"ran.20dea154": {
-"as": "carol",
-"channel": "c1.ch2",
-"command": "timeout 3600 nc -l -p 9000 < /dev/null > /tmp/tree/top.bin 2>/dev/null",
 "step": "ran"
 },
 "ran.21d71eff": {
@@ -4256,6 +4232,12 @@
 "as": "root",
 "channel": "c2.ch1",
 "command": "sh -c '[ -n \"$(find \"$1\" -prune -type d -user 0 2>/dev/null)\" ] || exit 0; chown -h 0:0 -- \"$1/in\" 2>/dev/null; chmod 0700 -- \"$1/in\" 2>/dev/null; left=; for d in in hold new; do for e in \"$1/$d\"/* \"$1/$d\"/.[!.]* \"$1/$d\"/..?*; do [ -e \"$e\" ] || [ -L \"$e\" ] || continue; if [ -d \"$e\" ] && [ ! -L \"$e\" ]; then left=\"$left $e\"; else rm -f -- \"$e\"; fi; done; rmdir -- \"$1/$d\" 2>/dev/null; done; rmdir -- \"$1\" && exit 0; echo \"left behind:${left:- (unknown)}\" >&2; exit 1' sh /tmp/otto-xfer-root-<R0>",
+"step": "ran"
+},
+"ran.2301805e": {
+"as": "carol",
+"channel": "c1.ch2",
+"command": "timeout $(timeout --foreground --version >/dev/null 2>&1 && echo --foreground) 3600 nc -l -p 9000 < /dev/null > /tmp/file.bin 2>/dev/null",
 "step": "ran"
 },
 "ran.230799b0": {
@@ -4348,6 +4330,12 @@
 "command": "sh -c 'umask 077; if [ ! -f \"$1\" ]; then echo \"$1 is not a regular file\" >&2; exit 3; fi; cp -- \"$1\" \"$2\" || exit; exec chmod 600 -- \"$2\"' sh /home/erin/file.bin /tmp/otto-xfer-root-<R2>/in/file.bin",
 "step": "ran"
 },
+"ran.28d0e8d8": {
+"as": "alice",
+"channel": "c1.ch1",
+"command": "timeout $(timeout --foreground --version >/dev/null 2>&1 && echo --foreground) 3600 nc -l -p 9000 < /dev/null > /tmp/otto-xfer-root-<R1>/in/file.bin 2>/dev/null",
+"step": "ran"
+},
 "ran.28faee39": {
 "as": "erin",
 "channel": "c1.ch2",
@@ -4390,12 +4378,6 @@
 "command": "sh -c 'mv -f -T -- \"$1\" \"$2\" || exit; if [ -n \"$(find \"$2\" -prune -type f -links 1)\" ]; then exit 0; fi; echo \"$1 is not a regular file with one link\" >&2; mv -f -T -- \"$2\" \"$1\" 2>/dev/null; exit 3' sh /tmp/otto-xfer-root-<R2>/in/nested.bin /tmp/otto-xfer-root-<R2>/hold/nested.bin",
 "step": "ran"
 },
-"ran.2b752e14": {
-"as": "alice",
-"channel": "c1.ch1",
-"command": "timeout 3600 nc -l -p 9001 < /dev/null > /tmp/otto-xfer-root-<R1>/in/nested.bin 2>/dev/null",
-"step": "ran"
-},
 "ran.2b79772e": {
 "as": "root",
 "channel": "c1.ch2",
@@ -4406,12 +4388,6 @@
 "as": "bob",
 "channel": "c2.ch1",
 "command": "stat -L -c '%s %F' -- /tmp/file.bin",
-"step": "ran"
-},
-"ran.2d4f8329": {
-"as": "alice",
-"channel": "t1",
-"command": "timeout 3600 nc -l -p 9000 < /dev/null > /tmp/file.bin 2>/dev/null",
 "step": "ran"
 },
 "ran.2d73c35b": {
@@ -4528,12 +4504,6 @@
 "command": "chmod 600 -- /tmp/otto-xfer-root-<R2>/hold/top.bin",
 "step": "ran"
 },
-"ran.354d7e5d": {
-"as": "alice",
-"channel": "c1.ch1",
-"command": "timeout 3600 nc -l -p 9000 < /dev/null > /tmp/file.bin 2>/dev/null",
-"step": "ran"
-},
 "ran.3561d884": {
 "as": "bob",
 "channel": "c2.ch1",
@@ -4582,6 +4552,12 @@
 "command": "chown -h 1000 -- /tmp/otto-xfer-root-<R2>/hold/file.bin",
 "step": "ran"
 },
+"ran.38858687": {
+"as": "root",
+"channel": "c1.ch2",
+"command": "timeout $(timeout --foreground --version >/dev/null 2>&1 && echo --foreground) 3600 nc -l -p 9001 < /dev/null > /tmp/otto-xfer-root-<R1>/in/nested.bin 2>/dev/null",
+"step": "ran"
+},
 "ran.38af4713": {
 "as": "root",
 "channel": "c1.ch2",
@@ -4618,12 +4594,6 @@
 "command": "sh -c 'cd -- \"$1\" 2>/dev/null || exit 0; rm -rf -- ./* ./.[!.]* ./..?*; exit 0' sh /tmp/otto-xfer-root-<R1>/in",
 "step": "ran"
 },
-"ran.3aeea8bb": {
-"as": "alice",
-"channel": "c1.ch3",
-"command": "timeout 3600 nc -l -p 9000 < /dev/null > /tmp/otto-xfer-root-<R1>/in/file.bin 2>/dev/null",
-"step": "ran"
-},
 "ran.3b295280": {
 "as": "alice",
 "channel": "c2.ch2",
@@ -4646,12 +4616,6 @@
 "as": "root",
 "channel": "c1.ch4",
 "command": "sh -c 'cd -- \"$1\" 2>/dev/null || exit 0; rm -rf -- ./* ./.[!.]* ./..?*; exit 0' sh /tmp/otto-xfer-root-<R0>/in",
-"step": "ran"
-},
-"ran.3c097492": {
-"as": "carol",
-"channel": "c1.ch1",
-"command": "timeout 3600 nc -l -p 9001 < /dev/null > /tmp/tree/sub/nested.bin 2>/dev/null",
 "step": "ran"
 },
 "ran.3c1bf8bd": {
@@ -4726,6 +4690,12 @@
 "command": "id -u erin && id -g erin && printf '%s\\n' ~erin",
 "step": "ran"
 },
+"ran.3f507015": {
+"as": "alice",
+"channel": "c1.ch2",
+"command": "timeout $(timeout --foreground --version >/dev/null 2>&1 && echo --foreground) 3600 nc -l -p 9000 < /dev/null > /tmp/first.bin 2>/dev/null",
+"step": "ran"
+},
 "ran.3f74e23f": {
 "as": "root",
 "channel": "c1.ch2",
@@ -4754,6 +4724,12 @@
 "as": "alice",
 "channel": "t1",
 "command": "md5sum -- file.bin.otto-00000001",
+"step": "ran"
+},
+"ran.3fe8b912": {
+"as": "alice",
+"channel": "c1.ch1",
+"command": "timeout $(timeout --foreground --version >/dev/null 2>&1 && echo --foreground) 3600 nc -l -p 9000 < /dev/null > /tmp/file.bin 2>/dev/null",
 "step": "ran"
 },
 "ran.401fd145": {
@@ -4822,12 +4798,6 @@
 "command": "stat -c %s -- /tmp/otto-xfer-root-<R1>/in/nested.bin 2>/dev/null || echo MISSING",
 "step": "ran"
 },
-"ran.42e87aad": {
-"as": "root",
-"channel": "c1.ch1",
-"command": "timeout 3600 nc -l -p 9001 < /dev/null > /tmp/second.bin 2>/dev/null",
-"step": "ran"
-},
 "ran.43959f27": {
 "as": "alice",
 "channel": "c2.ch2",
@@ -4838,6 +4808,12 @@
 "as": "root",
 "channel": "c2.ch1",
 "command": "mv -- /tmp/file.bin.otto-00000001 /tmp/file.bin",
+"step": "ran"
+},
+"ran.43f16d3b": {
+"as": "alice",
+"channel": "t2",
+"command": "timeout $(timeout --foreground --version >/dev/null 2>&1 && echo --foreground) 3600 nc -l -p 9000 < /dev/null > file.bin 2>/dev/null",
 "step": "ran"
 },
 "ran.446248e9": {
@@ -4892,6 +4868,12 @@
 "as": "alice",
 "channel": "c1.ch6",
 "command": "( out=$(ss -tln -4 sport = :9001) || { echo OTTO_NC_TOOL_FAILED; exit 3; }; n4=$(printf '%s\\n' \"$out\" | { set -f; n=0; while read line; do set -- $line; case ${4##*:} in 9001) n=$((n+1));; esac; done; echo $n; }); out=$(ss -tln -6 sport = :9001) || out=\"\"; n6=$(printf '%s\\n' \"$out\" | { set -f; n=0; while read line; do set -- $line; case ${4##*:} in 9001) n=$((n+1));; esac; done; echo $n; }); [ $n4 -gt $n6 ] && echo $n4 || echo $n6; ) 2>/dev/null",
+"step": "ran"
+},
+"ran.464ddc9a": {
+"as": "alice",
+"channel": "t1",
+"command": "timeout $(timeout --foreground --version >/dev/null 2>&1 && echo --foreground) 3600 nc -l -p 9001 < /dev/null > /tmp/tree/sub/nested.bin 2>/dev/null",
 "step": "ran"
 },
 "ran.4660045a": {
@@ -5026,22 +5008,10 @@
 "command": "sh -c 'mkdir -m 0711 -- \"$1\" || exit; if mkdir -m 0700 -- \"$1/in\" && mkdir -m 0700 -- \"$1/hold\" && mkdir -m 0700 -- \"$1/new\" && chmod 0711 -- \"$1\" && chmod 0700 -- \"$1/in\" \"$1/hold\" \"$1/new\" && chown -h \"$2\" -- \"$1/in\"; then exit 0; fi; rm -rf -- \"$1\"; exit 1' sh /tmp/otto-xfer-root-<R2> 1003",
 "step": "ran"
 },
-"ran.4d9c3045": {
-"as": "carol",
-"channel": "c1.ch1",
-"command": "timeout 3600 nc -l -p 9000 < /dev/null > file.bin 2>/dev/null",
-"step": "ran"
-},
 "ran.4e196c49": {
 "as": "alice",
 "channel": "c1.ch1",
 "command": "stat -L -c '%s %F' -- /tmp/file.bin",
-"step": "ran"
-},
-"ran.4e9568cd": {
-"as": "alice",
-"channel": "c1.ch1",
-"command": "timeout 3600 nc -l -p 9001 < /dev/null > /tmp/second.bin 2>/dev/null",
 "step": "ran"
 },
 "ran.4ecf49eb": {
@@ -5060,6 +5030,12 @@
 "as": "alice",
 "channel": "c1.ch1",
 "command": "stat -L -c '%s %F' -- /tmp/tree/sub/nested.bin",
+"step": "ran"
+},
+"ran.4f31e04f": {
+"as": "alice",
+"channel": "t2",
+"command": "timeout $(timeout --foreground --version >/dev/null 2>&1 && echo --foreground) 3600 nc -l -p 9000 < /dev/null > /tmp/file.bin 2>/dev/null",
 "step": "ran"
 },
 "ran.4f339671": {
@@ -5092,10 +5068,16 @@
 "command": "id -un; pwd; umask; echo \"HOME=$HOME USER=$USER LOGNAME=$LOGNAME SHELL=$SHELL\"",
 "step": "ran"
 },
-"ran.51e0c7bc": {
+"ran.50e1b3c0": {
 "as": "alice",
+"channel": "c2.ch2",
+"command": "timeout $(timeout --foreground --version >/dev/null 2>&1 && echo --foreground) 3600 nc -l -p 9000 < /dev/null > /tmp/otto-xfer-root-<R0>/in/file.bin 2>/dev/null",
+"step": "ran"
+},
+"ran.5141505d": {
+"as": "carol",
 "channel": "c1.ch1",
-"command": "timeout 3600 nc -l -p 9000 < /dev/null > /tmp/otto-xfer-root-<R0>/in/file.bin 2>/dev/null",
+"command": "timeout $(timeout --foreground --version >/dev/null 2>&1 && echo --foreground) 3600 nc -l -p 9001 < /dev/null > /tmp/second.bin 2>/dev/null",
 "step": "ran"
 },
 "ran.528ba5a9": {
@@ -5128,6 +5110,12 @@
 "command": "md5sum -- /tmp/file.bin.otto-00000001",
 "step": "ran"
 },
+"ran.55520ac9": {
+"as": "alice",
+"channel": "c1.ch2",
+"command": "timeout $(timeout --foreground --version >/dev/null 2>&1 && echo --foreground) 3600 nc -l -p 9000 < /dev/null > /tmp/tree/top.bin 2>/dev/null",
+"step": "ran"
+},
 "ran.561e8694": {
 "as": "alice",
 "channel": "c2.ch1",
@@ -5144,12 +5132,6 @@
 "as": "root",
 "channel": "c1.ch4",
 "command": "nc 10.9.9.1 40001 < /tmp/otto-xfer-root-<R1>/hold/nested.bin 2>/dev/null",
-"step": "ran"
-},
-"ran.5764a3ac": {
-"as": "alice",
-"channel": "c2.ch1",
-"command": "timeout 3600 nc -l -p 9000 < /dev/null > /tmp/otto-xfer-root-<R1>/in/file.bin 2>/dev/null",
 "step": "ran"
 },
 "ran.5766bb34": {
@@ -5188,6 +5170,12 @@
 "command": "sh -c 'umask 077; if [ ! -f \"$1\" ]; then echo \"$1 is not a regular file\" >&2; exit 3; fi; cp -- \"$1\" \"$2\" || exit; exec chmod 600 -- \"$2\"' sh /home/erin/file.bin /tmp/otto-xfer-root-<R0>/in/file.bin",
 "step": "ran"
 },
+"ran.591a1f7d": {
+"as": "alice",
+"channel": "c1.ch5",
+"command": "timeout $(timeout --foreground --version >/dev/null 2>&1 && echo --foreground) 3600 nc -l -p 9000 < /dev/null > /tmp/otto-xfer-root-<R4>/in/top.bin 2>/dev/null",
+"step": "ran"
+},
 "ran.594b53e5": {
 "as": "alice",
 "channel": "t2",
@@ -5218,6 +5206,12 @@
 "command": "rm -f -- /tmp/file.bin.otto-00000001",
 "step": "ran"
 },
+"ran.59c632f7": {
+"as": "erin",
+"channel": "c1.ch2",
+"command": "timeout $(timeout --foreground --version >/dev/null 2>&1 && echo --foreground) 3600 nc -l -p 9000 < /dev/null > /tmp/file.bin 2>/dev/null",
+"step": "ran"
+},
 "ran.59db7ca0": {
 "as": "alice",
 "channel": "c1.ch1",
@@ -5228,12 +5222,6 @@
 "as": "root",
 "channel": "c1.ch1",
 "command": "md5sum -- file.bin.otto-00000001",
-"step": "ran"
-},
-"ran.5a5018cc": {
-"as": "root",
-"channel": "c1.ch1",
-"command": "timeout 3600 nc -l -p 9000 < /dev/null > /tmp/otto-xfer-root-<R1>/in/file.bin 2>/dev/null",
 "step": "ran"
 },
 "ran.5a6deb13": {
@@ -5326,6 +5314,12 @@
 "command": "mv -- file.bin.otto-00000001 file.bin",
 "step": "ran"
 },
+"ran.5e00975d": {
+"as": "root",
+"channel": "c2.ch1",
+"command": "timeout $(timeout --foreground --version >/dev/null 2>&1 && echo --foreground) 3600 nc -l -p 9000 < /dev/null > /tmp/file.bin 2>/dev/null",
+"step": "ran"
+},
 "ran.5e144c90": {
 "as": "erin",
 "channel": "c1.ch1",
@@ -5374,12 +5368,6 @@
 "command": "pwd; umask; echo \"HOME=$HOME USER=$USER LOGNAME=$LOGNAME SHELL=$SHELL\"",
 "step": "ran"
 },
-"ran.60d6617c": {
-"as": "alice",
-"channel": "c2.ch1",
-"command": "timeout 3600 nc -l -p 9000 < /dev/null > /tmp/file.bin 2>/dev/null",
-"step": "ran"
-},
 "ran.60f7d14d": {
 "as": "alice",
 "channel": "c1.ch2",
@@ -5414,12 +5402,6 @@
 "as": "bob",
 "channel": "c1.ch2",
 "command": "sh -c 'umask 077; if [ ! -f \"$1\" ]; then echo \"$1 is not a regular file\" >&2; exit 3; fi; cp -- \"$1\" \"$2\" || exit; exec chmod 600 -- \"$2\"' sh /tmp/file.bin /tmp/otto-xfer-root-<R2>/in/file.bin",
-"step": "ran"
-},
-"ran.61ed4c7f": {
-"as": "alice",
-"channel": "t2",
-"command": "timeout 3600 nc -l -p 9000 < /dev/null > /tmp/tree/top.bin 2>/dev/null",
 "step": "ran"
 },
 "ran.61eef47d": {
@@ -5476,12 +5458,6 @@
 "command": "md5sum -- /tmp/tree/sub/nested.bin.otto-00000002",
 "step": "ran"
 },
-"ran.653e5b94": {
-"as": "alice",
-"channel": "t1",
-"command": "timeout 3600 nc -l -p 9001 < /dev/null > /tmp/tree/sub/nested.bin 2>/dev/null",
-"step": "ran"
-},
 "ran.65844ecd": {
 "as": "root",
 "channel": "c1.ch2",
@@ -5522,6 +5498,12 @@
 "as": "alice",
 "channel": "c2.ch1",
 "command": "md5sum -- /tmp/otto-xfer-root-<R0>/hold/file.bin",
+"step": "ran"
+},
+"ran.68e97e16": {
+"as": "root",
+"channel": "c1.ch1",
+"command": "timeout $(timeout --foreground --version >/dev/null 2>&1 && echo --foreground) 3600 nc -l -p 9001 < /dev/null > /tmp/second.bin 2>/dev/null",
 "step": "ran"
 },
 "ran.68f325c9": {
@@ -5626,6 +5608,12 @@
 "command": "chown -h 1000 -- /tmp/otto-xfer-root-<R1>/hold/top.bin",
 "step": "ran"
 },
+"ran.6f364c6f": {
+"as": "alice",
+"channel": "c1.ch5",
+"command": "timeout $(timeout --foreground --version >/dev/null 2>&1 && echo --foreground) 3600 nc -l -p 9000 < /dev/null > /tmp/otto-xfer-root-<R5>/in/top.bin 2>/dev/null",
+"step": "ran"
+},
 "ran.6f4881b2": {
 "as": "root",
 "channel": "c1.ch2",
@@ -5680,12 +5668,6 @@
 "command": "chmod 0711 -- /tmp/otto-xfer-root-<R3>/hold",
 "step": "ran"
 },
-"ran.72fb22f4": {
-"as": "alice",
-"channel": "t2",
-"command": "timeout 3600 nc -l -p 9000 < /dev/null > /tmp/first.bin 2>/dev/null",
-"step": "ran"
-},
 "ran.730ca318": {
 "as": "root",
 "channel": "c2.ch1",
@@ -5696,6 +5678,12 @@
 "as": "root",
 "channel": "c1.ch2",
 "command": "chown -h 1004:1004 -- /tmp/otto-xfer-root-<R0>/hold/file.bin",
+"step": "ran"
+},
+"ran.7334a341": {
+"as": "alice",
+"channel": "t2",
+"command": "timeout $(timeout --foreground --version >/dev/null 2>&1 && echo --foreground) 3600 nc -l -p 9000 < /dev/null > /tmp/tree/top.bin 2>/dev/null",
 "step": "ran"
 },
 "ran.7336abd0": {
@@ -5762,6 +5750,12 @@
 "as": "alice",
 "channel": "c1.ch1",
 "command": "stat -L -c '%s %F' -- /tmp/otto-xfer-root-<R0>/hold/nested.bin",
+"step": "ran"
+},
+"ran.78c7dff2": {
+"as": "alice",
+"channel": "c1.ch1",
+"command": "timeout $(timeout --foreground --version >/dev/null 2>&1 && echo --foreground) 3600 nc -l -p 9001 < /dev/null > /tmp/second.bin 2>/dev/null",
 "step": "ran"
 },
 "ran.78f1a882": {
@@ -5876,6 +5870,12 @@
 "as": "root",
 "channel": "c1.ch2",
 "command": "chown -h 1004:1004 -- /tmp/otto-xfer-root-<R1>/hold/top.bin",
+"step": "ran"
+},
+"ran.7f908c7d": {
+"as": "alice",
+"channel": "c1.ch1",
+"command": "timeout $(timeout --foreground --version >/dev/null 2>&1 && echo --foreground) 3600 nc -l -p 9000 < /dev/null > file.bin 2>/dev/null",
 "step": "ran"
 },
 "ran.7fcc778f": {
@@ -5998,12 +5998,6 @@
 "command": "mv -- file.bin.otto-00000001 file.bin",
 "step": "ran"
 },
-"ran.857dd7b6": {
-"as": "bob",
-"channel": "t3",
-"command": "timeout 3600 nc -l -p 9000 < /dev/null > /tmp/file.bin 2>/dev/null",
-"step": "ran"
-},
 "ran.86b380be": {
 "as": "alice",
 "channel": "c2.ch2",
@@ -6052,12 +6046,6 @@
 "command": "stat -c %s -- /tmp/otto-xfer-root-<R1>/in/file.bin 2>/dev/null || echo MISSING",
 "step": "ran"
 },
-"ran.88dbff38": {
-"as": "bob",
-"channel": "t1",
-"command": "timeout 3600 nc -l -p 9000 < /dev/null > /tmp/file.bin 2>/dev/null",
-"step": "ran"
-},
 "ran.88e69836": {
 "as": "alice",
 "channel": "t3",
@@ -6082,12 +6070,6 @@
 "command": "rm -f -- /tmp/file.bin.otto-00000001",
 "step": "ran"
 },
-"ran.89f2811a": {
-"as": "carol",
-"channel": "c1.ch2",
-"command": "timeout 3600 nc -l -p 9000 < /dev/null > /tmp/file.bin 2>/dev/null",
-"step": "ran"
-},
 "ran.8a101ace": {
 "as": "alice",
 "channel": "c1.ch1",
@@ -6104,12 +6086,6 @@
 "as": "alice",
 "channel": "c1.ch1",
 "command": "nc 10.9.9.1 40001 < file.bin 2>/dev/null",
-"step": "ran"
-},
-"ran.8a73dd54": {
-"as": "carol",
-"channel": "c1.ch2",
-"command": "timeout 3600 nc -l -p 9000 < /dev/null > /tmp/first.bin 2>/dev/null",
 "step": "ran"
 },
 "ran.8aaeea58": {
@@ -6146,6 +6122,12 @@
 "as": "alice",
 "channel": "c2.ch1",
 "command": "md5sum -- /tmp/otto-xfer-root-<R1>/hold/file.bin",
+"step": "ran"
+},
+"ran.8bf7efdf": {
+"as": "root",
+"channel": "c1.ch1",
+"command": "timeout $(timeout --foreground --version >/dev/null 2>&1 && echo --foreground) 3600 nc -l -p 9000 < /dev/null > /tmp/otto-xfer-root-<R1>/in/file.bin 2>/dev/null",
 "step": "ran"
 },
 "ran.8df7bc37": {
@@ -6220,12 +6202,6 @@
 "command": "id -u root && id -g root && printf '%s\\n' ~root",
 "step": "ran"
 },
-"ran.910bb89a": {
-"as": "alice",
-"channel": "t2",
-"command": "timeout 3600 nc -l -p 9000 < /dev/null > file.bin 2>/dev/null",
-"step": "ran"
-},
 "ran.9166fcbd": {
 "as": "carol",
 "channel": "c1.ch2",
@@ -6260,12 +6236,6 @@
 "as": "erin",
 "channel": "c1.ch2",
 "command": "sh -c 'exec cat -- \"$1\" > \"$2\"' sh /tmp/otto-xfer-root-<R1>/hold/file.bin /home/erin/file.bin",
-"step": "ran"
-},
-"ran.926af824": {
-"as": "alice",
-"channel": "c2.ch2",
-"command": "timeout 3600 nc -l -p 9000 < /dev/null > /tmp/otto-xfer-root-<R0>/in/file.bin 2>/dev/null",
 "step": "ran"
 },
 "ran.93264114": {
@@ -6412,12 +6382,6 @@
 "command": "chown -h 1004:1004 -- /tmp/otto-xfer-root-<R1>/hold/nested.bin",
 "step": "ran"
 },
-"ran.9a3b1635": {
-"as": "alice",
-"channel": "t2",
-"command": "timeout 3600 nc -l -p 9000 < /dev/null > /tmp/file.bin 2>/dev/null",
-"step": "ran"
-},
 "ran.9aea2b4c": {
 "as": "root",
 "channel": "c2.ch2",
@@ -6434,12 +6398,6 @@
 "as": "carol",
 "channel": "c1.ch1",
 "command": "id -u bob && id -g bob && printf '%s\\n' ~bob",
-"step": "ran"
-},
-"ran.9b6b9225": {
-"as": "root",
-"channel": "c1.ch4",
-"command": "timeout 3600 nc -l -p 9000 < /dev/null > /tmp/otto-xfer-root-<R0>/in/top.bin 2>/dev/null",
 "step": "ran"
 },
 "ran.9ca44b31": {
@@ -6470,6 +6428,12 @@
 "as": "bob",
 "channel": "c2.ch1",
 "command": "mv -- /tmp/file.bin.otto-00000001 /tmp/file.bin",
+"step": "ran"
+},
+"ran.a099bebb": {
+"as": "bob",
+"channel": "c2.ch1",
+"command": "timeout $(timeout --foreground --version >/dev/null 2>&1 && echo --foreground) 3600 nc -l -p 9000 < /dev/null > /tmp/file.bin 2>/dev/null",
 "step": "ran"
 },
 "ran.a19be4bc": {
@@ -6562,12 +6526,6 @@
 "command": "sh -c 'umask 077; if [ ! -f \"$1\" ]; then echo \"$1 is not a regular file\" >&2; exit 3; fi; cp -- \"$1\" \"$2\" || exit; exec chmod 600 -- \"$2\"' sh /tmp/tree/sub/nested.bin /tmp/otto-xfer-root-<R1>/in/nested.bin",
 "step": "ran"
 },
-"ran.a5ef4ff5": {
-"as": "dave",
-"channel": "c1.ch2",
-"command": "timeout 3600 nc -l -p 9000 < /dev/null > /tmp/file.bin 2>/dev/null",
-"step": "ran"
-},
 "ran.a62944f6": {
 "as": "alice",
 "channel": "c1.ch2",
@@ -6590,18 +6548,6 @@
 "as": "alice",
 "channel": "c1.ch3",
 "command": "sh -c 'cd -- \"$1\" 2>/dev/null || exit 0; rm -rf -- ./* ./.[!.]* ./..?*; exit 0' sh /tmp/otto-xfer-root-<R1>/in",
-"step": "ran"
-},
-"ran.a76f84c7": {
-"as": "alice",
-"channel": "c1.ch1",
-"command": "timeout 3600 nc -l -p 9001 < /dev/null > /tmp/tree/sub/nested.bin 2>/dev/null",
-"step": "ran"
-},
-"ran.a84b0d02": {
-"as": "carol",
-"channel": "c1.ch1",
-"command": "timeout 3600 nc -l -p 9000 < /dev/null > /tmp/file.bin 2>/dev/null",
 "step": "ran"
 },
 "ran.a850c725": {
@@ -6652,6 +6598,12 @@
 "command": "sh -c 'cd -- \"$1\" 2>/dev/null || exit 0; rm -rf -- ./* ./.[!.]* ./..?*; exit 0' sh /tmp/otto-xfer-root-<R0>/in",
 "step": "ran"
 },
+"ran.accc7cf6": {
+"as": "root",
+"channel": "c1.ch4",
+"command": "timeout $(timeout --foreground --version >/dev/null 2>&1 && echo --foreground) 3600 nc -l -p 9000 < /dev/null > /tmp/otto-xfer-root-<R0>/in/top.bin 2>/dev/null",
+"step": "ran"
+},
 "ran.ace993ad": {
 "as": "root",
 "channel": "c1.ch2",
@@ -6692,6 +6644,12 @@
 "as": "root",
 "channel": "c1.ch2",
 "command": "sh -c 'mkdir -m 0711 -- \"$1\" || exit; if mkdir -m 0700 -- \"$1/in\" && mkdir -m 0700 -- \"$1/hold\" && mkdir -m 0700 -- \"$1/new\" && chmod 0711 -- \"$1\" && chmod 0700 -- \"$1/in\" \"$1/hold\" \"$1/new\" && chown -h \"$2\" -- \"$1/in\"; then exit 0; fi; rm -rf -- \"$1\"; exit 1' sh /tmp/otto-xfer-root-<R1> 1002",
+"step": "ran"
+},
+"ran.af047981": {
+"as": "alice",
+"channel": "t1",
+"command": "timeout $(timeout --foreground --version >/dev/null 2>&1 && echo --foreground) 3600 nc -l -p 9000 < /dev/null > /tmp/file.bin 2>/dev/null",
 "step": "ran"
 },
 "ran.af0542d4": {
@@ -6766,12 +6724,6 @@
 "command": "sh -c 'cd -- \"$1\" 2>/dev/null || exit 0; rm -rf -- ./* ./.[!.]* ./..?*; exit 0' sh /tmp/otto-xfer-root-<R3>/in",
 "step": "ran"
 },
-"ran.b36b0557": {
-"as": "alice",
-"channel": "c1.ch1",
-"command": "timeout 3600 nc -l -p 9001 < /dev/null > /tmp/otto-xfer-root-<R0>/in/nested.bin 2>/dev/null",
-"step": "ran"
-},
 "ran.b3cd98eb": {
 "as": "root",
 "channel": "c1.ch2",
@@ -6820,16 +6772,16 @@
 "command": "id -un; pwd; umask; echo \"HOME=$HOME USER=$USER LOGNAME=$LOGNAME SHELL=$SHELL\"",
 "step": "ran"
 },
-"ran.b611c82d": {
-"as": "alice",
-"channel": "c1.ch5",
-"command": "timeout 3600 nc -l -p 9000 < /dev/null > /tmp/otto-xfer-root-<R5>/in/top.bin 2>/dev/null",
-"step": "ran"
-},
 "ran.b624f6ab": {
 "as": "alice",
 "channel": "c2.ch1",
 "command": "stat -c %s -- /tmp/otto-xfer-root-<R1>/hold/file.bin",
+"step": "ran"
+},
+"ran.b637dac3": {
+"as": "alice",
+"channel": "c2.ch1",
+"command": "timeout $(timeout --foreground --version >/dev/null 2>&1 && echo --foreground) 3600 nc -l -p 9000 < /dev/null > /tmp/otto-xfer-root-<R0>/in/file.bin 2>/dev/null",
 "step": "ran"
 },
 "ran.b65f2e83": {
@@ -6940,6 +6892,12 @@
 "command": "port=proc; if command -v ss >/dev/null 2>&1; then port=ss; elif command -v netstat >/dev/null 2>&1; then port=netstat; elif command -v python >/dev/null 2>&1 || command -v python3 >/dev/null 2>&1; then port=python; fi; listener=proc; if command -v ss >/dev/null 2>&1; then listener=ss; elif command -v netstat >/dev/null 2>&1; then listener=netstat; fi; echo \"$port $listener\"",
 "step": "ran"
 },
+"ran.bb11f146": {
+"as": "root",
+"channel": "c1.ch1",
+"command": "timeout $(timeout --foreground --version >/dev/null 2>&1 && echo --foreground) 3600 nc -l -p 9000 < /dev/null > file.bin 2>/dev/null",
+"step": "ran"
+},
 "ran.bb3b27f6": {
 "as": "dave",
 "channel": "c1.ch2",
@@ -6956,12 +6914,6 @@
 "as": "alice",
 "channel": "c1.ch1",
 "command": "md5sum -- /tmp/otto-xfer-root-<R0>/in/top.bin.otto-00000001",
-"step": "ran"
-},
-"ran.bc828ad2": {
-"as": "root",
-"channel": "c2.ch1",
-"command": "timeout 3600 nc -l -p 9000 < /dev/null > /tmp/file.bin 2>/dev/null",
 "step": "ran"
 },
 "ran.bcb8de0b": {
@@ -7000,16 +6952,16 @@
 "command": "chown -h 1000 -- /tmp/otto-xfer-root-<R3>/hold/nested.bin",
 "step": "ran"
 },
+"ran.bec75354": {
+"as": "alice",
+"channel": "c2.ch1",
+"command": "timeout $(timeout --foreground --version >/dev/null 2>&1 && echo --foreground) 3600 nc -l -p 9000 < /dev/null > /tmp/otto-xfer-root-<R1>/in/file.bin 2>/dev/null",
+"step": "ran"
+},
 "ran.bee7dda5": {
 "as": "alice",
 "channel": "t1",
 "command": "pwd; umask; echo \"HOME=$HOME USER=$USER LOGNAME=$LOGNAME SHELL=$SHELL\"",
-"step": "ran"
-},
-"ran.bef8b78b": {
-"as": "alice",
-"channel": "c1.ch1",
-"command": "timeout 3600 nc -l -p 9000 < /dev/null > /tmp/otto-xfer-root-<R1>/in/file.bin 2>/dev/null",
 "step": "ran"
 },
 "ran.bf4d6388": {
@@ -7034,6 +6986,12 @@
 "as": "root",
 "channel": "c1.ch2",
 "command": "sh -c 'mv -f -T -- \"$1\" \"$2\" || exit; if [ -n \"$(find \"$2\" -prune -type f -links 1)\" ]; then exit 0; fi; echo \"$1 is not a regular file with one link\" >&2; mv -f -T -- \"$2\" \"$1\" 2>/dev/null; exit 3' sh /tmp/otto-xfer-root-<R8>/in/top.bin /tmp/otto-xfer-root-<R8>/hold/top.bin",
+"step": "ran"
+},
+"ran.bff68462": {
+"as": "root",
+"channel": "c1.ch2",
+"command": "timeout $(timeout --foreground --version >/dev/null 2>&1 && echo --foreground) 3600 nc -l -p 9000 < /dev/null > /tmp/tree/top.bin 2>/dev/null",
 "step": "ran"
 },
 "ran.c04ffc8f": {
@@ -7114,10 +7072,10 @@
 "command": "stat -L -c '%s %F' -- /tmp/file.bin",
 "step": "ran"
 },
-"ran.c567fcb3": {
-"as": "alice",
-"channel": "c2.ch1",
-"command": "timeout 3600 nc -l -p 9000 < /dev/null > /tmp/otto-xfer-root-<R0>/in/file.bin 2>/dev/null",
+"ran.c566c592": {
+"as": "root",
+"channel": "c1.ch1",
+"command": "timeout $(timeout --foreground --version >/dev/null 2>&1 && echo --foreground) 3600 nc -l -p 9000 < /dev/null > /tmp/file.bin 2>/dev/null",
 "step": "ran"
 },
 "ran.c5c6f533": {
@@ -7240,6 +7198,12 @@
 "command": "id -un; pwd; umask; echo \"HOME=$HOME USER=$USER LOGNAME=$LOGNAME SHELL=$SHELL\"",
 "step": "ran"
 },
+"ran.cb6d604a": {
+"as": "alice",
+"channel": "c1.ch1",
+"command": "timeout $(timeout --foreground --version >/dev/null 2>&1 && echo --foreground) 3600 nc -l -p 9001 < /dev/null > /tmp/tree/sub/nested.bin 2>/dev/null",
+"step": "ran"
+},
 "ran.cbcef237": {
 "as": "root",
 "channel": "c1.ch1",
@@ -7276,6 +7240,12 @@
 "command": "sh -c 'cp -- \"$1\" \"$2\" || exit; exec rm -f -- \"$1\"' sh /tmp/otto-xfer-root-<R0>/hold/file.bin /tmp/otto-xfer-root-<R0>/new/file.bin",
 "step": "ran"
 },
+"ran.cc68ed37": {
+"as": "alice",
+"channel": "c1.ch1",
+"command": "timeout $(timeout --foreground --version >/dev/null 2>&1 && echo --foreground) 3600 nc -l -p 9001 < /dev/null > /tmp/otto-xfer-root-<R1>/in/nested.bin 2>/dev/null",
+"step": "ran"
+},
 "ran.cc69df4f": {
 "as": "alice",
 "channel": "c1.ch1",
@@ -7292,18 +7262,6 @@
 "as": "alice",
 "channel": "t2",
 "command": "stat -L -c '%s %F' -- /tmp/file.bin",
-"step": "ran"
-},
-"ran.cd2fc10a": {
-"as": "carol",
-"channel": "c1.ch1",
-"command": "timeout 3600 nc -l -p 9001 < /dev/null > /tmp/second.bin 2>/dev/null",
-"step": "ran"
-},
-"ran.cd9200e1": {
-"as": "bob",
-"channel": "c2.ch1",
-"command": "timeout 3600 nc -l -p 9000 < /dev/null > /tmp/file.bin 2>/dev/null",
 "step": "ran"
 },
 "ran.cd96de65": {
@@ -7384,16 +7342,16 @@
 "command": "( out=$(ss -tln) || { echo OTTO_NC_TOOL_FAILED; exit 3; }; printf '%s\\n' \"$out\" | { set -f; used=\"\"; while read line; do set -- $line; used=\"$used ${4##*:}\"; done; reserved=\" 9000 \"; p=9000; while [ $p -le 65535 ]; do   case \"$reserved\" in *\" $p \"*) p=$((p+1)); continue;; esac;   case \" $used \" in *\" $p \"*) ;; *) echo $p; exit 0;; esac;   p=$((p+1)); done; exit 1; } ) 2>/dev/null",
 "step": "ran"
 },
-"ran.d20e8920": {
-"as": "alice",
-"channel": "c1.ch1",
-"command": "timeout 3600 nc -l -p 9000 < /dev/null > file.bin 2>/dev/null",
-"step": "ran"
-},
 "ran.d2d8c6e6": {
 "as": "dave",
 "channel": "c1.ch2",
 "command": "mv -- /tmp/file.bin.otto-00000001 /tmp/file.bin",
+"step": "ran"
+},
+"ran.d30a5941": {
+"as": "carol",
+"channel": "c1.ch2",
+"command": "timeout $(timeout --foreground --version >/dev/null 2>&1 && echo --foreground) 3600 nc -l -p 9000 < /dev/null > /tmp/first.bin 2>/dev/null",
 "step": "ran"
 },
 "ran.d317235d": {
@@ -7436,6 +7394,12 @@
 "as": "root",
 "channel": "c2.ch2",
 "command": "sh -c 'umask 077; if [ ! -f \"$1\" ]; then echo \"$1 is not a regular file\" >&2; exit 3; fi; cp -- \"$1\" \"$2\" || exit; exec chmod 600 -- \"$2\"' sh /tmp/file.bin /tmp/otto-xfer-root-<R1>/in/file.bin",
+"step": "ran"
+},
+"ran.d51b882e": {
+"as": "carol",
+"channel": "c1.ch1",
+"command": "timeout $(timeout --foreground --version >/dev/null 2>&1 && echo --foreground) 3600 nc -l -p 9000 < /dev/null > /tmp/file.bin 2>/dev/null",
 "step": "ran"
 },
 "ran.d51c199a": {
@@ -7516,16 +7480,16 @@
 "command": "( out=$(ss -tln -4 sport = :9000) || { echo OTTO_NC_TOOL_FAILED; exit 3; }; n4=$(printf '%s\\n' \"$out\" | { set -f; n=0; while read line; do set -- $line; case ${4##*:} in 9000) n=$((n+1));; esac; done; echo $n; }); out=$(ss -tln -6 sport = :9000) || out=\"\"; n6=$(printf '%s\\n' \"$out\" | { set -f; n=0; while read line; do set -- $line; case ${4##*:} in 9000) n=$((n+1));; esac; done; echo $n; }); [ $n4 -gt $n6 ] && echo $n4 || echo $n6; ) 2>/dev/null",
 "step": "ran"
 },
-"ran.d9257639": {
-"as": "root",
-"channel": "c1.ch1",
-"command": "timeout 3600 nc -l -p 9000 < /dev/null > file.bin 2>/dev/null",
-"step": "ran"
-},
 "ran.d95eaec6": {
 "as": "root",
 "channel": "c1.ch2",
 "command": "chmod 0711 -- /tmp/otto-xfer-root-<R1>/hold",
+"step": "ran"
+},
+"ran.d99cc4d8": {
+"as": "carol",
+"channel": "c1.ch2",
+"command": "timeout $(timeout --foreground --version >/dev/null 2>&1 && echo --foreground) 3600 nc -l -p 9000 < /dev/null > /tmp/tree/top.bin 2>/dev/null",
 "step": "ran"
 },
 "ran.d9d7d9b0": {
@@ -7552,6 +7516,12 @@
 "command": "nc 10.9.9.1 40001 < file.bin 2>/dev/null",
 "step": "ran"
 },
+"ran.dba2f7e9": {
+"as": "root",
+"channel": "c1.ch1",
+"command": "timeout $(timeout --foreground --version >/dev/null 2>&1 && echo --foreground) 3600 nc -l -p 9001 < /dev/null > /tmp/tree/sub/nested.bin 2>/dev/null",
+"step": "ran"
+},
 "ran.dbf2136e": {
 "as": "alice",
 "channel": "t1",
@@ -7562,6 +7532,12 @@
 "as": "alice",
 "channel": "c1.ch1",
 "command": "id -u bob && id -g bob && printf '%s\\n' ~bob",
+"step": "ran"
+},
+"ran.dc9f4a7c": {
+"as": "alice",
+"channel": "t1",
+"command": "timeout $(timeout --foreground --version >/dev/null 2>&1 && echo --foreground) 3600 nc -l -p 9001 < /dev/null > /tmp/second.bin 2>/dev/null",
 "step": "ran"
 },
 "ran.dd1bcd89": {
@@ -7720,12 +7696,6 @@
 "command": "id -un",
 "step": "ran"
 },
-"ran.e371a71f": {
-"as": "alice",
-"channel": "t1",
-"command": "timeout 3600 nc -l -p 9001 < /dev/null > /tmp/second.bin 2>/dev/null",
-"step": "ran"
-},
 "ran.e3cfe604": {
 "as": "root",
 "channel": "c1.ch2",
@@ -7742,12 +7712,6 @@
 "as": "root",
 "channel": "c1.ch1",
 "command": "sh -c '[ -n \"$(find \"$1\" -prune -type d -user 0 2>/dev/null)\" ] || exit 0; chown -h 0:0 -- \"$1/in\" 2>/dev/null; chmod 0700 -- \"$1/in\" 2>/dev/null; left=; for d in in hold new; do for e in \"$1/$d\"/* \"$1/$d\"/.[!.]* \"$1/$d\"/..?*; do [ -e \"$e\" ] || [ -L \"$e\" ] || continue; if [ -d \"$e\" ] && [ ! -L \"$e\" ]; then left=\"$left $e\"; else rm -f -- \"$e\"; fi; done; rmdir -- \"$1/$d\" 2>/dev/null; done; rmdir -- \"$1\" && exit 0; echo \"left behind:${left:- (unknown)}\" >&2; exit 1' sh /tmp/otto-xfer-root-<R0>",
-"step": "ran"
-},
-"ran.e4358932": {
-"as": "root",
-"channel": "c1.ch2",
-"command": "timeout 3600 nc -l -p 9000 < /dev/null > /tmp/first.bin 2>/dev/null",
 "step": "ran"
 },
 "ran.e4688439": {
@@ -7814,6 +7778,12 @@
 "as": "erin",
 "channel": "c1.ch2",
 "command": "sh -c 'exec cat -- \"$1\" > \"$2\"' sh /tmp/otto-xfer-root-<R0>/hold/top.bin /tmp/tree/top.bin",
+"step": "ran"
+},
+"ran.e80556a6": {
+"as": "alice",
+"channel": "t2",
+"command": "timeout $(timeout --foreground --version >/dev/null 2>&1 && echo --foreground) 3600 nc -l -p 9000 < /dev/null > /tmp/first.bin 2>/dev/null",
 "step": "ran"
 },
 "ran.e8795572": {
@@ -7924,12 +7894,6 @@
 "command": "nc 10.9.9.1 40002 < /tmp/tree/top.bin 2>/dev/null",
 "step": "ran"
 },
-"ran.ede8020f": {
-"as": "alice",
-"channel": "c1.ch5",
-"command": "timeout 3600 nc -l -p 9000 < /dev/null > /tmp/otto-xfer-root-<R4>/in/top.bin 2>/dev/null",
-"step": "ran"
-},
 "ran.ee52c298": {
 "as": "root",
 "channel": "c1.ch1",
@@ -8038,6 +8002,18 @@
 "command": "chmod 640 -- /tmp/file.bin",
 "step": "ran"
 },
+"ran.f171a73e": {
+"as": "carol",
+"channel": "c1.ch1",
+"command": "timeout $(timeout --foreground --version >/dev/null 2>&1 && echo --foreground) 3600 nc -l -p 9001 < /dev/null > /tmp/tree/sub/nested.bin 2>/dev/null",
+"step": "ran"
+},
+"ran.f1c7fcc0": {
+"as": "bob",
+"channel": "t3",
+"command": "timeout $(timeout --foreground --version >/dev/null 2>&1 && echo --foreground) 3600 nc -l -p 9000 < /dev/null > /tmp/file.bin 2>/dev/null",
+"step": "ran"
+},
 "ran.f2e86247": {
 "as": "root",
 "channel": "c2.ch1",
@@ -8102,6 +8078,12 @@
 "as": "root",
 "channel": "c1.ch2",
 "command": "chown -h 1000 -- /tmp/otto-xfer-root-<R7>/hold/top.bin",
+"step": "ran"
+},
+"ran.f55276d5": {
+"as": "alice",
+"channel": "c1.ch1",
+"command": "timeout $(timeout --foreground --version >/dev/null 2>&1 && echo --foreground) 3600 nc -l -p 9000 < /dev/null > /tmp/otto-xfer-root-<R0>/in/file.bin 2>/dev/null",
 "step": "ran"
 },
 "ran.f5af69c6": {
@@ -8194,10 +8176,22 @@
 "command": "port=proc; if command -v ss >/dev/null 2>&1; then port=ss; elif command -v netstat >/dev/null 2>&1; then port=netstat; elif command -v python >/dev/null 2>&1 || command -v python3 >/dev/null 2>&1; then port=python; fi; listener=proc; if command -v ss >/dev/null 2>&1; then listener=ss; elif command -v netstat >/dev/null 2>&1; then listener=netstat; fi; echo \"$port $listener\"",
 "step": "ran"
 },
+"ran.f94f6cda": {
+"as": "alice",
+"channel": "c2.ch1",
+"command": "timeout $(timeout --foreground --version >/dev/null 2>&1 && echo --foreground) 3600 nc -l -p 9000 < /dev/null > /tmp/file.bin 2>/dev/null",
+"step": "ran"
+},
 "ran.f9534717": {
 "as": "alice",
 "channel": "c1.ch1",
 "command": "nc 10.9.9.1 40002 < /tmp/otto-xfer-root-<R1>/hold/top.bin 2>/dev/null",
+"step": "ran"
+},
+"ran.f9d00560": {
+"as": "bob",
+"channel": "t1",
+"command": "timeout $(timeout --foreground --version >/dev/null 2>&1 && echo --foreground) 3600 nc -l -p 9000 < /dev/null > /tmp/file.bin 2>/dev/null",
 "step": "ran"
 },
 "ran.f9f1645a": {
@@ -8216,6 +8210,12 @@
 "as": "alice",
 "channel": "c1.ch2",
 "command": "stat -c %s -- /tmp/file.bin 2>/dev/null || echo MISSING",
+"step": "ran"
+},
+"ran.faf5dcbd": {
+"as": "alice",
+"channel": "c1.ch3",
+"command": "timeout $(timeout --foreground --version >/dev/null 2>&1 && echo --foreground) 3600 nc -l -p 9000 < /dev/null > /tmp/otto-xfer-root-<R1>/in/file.bin 2>/dev/null",
 "step": "ran"
 },
 "ran.fba55e4b": {
