@@ -40,6 +40,7 @@ from otto.host.element import Element
 from otto.host.login_proxy import Cred
 from otto.host.unix_host import UnixHost
 from otto.logger.mode import LogMode
+from otto.utils import wait_for
 from tests.unit.host.test_session_terminal_mode import _PipeConnection, _PipeProcess
 
 home, mode = Path(sys.argv[1]), sys.argv[2]
@@ -171,6 +172,12 @@ async def slow_cleanup():
         say("CLEANED")
 
 
+def until_interrupted():
+    # Not signal.pause(): a signal that lands just before that call sleeps with
+    # it, its handler not run. A poll, as the phase itself has the wakeup fd.
+    wait_for(lambda: False, 30, interval=0.01, on_timeout="no signal ended the wait")
+
+
 if "phase" in mode:
     # No loop here: one would take the wakeup fd from the phase's watchdog.
     # Blocked before the watchdog exists, so that only sigwaitinfo takes it.
@@ -182,10 +189,10 @@ if "phase" in mode:
                 asyncio.run(waiting())
             else:
                 say("STARTED")
-                signal.pause()
+                until_interrupted()
         except KeyboardInterrupt:
             if "spent" in mode:
-                signal.pause()
+                until_interrupted()
             if "slow" in mode:
                 say("READY")
                 signal.sigwaitinfo({signal.SIGUSR1})
