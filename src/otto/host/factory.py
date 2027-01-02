@@ -3,24 +3,17 @@
 import itertools
 from dataclasses import dataclass
 from pathlib import PurePosixPath
-from typing import TYPE_CHECKING, Any
+from typing import Any
 
 from ..layout import validate_product_name
 from ..registry import resolved
 from .capability import (
-    menu_capabilities,
     option_default_selectors,
     preference_selectors,
     select_option_defaults,
     select_preferences,
 )
-from .construction import (
-    HostContext,
-    HostSpecInContext,
-    LabEntry,
-    _declared_default,
-    _effective_default,
-)
+from .construction import HostContext, HostSpecInContext, LabEntry
 from .dev_tool import apply_declared_dev_tools, apply_dev_tool_providers
 from .element import Element
 from .inventory_ref import InventoryRef, recording_fields
@@ -40,149 +33,7 @@ from .product import (
     validate_cov_dir,
 )
 from .remote_host import RemoteHost, make_host_id
-
-if TYPE_CHECKING:
-    from collections.abc import Sequence
-
-    from .specs import HostSpec
-
-# Names of the option tables accepted on host dicts and in
-# ``[host_preferences."<selector>"]`` blocks. Kept here as the canonical
-# option-key set; ``models.settings`` mirrors it and a drift test holds the two
-# in lockstep.
-#
-# Membership is what makes a table merge PER KEY across the profile / host /
-# product layers. A table left out still reaches the host — the plain dict
-# merge carries it — but the layers replace each other wholesale instead of
-# blending, so a product default and a host's own table cannot coexist.
-#
-# All but the last two are per-protocol. ``userland_options`` describes the DEVICE
-# rather than a connection to it, and is here for the same layering reason: an
-# os_profile can default a whole host class's answers while a single host pins
-# one key inline. ``reboot_options`` bounds the ``reboot`` verb, not a protocol, and
-# layers the same way.
-OPTIONS_KEYS: frozenset[str] = frozenset(
-    {
-        "ssh_options",
-        "telnet_options",
-        "sftp_options",
-        "scp_options",
-        "ftp_options",
-        "nc_options",
-        "userland_options",
-        "reboot_options",
-    }
-)
-
-
-_NO_TABLE: dict[str, Any] = {}
-"""An absent option table, as :func:`_merge_host_dict` overlays one (never written to)."""
-
-
-def _overlay(
-    tables: "Sequence[dict[str, Any]]",
-    *,
-    sources: "dict[str, int] | None",
-    prefix: "str | None" = None,
-) -> dict[str, Any]:
-    """Overlay *tables*, lowest first: each table's keys replace the earlier tables'.
-
-    The one precedence of :func:`_merge_host_dict`. With *sources*, also
-    record which table each surviving key came from, by its position in
-    *tables* (named ``<prefix>.<key>`` for an option table's key), which is
-    how a recorded build attributes the merge (:func:`otto.host.provenance.note_merge`).
-    """
-    merged: dict[str, Any] = {}
-    for rank, table in enumerate(tables):
-        merged.update(table)
-        if sources is not None:
-            for name in table:
-                sources[name if prefix is None else f"{prefix}.{name}"] = rank
-    return merged
-
-
-def _merge_host_dict(
-    host_data: dict[str, Any],
-    option_defaults: dict[str, dict[str, Any]] | None,
-    profile: OsProfile,
-    spec_cls: "type[HostSpec]",
-    *,
-    host_cls: "type[RemoteHost] | None" = None,
-    sources: "dict[str, int] | None" = None,
-) -> dict[str, Any]:
-    """Precedence-merge profile defaults, host fields, and product option defaults into one dict.
-
-    Scalars: host > profile, with one exception: when the host entry writes a
-    capability list (``valid_transfers`` and so on) but not its pin, the
-    profile's pin for that capability is dropped, so the entry's list is
-    honoured as written and its first entry is the default. ``*_options``
-    tables, per key, lowest→highest: profile default < host field < product
-    ``[host_preferences]`` value. Only option keys the target spec declares
-    are merged.
-
-    A capability list neither the entry nor the profile writes is *host_cls*'s
-    own default list when the class redeclared it and the spec did not, so a
-    host class that redeclares only its list selects the same default here as
-    when built directly.
-
-    The layers are overlaid by :func:`_overlay`, in the order of
-    :data:`~otto.host.provenance.PROFILE_RANK`,
-    :data:`~otto.host.provenance.HOST_RANK` and
-    :data:`~otto.host.provenance.PREFERENCE_RANK`. *sources*, when given (a
-    recorded build), is filled with each merged value's layer.
-    """
-    defaults = profile.fields.defaults.thaw_json()
-    for cap in menu_capabilities(getattr(spec_cls, "_host_family", None)):
-        if cap.menu_field in host_data and cap.pin_field not in host_data:
-            defaults.pop(cap.pin_field, None)
-    merged = _overlay((defaults, host_data), sources=sources)
-    if host_cls is not None:
-        _fill_class_menus(merged, host_cls, spec_cls)
-
-    option_defaults = option_defaults or {}
-    opt_keys = OPTIONS_KEYS & set(spec_cls.model_fields)
-    for key in opt_keys:
-        p = defaults.get(key)
-        h = host_data.get(key)
-        d = option_defaults.get(key)
-        if sources is not None:
-            sources.pop(key, None)  # a table is attributed per key, below
-        table = _overlay(
-            (
-                p if isinstance(p, dict) else _NO_TABLE,
-                h if isinstance(h, dict) else _NO_TABLE,
-                d if isinstance(d, dict) else _NO_TABLE,
-            ),
-            sources=sources,
-            prefix=key,
-        )
-        if table:
-            merged[key] = table
-        else:
-            merged.pop(key, None)
-    return merged
-
-
-def _fill_class_menus(
-    merged: dict[str, Any], host_cls: "type[RemoteHost]", spec_cls: "type[HostSpec]"
-) -> None:
-    """Set each unwritten capability list in *merged* to *host_cls*'s own default list.
-
-    Only where the class redeclared the list and the spec did not: a spec that
-    declares its own default list keeps it, and a stock host's entry stays as
-    written.
-
-    This is the lab path's counterpart of the constructor, where the class's
-    field default applies by itself; :func:`~otto.host.construction._effective_default`
-    is the same idea for a scalar field.
-    """
-    for cap in menu_capabilities(getattr(spec_cls, "_host_family", None)):
-        if cap.menu_field in merged:
-            continue
-        spec_default = spec_cls.model_fields[cap.menu_field].get_default(call_default_factory=True)
-        own = _declared_default(host_cls, cap.menu_field, call_factory=True)
-        if spec_default == cap.default_menu and own is not None and own != spec_default:
-            merged[cap.menu_field] = own
+from .resolution import effective_default, overlay
 
 
 def _attributing() -> bool:
@@ -313,15 +164,10 @@ def _pipeline(
     profile = resolve_os_profile(name=selector, data=_data(profiles))
     entry = HOST_CLASSES.get(profile.base)
     spec_cls = resolved(entry.spec)
-    # A recorded build (`otto lab explain`) collects each value's layer from
-    # the merge that decides it, and notes the final merge's once, below.
-    sources: "dict[str, int] | None" = {} if _attributing() else None
     host_cls = resolved(entry.cls)
-    merged = _merge_host_dict(
-        host_data, None, profile, spec_cls, host_cls=host_cls, sources=sources
-    )
-    merged["os_type"] = selector
-    spec = spec_cls.model_validate(merged)
+    overlaid = overlay(host_data, None, profile, spec_cls, host_cls=host_cls)
+    overlaid.values["os_type"] = selector
+    spec = spec_cls.model_validate(overlaid.values)
     # The id composes from the VALIDATED spec: a profile may default board or
     # slot, and a lax slot ("03", 3.0) reads as the int the built host keeps.
     host_id = make_host_id(element.name, spec.board, spec.slot)
@@ -335,15 +181,13 @@ def _pipeline(
         flat = select_preferences(preferences, host_id)
         option_defaults = select_option_defaults(preferences, host_id)
         if option_defaults:
-            sources = None if sources is None else {}
-            merged = _merge_host_dict(
-                host_data, option_defaults, profile, spec_cls, host_cls=host_cls, sources=sources
-            )
-            merged["os_type"] = selector
-            spec = spec_cls.model_validate(merged)
-    if sources is not None:
+            overlaid = overlay(host_data, option_defaults, profile, spec_cls, host_cls=host_cls)
+            overlaid.values["os_type"] = selector
+            spec = spec_cls.model_validate(overlaid.values)
+    # A recorded build (`otto lab explain`) notes the final overlay's layers, once.
+    if _attributing():
         _note_merge(
-            sources=sources,
+            sources=overlaid.ranks,
             host_data=host_data,
             profile=profile,
             preferences=preferences or {},
@@ -420,7 +264,7 @@ def host_identity(
     return HostIdentity(
         id=hc.context.host_id,
         ip=spec.ip,
-        docker_capable=bool(_effective_default(spec, hc.context.entry.cls, "docker_capable")),
+        docker_capable=bool(effective_default(spec, hc.context.entry.cls, "docker_capable")),
         board=spec.board,
         slot=spec.slot,
         docker_priority=int(getattr(spec, "docker_priority", 0)),

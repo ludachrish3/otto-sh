@@ -280,36 +280,6 @@ def check_coverage(where: str, cls: type, spec: type) -> None:
         )
 
 
-def _declared_default(cls: object, name: str, *, call_factory: bool = False) -> object:
-    """Return the default *cls* declares for dataclass field *name*, else ``None``.
-
-    ``None`` too when the field is absent, or declares a default factory and
-    *call_factory* is false; with *call_factory*, the factory's fresh value.
-    """
-    declared = getattr(cls, "__dataclass_fields__", {}).get(name)
-    if declared is None:
-        return None
-    if declared.default is not dataclasses.MISSING:
-        return declared.default
-    if call_factory and declared.default_factory is not dataclasses.MISSING:
-        return declared.default_factory()
-    return None
-
-
-def _effective_default(
-    spec: object, cls: object, name: str, *, call_factory: bool = False
-) -> object:
-    """Return the value field *name* reaches the host with: the entry's, else *cls*'s default.
-
-    A field the entry set (directly or through its profile) is forwarded, so
-    its value wins; an omitted one is not, so the host class's own declared
-    default applies (:func:`_declared_default`).
-    """
-    if name in getattr(spec, "model_fields_set", ()):
-        return getattr(spec, name, None)
-    return _declared_default(cls, name, call_factory=call_factory)
-
-
 def profile_inputs(spec: type) -> frozenset[str]:
     """Return the fields a profile default may set on *spec*: all but ``os_type`` and Consume."""
     return frozenset(

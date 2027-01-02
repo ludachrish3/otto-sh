@@ -102,7 +102,7 @@ def test_mutating_the_callers_preferences_after_validation_does_not_change_the_b
 
     The selection list is copied by select_preferences into the context, and the context again
     into the record. The option table is copied four times before it reaches the record:
-    select_option_defaults builds new tables, _merge_host_dict spreads them, the structural parse
+    select_option_defaults builds new tables, overlay spreads them, the structural parse
     turns the table into a TelnetOptionsSpec, and the record deep-copies the values. Skipping the
     structural parse alone reddens the build.inputs assertion, with an AttributeError, because the
     table then reaches the record as a plain dict; dropping any one of the other three copies

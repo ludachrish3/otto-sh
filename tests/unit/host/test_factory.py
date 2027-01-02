@@ -9,14 +9,13 @@ from otto.host.element import Element
 from otto.host.embedded_filesystem import FatRamFileSystem
 from otto.host.embedded_host import EmbeddedHost, ZephyrHost
 from otto.host.factory import (
-    _merge_host_dict,
     create_host_from_dict,
     validate_host_dict,
 )
 from otto.host.login_proxy import Cred
 from otto.host.options import SnmpOptions
 from otto.host.os_profile import OsProfile, ProfileContext, ProfileFields, register_os_profile
-from otto.host.provenance import HOST_RANK, PROFILE_RANK
+from otto.host.resolution import HOST_RANK, PROFILE_RANK, overlay
 from otto.host.specs import UnixHostSpec
 from otto.host.toolchain import Toolchain
 from otto.host.unix_host import UnixHost
@@ -1129,22 +1128,16 @@ def _profile(**defaults):
 def test_a_profile_pin_is_not_carried_under_an_entry_list(cap):
     head, other = cap.default_menu[0], "x"
     profile = _profile(**{cap.pin_field: head, cap.menu_field: [head, other]})
-    sources: dict[str, int] = {}
-    merged = _merge_host_dict(
-        {cap.menu_field: [other]}, None, profile, UnixHostSpec, sources=sources
-    )
-    assert cap.pin_field not in merged
-    assert cap.pin_field not in sources
-    assert sources[cap.menu_field] == HOST_RANK
+    written = overlay({cap.menu_field: [other]}, None, profile, UnixHostSpec)
+    assert cap.pin_field not in written.values
+    assert cap.pin_field not in written.ranks
+    assert written.ranks[cap.menu_field] == HOST_RANK
     # the entry's own pin stays, and with no entry list the profile's pin stays
-    both = _merge_host_dict(
-        {cap.menu_field: [other], cap.pin_field: other}, None, profile, UnixHostSpec
-    )
-    assert both[cap.pin_field] == other
-    sources = {}
-    kept = _merge_host_dict({}, None, profile, UnixHostSpec, sources=sources)
-    assert kept[cap.pin_field] == head
-    assert sources[cap.pin_field] == PROFILE_RANK
+    both = overlay({cap.menu_field: [other], cap.pin_field: other}, None, profile, UnixHostSpec)
+    assert both.values[cap.pin_field] == other
+    kept = overlay({}, None, profile, UnixHostSpec)
+    assert kept.values[cap.pin_field] == head
+    assert kept.ranks[cap.pin_field] == PROFILE_RANK
 
 
 def test_a_users_profile_pin_and_list_yield_to_an_entry_list():

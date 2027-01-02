@@ -16,10 +16,10 @@ from typing import TYPE_CHECKING, Any, TypeVar
 from ...logger.mode import LogMode
 from ...models.base import Cred, cred_identity
 from ..connections import teardown_step
-from ..construction import _effective_default
 from ..errors import HostKeyRefusedError
 from ..login_proxy import LoginProxyError, cred_for, default_login
 from ..os_profile import copy_host
+from ..resolution import effective_default
 from ..transport import HopTransportTornDownError
 from .verdict import State
 
@@ -76,7 +76,7 @@ def ordinary_options(host: object, key: str) -> dict[str, Any]:
     if spec is None:
         table = getattr(host, key, None)
     else:
-        table = _effective_default(spec, type(host), key, call_factory=True)
+        table = effective_default(spec, type(host), key, call_factory=True)
     names = (*SERVER_FIELDS, *OF_THE_DECLARED_PORT)
     return {name: getattr(table, name) for name in names if hasattr(table, name)}
 

@@ -481,10 +481,11 @@ def test_explain_output_holds_no_secret(tmp_path, otto_home, cli):
 
 
 def test_recording_is_a_noop_outside_explain(tmp_path, otto_home, monkeypatch):
-    """Dispatch without explain records nothing and builds nothing, per entry or per field.
+    """Dispatch without explain records nothing, per entry or per field.
 
     Every site asks :func:`~otto.host.inventory_ref.recording_fields` first, so
-    no entry key, entry trace, winner or note is built. Inside
+    no entry key, entry trace, winner or note is built (the layers the overlay
+    names in every build are not among them). Inside
     :func:`~otto.host.provenance.recording` the same build notes every field.
     """
     sut = _with_store(

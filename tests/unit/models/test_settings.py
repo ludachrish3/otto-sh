@@ -560,8 +560,8 @@ def test_settings_host_preferences_rejects_bad_selector_regex():
         )
 
 
-def test_host_default_option_keys_match_factory_options_keys():
-    from otto.host.factory import OPTIONS_KEYS
+def test_host_default_option_keys_match_the_tables_that_merge_by_key():
+    from otto.host.resolution import OPTIONS_KEYS
     from otto.models.settings import _HOST_DEFAULT_OPTION_SPECS
 
     assert set(_HOST_DEFAULT_OPTION_SPECS) == OPTIONS_KEYS
