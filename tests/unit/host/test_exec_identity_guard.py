@@ -14,12 +14,14 @@ spawned on its own pty (a real ``su`` session is on a terminal too); the
 inside it, as ``su`` starts one.
 """
 
+import asyncio
 import getpass
 import shlex
 from pathlib import Path
 
 import pytest
 
+from otto.host import login_proxy
 from otto.host.command_frame import IDENTITY_MARK_PREFIX, BashFrame, ExecInput
 from otto.host.exit_status import ran_to_its_end
 from otto.host.login_proxy import LoginProxyError, prove_identity
@@ -162,6 +164,33 @@ async def test_a_shell_that_cannot_say_who_it_is_is_no_proof():
             marking=BashFrame().identity_mark_statement(mark="0123abcd4567ef89"),
         )
         assert proven is False
+
+
+@pytest.mark.asyncio
+async def test_a_shell_slower_than_the_probe_window_is_still_proven():
+    """A starved shell answers each probe after its window, and the proof still reads it (#1904).
+
+    A DEBUG trap makes every command the switched shell runs take 0.1 s, so the
+    probe line takes about a second: longer than its window, and the proof's
+    resends reach the shell faster than it runs them.
+    """
+    async with pty_session("bash") as session:
+        await session.send(f"{_inner('bash')}\n")
+        assert (await session.run_cmd(cmd="trap 'sleep 0.1' DEBUG", timeout=5)).retcode == 0
+        loop = asyncio.get_running_loop()
+        started = loop.time()
+        proven = await prove_identity(
+            proxy_io(session, lambda *_: None, lambda *_: None),
+            host_id="pty",
+            user=_ME,
+            marking=BashFrame().identity_mark_statement(mark="0123abcd4567ef89"),
+        )
+        assert loop.time() - started > login_proxy._RESYNC_PROBE_TIMEOUT, (
+            "the shell answered within one probe window: this test no longer starves it"
+        )
+        assert proven is True
+        after = await session.run_cmd(cmd="echo next", timeout=30)
+        assert after.output == "next", "the resends' answers do not reach the next command"
 
 
 @pytest.mark.asyncio
