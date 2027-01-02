@@ -238,6 +238,33 @@ def test_second_signal_during_teardown_abandons_sweep_and_runs_hooks():
     assert hook_ran == [True]
 
 
+def test_an_error_whose_cleanup_is_abandoned_runs_the_hooks_and_is_still_raised():
+    """The hooks put the terminal and the link timers right, whatever status the run ends with."""
+    host = _SlowCloseHost()
+    hook_ran: list[bool] = []
+    unregister = register_force_exit_hook(lambda: hook_ran.append(True))
+    ctrl = _controller()
+    background: "list[asyncio.Task[None]]" = []  # keeps the fire-and-forget task referenced
+
+    async def two_signals_when_sweep_starts() -> None:
+        await host.close_started.wait()
+        ctrl._on_signal(signal.SIGINT)
+        ctrl._on_signal(signal.SIGINT)
+
+    async def body() -> None:
+        register_duck(host, asyncio.get_running_loop())
+        background.append(asyncio.ensure_future(two_signals_when_sweep_starts()))
+        raise ValueError("the body failed")
+
+    try:
+        with pytest.raises(ValueError, match="the body failed"):
+            run_command(body(), _controller=ctrl)
+    finally:
+        unregister()
+    assert ctrl.forced is True
+    assert hook_ran == [True]
+
+
 @pytest.mark.asyncio
 async def test_first_signal_schedules_deadline_and_expiry_forces():
     """Deadline expiry and a second signal funnel into the same force event —

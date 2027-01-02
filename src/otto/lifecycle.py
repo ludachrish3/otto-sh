@@ -1518,6 +1518,8 @@ def _exit_if_stopped(ctrl: _CommandRun, error: BaseException) -> None:
         signum = signal.SIGINT
     if not late and not isinstance(error, (_InterruptedCommand, _ForcedStop)):
         if signum is None or not yields_to_signal(error):
+            if ctrl.forced:  # the error stands, and the hooks run all the same
+                _run_force_exit_hooks()
             return
         logger.warning(f"otto: stopped by {signal.Signals(signum).name}, after: {error!r}")
     _exit_with(1 if signum is None else 128 + signum, forced=ctrl.forced)
