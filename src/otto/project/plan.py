@@ -24,6 +24,7 @@ from ..host.product import (
     gcda_remove_files,
     plan_of,
     planned_final_path,
+    sharing_scans,
 )
 from ..host.toolchain import toolchain_removal_command
 from ..instruction_catalog import PREVIEWABLE_INSTRUCTIONS
@@ -573,16 +574,19 @@ def plan_instruction(
                 phases = [p for p in _preview_phases(name, actions, project, False) if p]
                 if not uninstall_replaced:
                     _plan_phases(project_plan, phases, project.name, "uninstall")
-                project_plan.hosts += [
-                    _cleanup_host_plan(
-                        host,
-                        project,
-                        uninstall_replaced=uninstall_replaced,
-                        product_logs=cleanup.product_logs,
-                    )
-                    for phase in phases
-                    for host in phase
-                ]
+                # Each host's sweep line asks which products are instrumented:
+                # one block, so a product the fleet shares is read once.
+                with sharing_scans():
+                    project_plan.hosts += [
+                        _cleanup_host_plan(
+                            host,
+                            project,
+                            uninstall_replaced=uninstall_replaced,
+                            product_logs=cleanup.product_logs,
+                        )
+                        for phase in phases
+                        for host in phase
+                    ]
             else:
                 project_plan.hosts += [HostPlan(host.id) for host in actions.ctx.all_hosts()]
             plans.append(project_plan)

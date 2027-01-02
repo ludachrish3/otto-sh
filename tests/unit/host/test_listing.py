@@ -877,18 +877,25 @@ def test_two_provider_products_of_one_class_keep_their_own_verdicts(ingest):
     assert [(r.name, r.instrumented) for r in rows] == [("a", "yes"), ("b", "no")]
 
 
-def test_a_declared_product_on_three_hosts_scans_its_artifact_once(ingest, tmp_path, monkeypatch):
-    from otto.host import listing as listing_mod
+def _counting_reads(monkeypatch, after_first=None) -> list:
+    """Every path ``_scan_file`` opens, in order; *after_first* runs once, after the first."""
+    import otto.host.product as product_mod
 
-    artifact = _artifact(tmp_path, "agent.bin", b"plain")
-    scanned: list[Path] = []
+    opened: list = []
+    real = product_mod._scan_file
 
-    def counting_scan(path):
-        scanned.append(path)
-        return False
+    def counting(path):
+        found = real(path)
+        opened.append(path)
+        if after_first is not None and len(opened) == 1:
+            after_first()
+        return found
 
-    monkeypatch.setattr(listing_mod, "scan_for_instrumentation", counting_scan)
-    monkeypatch.setattr("otto.host.product.scan_for_instrumentation", counting_scan)
+    monkeypatch.setattr(product_mod, "_scan_file", counting)
+    return opened
+
+
+def _declared_on_three_hosts(ingest, tmp_path, artifact):
     projects = [
         fake_project(
             "project1",
@@ -899,10 +906,43 @@ def test_a_declared_product_on_three_hosts_scans_its_artifact_once(ingest, tmp_p
         )
     ]
     lab = ingest(projects, [_host("test1"), _host("test2"), _host("test3")])
-    scanned.clear()
-    (row,) = listing.lab_rows(lab, projects, "products").rows
+    return lambda: listing.lab_rows(lab, projects, "products").rows
+
+
+def test_a_declared_product_on_three_hosts_reads_its_artifact_once(ingest, tmp_path, monkeypatch):
+    artifact = _artifact(tmp_path, "agent.bin", b"plain")
+    rows = _declared_on_three_hosts(ingest, tmp_path, artifact)
+    opened = _counting_reads(monkeypatch)
+    (row,) = rows()
     assert (row.instrumented, row.hosts) == ("no", ["test1", "test2", "test3"])
-    assert scanned == [artifact]
+    assert opened == [artifact]
+
+
+def test_a_later_listing_sees_a_rebuilt_artifact(ingest, tmp_path, monkeypatch):
+    artifact = _artifact(tmp_path, "agent.bin", b"plain")
+    rows = _declared_on_three_hosts(ingest, tmp_path, artifact)
+    opened = _counting_reads(monkeypatch)
+    assert [r.instrumented for r in rows()] == ["no"]
+    artifact.write_bytes(b"rebuilt __gcov_init")
+    assert [r.instrumented for r in rows()] == ["yes"]
+    assert opened == [artifact, artifact]
+
+
+def test_an_artifact_rebuilt_during_a_listing_is_shown_as_each_host_read_it(
+    ingest, tmp_path, monkeypatch
+):
+    # The verdict is shared for the file's state, never for the definition: a
+    # rebuild between two hosts is read again, as an unshared scan would.
+    artifact = _artifact(tmp_path, "agent.bin", b"plain")
+    rows = _declared_on_three_hosts(ingest, tmp_path, artifact)
+    opened = _counting_reads(
+        monkeypatch, after_first=lambda: artifact.write_bytes(b"rebuilt __gcov_init")
+    )
+    assert [(r.instrumented, r.hosts) for r in rows()] == [
+        ("no", ["test1"]),
+        ("yes", ["test2", "test3"]),
+    ]
+    assert opened == [artifact, artifact]
 
 
 def test_instrumented_cell_for_a_code_dev_tool_that_says_so(ingest):

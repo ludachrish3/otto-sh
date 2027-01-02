@@ -33,7 +33,15 @@ and the reference can link them. The public names are on :doc:`/api/host/product
 
 .. autofunction:: otto.host.product.cov_dir_of
 
+.. autofunction:: otto.host.product.is_instrumented
+
 .. autofunction:: otto.host.product.instrumented_products
+
+.. autofunction:: otto.host.product.instrumented_by_host
+
+.. autofunction:: otto.host.product.any_instrumented
+
+.. autofunction:: otto.host.product.product_verdicts
 
 .. autofunction:: otto.host.product.cov_dir_products
 

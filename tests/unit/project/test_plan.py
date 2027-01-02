@@ -664,6 +664,58 @@ def test_cleanup_lists_the_coverage_sweep_per_instrumented_product(monkeypatch):
     assert gcda_remove_dirs("/var/cov/api") + " (elevated)" in host.gaps[0]
 
 
+class _ScannedCovPlanned(_CovPlanned):
+    """A :class:`_CovPlanned` whose verdict is the scan of a real artifact."""
+
+    def __init__(self, name, owner, cov_dir, artifact):
+        super().__init__(name, owner, cov_dir)
+        self.artifact = artifact
+
+    def instrumented(self):
+        from otto.host.product import scan_for_instrumentation
+
+        return scan_for_instrumentation(self.artifact)
+
+
+def _counting_scans(monkeypatch) -> list:
+    """Every path ``_scan_file`` opens, in order."""
+    import otto.host.product as product_mod
+
+    opened: list = []
+    real = product_mod._scan_file
+    monkeypatch.setattr(product_mod, "_scan_file", lambda p: opened.append(p) or real(p))
+    return opened
+
+
+def _sweep_preview(monkeypatch, artifact):
+    hosts = [
+        _Host(f"h{i}", products=[_ScannedCovPlanned("app", "r1", "/tmp/app-cov", artifact)])
+        for i in range(3)
+    ]
+    ctx = _Ctx(hosts)
+    _wire(monkeypatch, ["r1"], ctx)
+    [project] = plan_instruction(name="cleanup", ctx=ctx, kwargs={"product_logs": False})
+    return [bool(h.gaps) for h in project.hosts]
+
+
+def test_the_cleanup_preview_reads_an_artifact_three_hosts_share_once(monkeypatch, tmp_path):
+    artifact = tmp_path / "app.bin"
+    artifact.write_bytes(b"\x7fELF __gcov_init\0")
+    opened = _counting_scans(monkeypatch)
+    assert _sweep_preview(monkeypatch, artifact) == [True, True, True]
+    assert opened == [artifact]
+
+
+def test_a_later_cleanup_preview_sees_a_rebuilt_artifact(monkeypatch, tmp_path):
+    artifact = tmp_path / "app.bin"
+    artifact.write_bytes(b"\x7fELF plain build")
+    opened = _counting_scans(monkeypatch)
+    assert _sweep_preview(monkeypatch, artifact) == [False, False, False]
+    artifact.write_bytes(b"\x7fELF __gcov_init\0")
+    assert _sweep_preview(monkeypatch, artifact) == [True, True, True]
+    assert opened == [artifact, artifact]
+
+
 def test_cleanup_lists_no_sweep_without_an_instrumented_product(monkeypatch):
     embedded = _CovPlanned("fw", "r1", "/tmp/fw", kind="embedded")
     ctx = _Ctx([_cleanup_host(), _Host("h2", products=[embedded])])
