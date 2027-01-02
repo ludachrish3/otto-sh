@@ -16,9 +16,8 @@ from tests.e2e.cov._kmodcov_cells import build_module_in_column
 
 FIRST_SAMPLE = 50
 """Late enough to leave out what the first rounds alone cost, and early enough that most rounds
-lie between the two samples. The kernel's own memory has not settled by then: 6.17's plain guest
-goes on taking some until about round 1,200 (measured 2027-01-01), which is why a guest may run
-more rounds than the others, and why a control boot's loss is taken off."""
+lie between the two samples. The kernel's own memory has not settled by then, which is why a
+control boot's loss is taken off."""
 
 MIN_ROUNDS = 100
 """Fewer rounds leave too few between the samples for a leak to stand out."""
@@ -35,35 +34,25 @@ would do: the kernel marks memory with such bytes itself."""
 
 ALLOWANCE_KB: "dict[str, int]" = {
     "kg2616-64": 256,
-    "kg2616-64-plain": 256,
     "kg2616-32": 256,
-    "kg2616-32-plain": 256,
     "kg2625-64": 256,
-    "kg2625-64-plain": 256,
     "kg2625-32": 256,
-    "kg2625-32-plain": 256,
     "kg2632-64": 256,
-    "kg2632-64-plain": 256,
     "kg313-64": 256,
-    "kg313-64-plain": 256,
     "kg44-64": 324,
-    "kg44-64-plain": 256,
     "kg54-64": 256,
-    "kg54-64-plain": 256,
     "kg515-64": 256,
-    "kg515-64-plain": 256,
     "kg515-32": 256,
-    "kg515-32-plain": 256,
     "kg617-64": 256,
-    "kg617-64-plain": 256,
 }
 """Per guest, the most a boot may lose beyond its control, in KiB.
 
 One and a half times the largest loss of the two boots of a full run, and at least 256.
-Where the two were more than 100 apart, six boots were measured (2026-12-30): 2.6.16's
-32-bit plain and 64-bit debug guests, 4.4's debug guest and 5.15's 64-bit plain guest. 4.4's
-lost between -208 and 216, and its three control boots alone were 192 apart. A loss that
-keeps growing with the rounds is a leak to find, not a number to put here."""
+Where the two were more than 100 apart, six boots were measured (2026-12-30): 2.6.16's 64-bit
+guest and 4.4's. 4.4's lost between -208 and 216, and its three control boots alone were 192
+apart. A loss that keeps growing with the rounds is a leak to find, not a number to put here.
+
+The guests are ``memory_guests()``: no plain image is compared."""
 
 
 @dataclass(frozen=True)

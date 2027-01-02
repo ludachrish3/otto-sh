@@ -1803,8 +1803,8 @@ KMODCOV_MEMORY_BOOT ?=
 KMODCOV_LEAK ?=
 COMMA := ,
 # The bound on each leg: a stop for a hung bed. The stability lane, the longer one, took
-# up to 30,061 s for all 22 guests together (measured 2026-12-31). By that pace 6.17's longer
-# boots, the two proofs of the memory check and a memory boot add some 6,500 s.
+# up to 30,061 s for all 22 guests together (measured 2026-12-31). The plain guests had control
+# boots then; the two proofs of the memory check and the memory boot are new since.
 KMODCOV_NIGHTLY_LEG_TIMEOUT := 45000s
 # A run told to end first stops its guest and clears the build trees it staged.
 KMODCOV_STOP := --kill-after=180s

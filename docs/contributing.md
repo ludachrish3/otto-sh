@@ -904,7 +904,7 @@ fails.
 
 These jobs do not have the 85 minutes of the other lanes. A leg may take twice its planned time. The step that
 runs the legs has the sum of their limits and some room, and the job has the sum of its steps' limits
-and some room, from 90 to 180 minutes. So a test or a leg that hangs is stopped first, and the job still
+and some room, from 90 to 160 minutes. So a test or a leg that hangs is stopped first, and the job still
 has time to save what it has. The steps that fetch the kernel's files and bring the bed up have limits
 too. Those that every lane has before its tests, such as the checkout and the download of the base
 images, have none: one that hangs lasts until the job's limit ends it.

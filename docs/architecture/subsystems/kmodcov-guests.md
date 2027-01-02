@@ -72,10 +72,11 @@ Each kernel has up to three images, and each serves different tests:
 The two lanes are `make kmodcov-nightly`, and both run with gcc or with clang 21. In short:
 
 - **Stability:** hundreds of rounds of load, use and unload in one boot, each guest with its own
-  number of rounds. Every round's counts must be the same, the kernel log clean, and the memory the
-  kernel lost within the guest's allowance, after the loss of a control boot without the
-  library is taken off. `kg313-64` has a longer boot of its own for the memory. On two plain guests a
-  module that leaks on purpose proves that the memory check sees a leak.
+  number of rounds. Every round's counts must be the same and the kernel log clean. On a debug guest
+  the memory the kernel lost must also be within the guest's allowance, after the loss of a control
+  boot without the library is taken off. `kg313-64` has a longer boot of its own for the memory. On
+  two of the guests without a leak detector, a module that leaks on purpose proves that the memory
+  check sees a leak.
 - **Chaos:** dumps and unloads during races, disk faults and failed allocations. Whether a full disk
   destroys a valid counter file is luck, so that scenario counts such files and demands none.
 

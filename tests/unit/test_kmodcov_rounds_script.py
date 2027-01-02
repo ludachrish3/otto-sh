@@ -16,7 +16,7 @@ import pytest
 
 from tests._fixtures.kmodcov_image_config import checks_of
 from tests._fixtures.kmodcov_kernel_log import checkpoint_faults
-from tests._fixtures.kmodcov_routes import stability_guests
+from tests._fixtures.kmodcov_routes import memory_guests
 from tests.e2e.cov import _kmodcov_memory as memory
 from tests.e2e.cov import _kmodcov_rounds as rounds
 from tests.e2e.cov._kmodcov_lanes import StabilityCase
@@ -447,8 +447,8 @@ def test_the_leaking_module_writes_the_text_that_is_looked_for():
     assert f'snprintf(lost, leak, "{memory.PLANTED_TEXT.decode()}");' in source
 
 
-def test_every_guest_of_the_lane_has_a_measured_allowance():
-    assert list(memory.ALLOWANCE_KB) == stability_guests()
+def test_every_guest_whose_memory_is_compared_has_a_measured_allowance():
+    assert list(memory.ALLOWANCE_KB) == memory_guests()
 
 
 def test_a_waiting_script_is_told_apart_and_its_pause_is_no_round():
@@ -675,7 +675,11 @@ def test_a_loss_over_the_limit_fails_the_boot_that_is_judged_for_it(booted):
     with pytest.raises(AssertionError, match="lost 300 KiB more"):
         _run(booted, ROUNDS_TEST, StabilityCase("kg313-64", 1, 700, "gcc", "memory"))
     with pytest.raises(AssertionError, match="lost 300 KiB more"):
-        _run(booted, ROUNDS_TEST, StabilityCase("kg313-64-plain", 1, 300, "gcc", "ordinary"))
+        _run(booted, ROUNDS_TEST, StabilityCase("kg54-64", 1, 300, "gcc", "ordinary"))
+    plain = StabilityCase("kg313-64-plain", 1, 300, "gcc", "ordinary")
+    noted = _run(booted, ROUNDS_TEST, plain)
+    assert noted["memory_judged"] is False
+    assert noted["memory_control_kb"] is None
     # The ordinary boot of that guest measures it all the same, and keeps every other check.
     ordinary = StabilityCase("kg313-64", 1, 150, "gcc", "ordinary")
     noted = _run(booted, ROUNDS_TEST, ordinary, control=7)
@@ -687,7 +691,7 @@ def test_a_loss_over_the_limit_fails_the_boot_that_is_judged_for_it(booted):
 
 
 def test_the_planted_leak_is_found_by_the_memory_check_and_by_nothing_else(booted):
-    case = StabilityCase("kg54-64-plain", 1, 300, "gcc", "leaking", 4096)
+    case = StabilityCase("kg2616-32", 1, 300, "gcc", "leaking", 4096)
     booted.lost = 1000
     assert _run(booted, LEAK_TEST, case)["memory_judged"] is True
     booted.faults = ["round 7 dump: demo_main.c:1 counts 2, not 1"]
@@ -702,7 +706,7 @@ def test_the_planted_leak_is_found_by_the_memory_check_and_by_nothing_else(boote
     ("test", "case"),
     [
         (ROUNDS_TEST, StabilityCase("kg54-64", 1, 300, "gcc", "ordinary")),
-        (LEAK_TEST, StabilityCase("kg54-64-plain", 1, 300, "gcc", "leaking", 4096)),
+        (LEAK_TEST, StabilityCase("kg2616-32", 1, 300, "gcc", "leaking", 4096)),
     ],
     ids=["rounds", "leak"],
 )

@@ -19,6 +19,7 @@ from tests._fixtures.kmodcov_routes import (
 )
 from tests._fixtures.paths import CHECKOUT_ROOT
 from tests.e2e.cov import _kmodcov_lanes as lanes
+from tests.e2e.cov import _kmodcov_memory as memory
 from tests.e2e.cov._kmodcov_cells import cell
 
 # It tests the kernel-coverage lanes' helpers, which run on one Python only.
@@ -202,7 +203,7 @@ def test_a_loss_on_purpose_is_refused_where_nothing_would_see_it(monkeypatch):
     monkeypatch.setenv(LEAK, "4096")
     assert {c.rounds for c in lanes.stability_cases()} == {300}
     monkeypatch.setenv(ROUNDS, "20")
-    with pytest.raises(ValueError, match="no memory check to fail"):
+    with pytest.raises(ValueError, match="kg54-64 would have none to fail"):
         lanes.stability_cases()
     monkeypatch.setenv(ROUNDS, "")
     monkeypatch.setenv(LEAK, "4k")
@@ -253,9 +254,8 @@ def test_the_boots_are_a_positive_number_and_two_when_unsaid(monkeypatch):
         lanes.stability_cases()
 
 
-def test_each_guest_runs_as_many_rounds_as_it_takes_to_judge_it():
+def test_each_guest_runs_300_rounds_or_as_many_as_its_lock_prover_lasts():
     rounds = {c.guest: c.rounds for c in lanes.stability_cases()}
-    assert rounds.pop("kg617-64-plain") == 1200
     short = {"kg2625-32", "kg2625-64", "kg2632-64", "kg313-64"}
     assert {g for g, n in rounds.items() if n == 150} == short
     assert {n for g, n in rounds.items() if g not in short} == {300}
@@ -291,9 +291,17 @@ def test_one_guests_memory_is_judged_in_a_boot_of_its_own(monkeypatch):
     assert (ordinary.rounds, ordinary.proves_locking, ordinary.memory_judged) == (150, True, False)
     assert (memory.rounds, memory.proves_locking, memory.memory_judged) == (700, False, True)
     assert {c.guest for c in lanes.stability_cases() if c.workload == "memory"} == {"kg313-64"}
-    # Everywhere else the ordinary boots prove the locking and are judged.
+    # Everywhere else the ordinary boots prove the locking, and a debug guest's are judged.
     others = [c for c in lanes.stability_cases() if c.guest != "kg313-64"]
-    assert all(c.proves_locking and c.memory_judged for c in others)
+    assert all(c.proves_locking for c in others)
+    assert {c.guest for c in others if c.memory_judged} == set(round_trip_guests()) - {"kg313-64"}
+
+
+def test_a_plain_guest_has_no_control_boot_however_long_it_runs(monkeypatch):
+    monkeypatch.setenv(ROUNDS, "300")
+    monkeypatch.setenv(GUESTS, "kg54-64-plain,kg54-64,kg617-64-plain")
+    measured = {c.guest: c.memory_measured for c in lanes.stability_cases()}
+    assert measured == {"kg54-64": True, "kg54-64-plain": False, "kg617-64-plain": False}
 
 
 def test_a_memory_boot_has_more_time_than_an_ordinary_one():
@@ -306,9 +314,10 @@ def test_a_memory_boot_has_more_time_than_an_ordinary_one():
 def test_a_boot_too_short_for_the_memory_check_is_not_judged(monkeypatch, rounds, long_enough):
     monkeypatch.setenv(ROUNDS, str(rounds))
     cases = lanes.stability_cases()
-    assert {c.memory_measured for c in cases} == {long_enough}
+    debug = set(round_trip_guests())
+    assert {c.guest for c in cases if c.memory_measured} == (debug if long_enough else set())
     judged = {c.guest for c in cases if c.memory_judged}
-    assert judged == ({c.guest for c in cases} - {"kg313-64"} if long_enough else set())
+    assert judged == (debug - {"kg313-64"} if long_enough else set())
 
 
 def test_a_memory_boot_is_refused_where_none_would_run(monkeypatch):
@@ -371,20 +380,26 @@ def test_no_two_boots_share_an_evidence_directory(monkeypatch):
         names += [c.id for c in (*cases, *lanes.chaos_cases())]
         names += sorted({c.control.id for c in cases})
     assert len(set(names)) == len(names)
-    assert {"kg313-64/boot-1", "kg313-64/memory-1", "kg54-64-plain/leaking-1"} <= set(names)
+    assert {"kg313-64/boot-1", "kg313-64/memory-1", "kg2625-64/leaking-1"} <= set(names)
     assert {"kg313-64/control", "kg313-64/memory-control"} <= set(names)
     assert {"kg313-64/clang21/boot-1", "kg54-64/clang21/full"} <= set(names)
 
 
-def test_the_memory_check_is_proved_on_two_plain_guests_with_gcc(monkeypatch):
+def test_the_memory_check_is_proved_on_two_guests_with_gcc(monkeypatch):
     assert lanes.planted_leak_cases() == [
-        lanes.StabilityCase("kg54-64-plain", 1, 300, "gcc", "leaking", 4096),
-        lanes.StabilityCase("kg617-64-plain", 1, 1200, "gcc", "leaking", 512),
+        lanes.StabilityCase("kg2616-32", 1, 300, "gcc", "leaking", 4096),
+        lanes.StabilityCase("kg2625-64", 1, 150, "gcc", "leaking", 8192),
     ]
     assert all(c.memory_judged for c in lanes.planted_leak_cases())
     assert {c.leak for c in lanes.stability_cases()} == {0}
-    monkeypatch.setenv(GUESTS, "kg54-64,kg54-64-plain")
-    assert [c.guest for c in lanes.planted_leak_cases()] == ["kg54-64-plain"]
+    monkeypatch.setenv(GUESTS, "kg54-64,kg2625-64")
+    assert [c.guest for c in lanes.planted_leak_cases()] == ["kg2625-64"]
+
+
+def test_a_planted_leak_is_over_the_limit_even_in_the_boot_that_lost_least():
+    for case in lanes.planted_leak_cases():
+        lost_kb = case.leak * (case.rounds - memory.FIRST_SAMPLE) / 1024
+        assert lost_kb - 400 > memory.ALLOWANCE_KB[case.guest], case.id
 
 
 @pytest.mark.parametrize(
@@ -397,6 +412,9 @@ def test_a_run_of_another_kind_leaves_the_proof_out(monkeypatch, variable, value
 
 def test_a_leak_by_hand_is_looked_for_where_the_guests_memory_is_judged(monkeypatch):
     monkeypatch.setenv(LEAK, "4096")
+    with pytest.raises(ValueError, match=r"from 100 rounds on; kg2616-64-plain, .*-plain would"):
+        lanes.stability_cases()
+    monkeypatch.setenv(GUESTS, ",".join(round_trip_guests()))
     cases = lanes.stability_cases()
     assert {(c.workload, c.leak) for c in cases} == {("leaking", 4096)}
     assert all(c.memory_judged for c in cases)

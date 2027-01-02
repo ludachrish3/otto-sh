@@ -247,8 +247,8 @@ def test_the_memory_check_is_proved_in_two_gcc_jobs_every_night(monkeypatch, wee
             _ask(monkeypatch, job)
             proofs[job.selector] = [c.guest for c in lanes.planted_leak_cases()]
     assert {job: guests for job, guests in proofs.items() if guests} == {
-        "kg54-64/gcc": ["kg54-64-plain"],
-        "kg617-64/gcc": ["kg617-64-plain"],
+        "kg2616-32/gcc": ["kg2616-32"],
+        "kg2625-64/gcc": ["kg2625-64"],
     }
 
 
@@ -686,16 +686,16 @@ def test_a_skipped_test_makes_a_job_red_and_is_named(tmp_path, selector, status)
 LIMITS = {
     # Minutes: ordinary; GCC and Clang of a night; GCC and Clang of the weekly night.
     "kg2616-64": (90, 130, 130, 140, 140),
-    "kg2616-32": (90, 130, 130, 140, 140),
-    "kg2625-64": (90, 130, 130, 140, 140),
+    "kg2616-32": (90, 140, 130, 150, 140),
+    "kg2625-64": (90, 150, 130, 160, 140),
     "kg2625-32": (90, 130, 140, 140, 150),
     "kg2632-64": (90, 140, 140, 150, 150),
     "kg313-64": (90, 130, 130, 160, 160),
     "kg44-64": (90, 140, 140, 150, 150),
-    "kg54-64": (90, 160, 140, 170, 150),
+    "kg54-64": (90, 140, 140, 150, 150),
     "kg515-64": (90, 150, 150, 160, 160),
     "kg515-32": (90, 140, 140, 150, 150),
-    "kg617-64": (90, 170, 150, 180, 160),
+    "kg617-64": (90, 150, 150, 160, 160),
 }
 
 
@@ -747,8 +747,8 @@ def test_the_plan_holds_what_was_measured_and_what_came_since():
         assert sum(planned.values()) >= measured, job.name
         if job.part != "ordinary":
             assert planned["chaos"] == pytest.approx(0.49 * measured)
-            # 6.17's longer boots, and the two proofs of the memory check.
-            since = {"kg617-64/gcc": 10, "kg617-64/clang21": 1.5, "kg54-64/gcc": 7}
+            # The two proofs of the memory check.
+            since = {"kg2616-32/gcc": 8, "kg2625-64/gcc": 8}
             assert planned["stability"] == pytest.approx(
                 0.67 * measured + since.get(job.selector, 0)
             )
@@ -771,7 +771,6 @@ def test_a_lane_test_has_the_smaller_of_its_guests_limit_and_the_jobs(monkeypatc
     assert lanes.timeout_s("kg313-64", "memory") < 3600
 
 
-def test_the_measured_minutes_cover_every_kernel_and_what_runs_longer_since():
+def test_the_measured_minutes_cover_every_kernel():
     assert set(plan.TEST_MINUTES) == set(plan.kernels())
     assert all(set(row) == set(plan.PARTS) for row in plan.TEST_MINUTES.values())
-    assert set(plan.LONGER_BOOTS_MIN) == set(lanes.OWN_ROUNDS)

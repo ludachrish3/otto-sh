@@ -17,8 +17,9 @@ Every published guest is in exactly one of the last three.
 
 The nightly lanes choose from the same guests: :func:`stability_guests` and, per
 scenario of :data:`SCENARIOS`, :func:`chaos_guests`. How a guest's allocations are
-made to fail is :data:`INJECTION_METHODS`. Which guest's memory has a boot of its own is
-:data:`MEMORY_BOOTS`, and on which the memory check itself is proved :data:`PLANTED_LEAKS`.
+made to fail is :data:`INJECTION_METHODS`. Whose loss of memory is compared is
+:func:`memory_guests`, which of them has a boot of its own for it :data:`MEMORY_BOOTS`, and on
+which the memory check itself is proved :data:`PLANTED_LEAKS`.
 What one job of a night runs of all this is ``kmodcov_nightly_plan.py``'s to say. That file and
 this one need the standard library alone.
 
@@ -158,6 +159,16 @@ def stability_guests() -> "list[str]":
     return buildable_guests()
 
 
+def memory_guests() -> "list[str]":
+    """Return the guests whose loss of memory is compared with a control boot's: the debug bases.
+
+    The plain images run the same library code, and the debug images find more. From 2.6.32 on
+    their leak detector sees a lost block of any size; what grows and is still in use, and any
+    loss on the older ones, only the comparison sees.
+    """
+    return round_trip_guests()
+
+
 @dataclass(frozen=True)
 class MemoryBoot:
     """The boot a guest's memory is judged in, where its ordinary boots are too short for that.
@@ -180,11 +191,12 @@ records weigh too much: 4 of 22 boots with gcc were over the limit, and far long
 steady leak. The lock prover does not last that long. With it off, 16 boots ran 700 rounds and
 logged no fault; of 16 that ran 1,000, 8 filled another of its tables (measured 2027-01-01)."""
 
-PLANTED_LEAKS = {"kg617-64-plain": 512, "kg54-64-plain": 4096}
+PLANTED_LEAKS = {"kg2616-32": 4096, "kg2625-64": 8192}
 """The guests the memory check is proved on, and the bytes each round loses there on purpose.
 
-Over the guest's own rounds that is more than its limit even in a boot that loses 256 KiB less
-than its control, which is the most that was measured (2027-01-01)."""
+Neither has a leak detector, which would report the loss too. One runs 300 rounds and the other
+150. Over them the loss is 1,000 and 800 KiB, more than the limit even in a boot that loses
+400 KiB less than its control: on these two 180 KiB less was the most (2027-01-02)."""
 
 
 def planted_leak_guests(compiler: str) -> "list[str]":

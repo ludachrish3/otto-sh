@@ -170,7 +170,7 @@ consumers, exercise them, dump, reset, exercise, dump, unload. It fails unless
 - the kernel's leak detector finds nothing lost since the library's first load,
   where the guest has it, and does find the memory that a test module loses on
   purpose;
-- the kernel lost no more memory than the guest is allowed to
+- on a debug guest, the kernel lost no more memory than the guest is allowed to
   ([the memory check](#the-memory-check)).
 
 The number of rounds is the guest's own unless `KMODCOV_ROUNDS` sets it. Some
@@ -181,16 +181,20 @@ guests have a ceiling, and asking for more is refused:
 | `kg2625-32`, `kg2625-64`, `kg2632-64`, `kg313-64` | at most 150 | every load fills the tables of the lock checker, which turns itself off when one is full |
 | `kg44-64`, `kg54-64`, `kg515-32`, `kg515-64`, `kg617-64` | at most 300 | the same |
 | `kg2616-64`, `kg2616-64-plain` | at most 300 | the kernel keeps nine finished threads of its own a round, and can start no process after about 450 |
-| `kg617-64-plain` | 1,200, no ceiling | its memory settles only then |
 | every other guest | 300, no ceiling | |
 
 ### The memory check
+
+Only the debug guests have this check. The plain guests run the same library code, and
+the debug guests find more: their leak detector sees a lost block of any size. The
+check sees what the detector does not: memory that grows and is still in use, and
+any loss on 2.6.16 and 2.6.25, which have no detector.
 
 The check takes what the kernel lost between round 50 and the last round,
 subtracts what a **control boot** lost over the same rounds, and fails when the
 rest is more than the guest's allowance. The control boot does the same work
 without the library: its modules have no coverage, and the test script writes the
-files a dump would. Each guest and compiler has a control boot of its own, and a
+files a dump would. Each debug guest and compiler has a control boot of its own, and a
 boot is compared only with a control boot of as many rounds and the same kind of
 work. A boot of fewer than 100 rounds has no control boot and no memory check,
 and its record says so with an empty value. The leak detector then still runs,
@@ -201,13 +205,12 @@ but without the loss on purpose that shows it works.
 | `kg2625-32`, `kg2625-64`, `kg2632-64` | 256 KiB | 8 KiB a round |
 | `kg313-64` | 256 KiB, judged only in its memory boot | 8 KiB a round, in a boot of 150 rounds |
 | `kg44-64` | 324 KiB | 4 KiB a round |
-| `kg617-64-plain` | 256 KiB | 4 KiB a round, in a boot of 300 rounds |
-| every other guest | 256 KiB | 4 KiB a round |
+| every other debug guest | 256 KiB | 4 KiB a round |
 
 The last column was measured on 2026-12-31 with gcc: a module that loses that much was
 loaded in every round, and the check failed on every guest. A smaller leak can
-pass the memory check. On the debug guests from 2.6.32 on, the leak detector
-looks for those. On the plain guests and on 2.6.16 and 2.6.25 nothing does.
+pass the memory check. From 2.6.32 on the leak detector looks for those. On 2.6.16
+and 2.6.25 nothing does.
 
 **`kg313-64` has a boot of its own for its memory.** After its 150 rounds the
 leak detector's own records still weigh too much for a verdict: some boots were
@@ -218,9 +221,9 @@ memory is judged. Lock checking is switched off in both, because its tables woul
 not last. On GitHub this boot runs once a week, with each compiler.
 
 **The check is proved in every gcc run.** A test of its own boots
-`kg617-64-plain` with a module that loses 512 bytes a round, and `kg54-64-plain`
-with one that loses 4 KiB a round. It passes only when the memory check reports the loss
-and nothing else is wrong. A run with `KMODCOV_ROUNDS`, or with other guests, leaves it
+`kg2616-32` with a module that loses 4 KiB a round, and `kg2625-64` with one that
+loses 8 KiB a round. Neither guest has a leak detector, which would report the loss
+too. The test passes only when the memory check reports it and nothing else is wrong. A run with `KMODCOV_ROUNDS`, or with other guests, leaves it
 out.
 
 An allowance is one and a half times the largest loss measured on the guest,
@@ -240,14 +243,14 @@ and at least 256 KiB. To set one for a new guest:
 
 On `kg313-64` the boots of step 3 run as its memory boot does, for 700 rounds.
 
-The kernel of the two 64-bit 2.6.16 guests loses about 40 KiB in every module
+The kernel of the 64-bit 2.6.16 guests loses about 40 KiB in every module
 load, 30 MB in a boot, whatever is loaded. The control boot loses the same, and
 the check there rests on it.
 
 For all 22 guests together with gcc, the stability lane took seven to eight and a half
 hours (25,600 s and 30,061 s, measured 2026-12-30 and 2026-12-31 on the development
 VM), and the chaos lane below about four and a half (16,705 s, measured 2026-12-31).
-The stability lane takes longer since then: `kg617-64-plain` ran 300 rounds, and the
+The stability lane has changed since then: the plain guests had control boots too, and the
 proof of the memory check did not exist.
 
 ### The chaos lane

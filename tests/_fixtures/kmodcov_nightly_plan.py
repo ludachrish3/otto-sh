@@ -149,9 +149,10 @@ TEST_MINUTES = {
 }
 """The minutes of tests of each job, measured on GitHub's machines with KVM on 2027-01-01.
 
-A lanes' job has one stability boot and its control boot on each guest, and every chaos scenario.
+A lanes' job had one stability boot and its control boot on each guest, and every chaos scenario.
+The plain guests have no control boot since, 2 to 3.5 minutes that the numbers still hold.
 2.6.32's Clang figure is GCC's: its own, 18.9, lacks a control boot that stopped early. What the
-jobs do since is added from :data:`LONGER_BOOTS_MIN`, :data:`SECOND_BOOT_MIN`,
+jobs do since is added from :data:`SECOND_BOOT_MIN`,
 :data:`MEMORY_BOOT_MIN` and :data:`LEAK_PROOF_MIN`, from the same day's runs."""
 
 STABILITY_SHARE = 0.67
@@ -161,14 +162,13 @@ CHAOS_SHARE = 0.49
 They are more than the whole together, on purpose: the lanes do not divide a job alike on every
 kernel. The chaos lane took from 33 to 49 % of it (with gcc, the same day, in the bed's own
 container), and each share is the most that its lane took."""
-LONGER_BOOTS_MIN = {"kg617-64-plain": 1.5}
-"""What a guest's boot and control boot take more since they run more rounds than were measured."""
 SECOND_BOOT_MIN = 5.5
 """A second stability boot on a debug guest: 2 to 5.5 minutes."""
 MEMORY_BOOT_MIN = 10
 """A boot of ``MEMORY_BOOTS`` and its control boot: 20 minutes for both compilers together."""
-LEAK_PROOF_MIN = 7
-"""The proof of the memory check: two boots on a plain guest, of 2 to 3.5 minutes each."""
+LEAK_PROOF_MIN = 8
+"""The proof of the memory check: a boot and its control boot. The two of an ordinary boot on the
+same guests took up to 7.7 minutes together, with the build (2027-01-02)."""
 
 # The limits below are room for what happens around the tests, not measured times.
 OPEN_S = 120
@@ -305,14 +305,9 @@ class Job:
             return measured * CHAOS_SHARE
         return (
             measured * STABILITY_SHARE
-            + sum(LONGER_BOOTS_MIN.get(g, 0) for g in self.guests)
             + SECOND_BOOT_MIN * sum(self.boots_of(g) - 1 for g in self.guests)
             + (MEMORY_BOOT_MIN if self.memory_boot else 0)
-            + sum(
-                LEAK_PROOF_MIN + LONGER_BOOTS_MIN.get(g, 0)
-                for g in planted_leak_guests(self.compiler)
-                if g in self.guests
-            )
+            + LEAK_PROOF_MIN * sum(g in self.guests for g in planted_leak_guests(self.compiler))
         )
 
     @property

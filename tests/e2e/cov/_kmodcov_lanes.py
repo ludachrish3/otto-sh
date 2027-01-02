@@ -27,6 +27,7 @@ from tests._fixtures.kmodcov_routes import (
     SCENARIOS,
     MemoryBoot,
     chaos_guests,
+    memory_guests,
     planted_leak_guests,
     stability_guests,
 )
@@ -44,12 +45,6 @@ TIMEOUTS_S: "dict[str, int]" = {"kg515-64": 5400, "kg617-64": 7200}
 """A guest's own bound on one lane test, where the measured time asks for another."""
 
 DEFAULT_ROUNDS = 300
-OWN_ROUNDS = {"kg617-64-plain": 1200}
-"""The guests whose memory settles later than after :data:`DEFAULT_ROUNDS`.
-
-6.17 maps its memory in pages of 2 MiB and splits them as the rounds go on, at a pace that
-differs from boot to boot. Each split costs 4 KiB. By round 1,200 nearly all are split, and the
-cost is almost the same in every boot (measured 2027-01-01)."""
 
 
 @dataclass(frozen=True)
@@ -184,8 +179,9 @@ class StabilityCase:
 
     @property
     def memory_measured(self) -> bool:
-        """Whether the boot is long enough for the memory check, and so has a control boot."""
-        return self.rounds >= MIN_ROUNDS
+        """Whether the boot has a control boot: its guest's memory is compared, and it is long
+        enough."""
+        return self.guest in memory_guests() and self.rounds >= MIN_ROUNDS
 
     @property
     def memory_judged(self) -> bool:
@@ -294,7 +290,7 @@ def rounds_for(guest: str, workload: Workload = "ordinary") -> int:
         return memory.rounds
     ceiling = CEILINGS.get(guest)
     if asked is None:
-        return ceiling.rounds if ceiling else OWN_ROUNDS.get(guest, DEFAULT_ROUNDS)
+        return ceiling.rounds if ceiling else DEFAULT_ROUNDS
     if ceiling is not None and asked > ceiling.rounds:
         raise ValueError(
             f"OTTO_KMODCOV_ROUNDS asks for {asked} rounds, and {guest} runs at most "
@@ -343,10 +339,11 @@ def stability_cases() -> "list[StabilityCase]":
         ]
         if g in for_memory:
             cases.append(StabilityCase(g, 1, rounds_for(g, "memory"), compiler, "memory"))
-    if leak is not None and not all(c.memory_measured for c in cases):
+    unchecked = [] if leak is None else [c.guest for c in cases if not c.memory_measured]
+    if unchecked:
         raise ValueError(
-            f"OTTO_KMODCOV_LEAK needs boots of {MIN_ROUNDS} rounds or more: shorter ones have "
-            "no memory check to fail"
+            f"OTTO_KMODCOV_LEAK needs boots with a memory check, which a debug guest's have from "
+            f"{MIN_ROUNDS} rounds on; {', '.join(dict.fromkeys(unchecked))} would have none to fail"
         )
     return cases
 
