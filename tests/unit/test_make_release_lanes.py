@@ -87,6 +87,16 @@ def _run_make(
     )
 
 
+def _run_lane(stub: Path, *args: str) -> "subprocess.CompletedProcess[str]":
+    """Run a leased lane without the report a red step asks the reap for.
+
+    The report asks the lab's hops over SSH, which is no part of a lane's order. Where no
+    lab answers, each red lane waited 50 s for it. tests/unit/test_make_bed_lease.py holds
+    that a red step asks for it.
+    """
+    return _run_make(stub, *args, "BED_REAP=true")
+
+
 def _targets_called(log: Path) -> "list[str]":
     """The target of each stub call, in order: the first "$*" token that is not an option."""
     targets: "list[str]" = []
@@ -103,7 +113,7 @@ def _tiers_called(log: Path) -> "list[str]":
 def test_a_red_tier_fails_stability_only_after_every_tier_ran(tmp_path: Path, failing: str):
     """Any one red tier: all four still run, the target exits non-zero and names it."""
     stub, log = _stub_make(tmp_path, {failing: 1})
-    completed = _run_make(stub, "stability")
+    completed = _run_lane(stub, "stability")
     assert _tiers_called(log) == list(_TIERS), _tiers_called(log)
     assert completed.returncode != 0, completed.stdout + completed.stderr
     assert f"stability: FAILED tier(s): {failing}" in completed.stderr, completed.stderr
@@ -112,7 +122,7 @@ def test_a_red_tier_fails_stability_only_after_every_tier_ran(tmp_path: Path, fa
 def test_two_red_tiers_are_both_named(tmp_path: Path):
     """Aggregation, and a `timeout`-style 124 counts like an assertion's 1."""
     stub, log = _stub_make(tmp_path, {"stability-unix": 124, "stability-embedded": 1})
-    completed = _run_make(stub, "stability")
+    completed = _run_lane(stub, "stability")
     assert _tiers_called(log) == list(_TIERS)
     assert completed.returncode != 0
     expected = "stability: FAILED tier(s): stability-unix stability-embedded"
@@ -121,7 +131,7 @@ def test_two_red_tiers_are_both_named(tmp_path: Path):
 
 def test_every_tier_green_is_exit_zero_and_the_ping_check_still_runs(tmp_path: Path):
     stub, log = _stub_make(tmp_path, {})
-    completed = _run_make(stub, "stability")
+    completed = _run_lane(stub, "stability")
     assert completed.returncode == 0, completed.stdout + completed.stderr
     assert _tiers_called(log) == list(_TIERS)
     assert _HELPER in _targets_called(log), "the lab ping check left the recipe?"
@@ -132,7 +142,7 @@ def test_every_tier_green_is_exit_zero_and_the_ping_check_still_runs(tmp_path: P
 def test_the_tiers_run_at_the_count_the_caller_gave(tmp_path: Path):
     """`make stability COUNT=1` is how the release campaign runs it: COUNT must reach every tier."""
     stub, log = _stub_make(tmp_path, {})
-    completed = _run_make(stub, "stability", "COUNT=1")
+    completed = _run_lane(stub, "stability", "COUNT=1")
     assert completed.returncode == 0, completed.stdout + completed.stderr
     tier_lines = [
         line
@@ -158,7 +168,7 @@ _CAMPAIGN = (
 
 def test_the_campaign_runs_every_lane_in_order_when_all_are_green(tmp_path: Path):
     stub, log = _stub_make(tmp_path, {})
-    completed = _run_make(stub, "release-campaign")
+    completed = _run_lane(stub, "release-campaign")
     assert completed.returncode == 0, completed.stdout + completed.stderr
     assert _targets_called(log) == list(_CAMPAIGN), _targets_called(log)
     lines = log.read_text(encoding="utf-8").splitlines()
@@ -194,7 +204,7 @@ def test_a_red_or_empty_lane_aborts_the_campaign_and_nothing_after_it_runs(
 ):
     """Exit 1 (a failure) and exit 5 (pytest collected nothing) both stop the release there."""
     stub, log = _stub_make(tmp_path, {lane: code})
-    completed = _run_make(stub, "release-campaign")
+    completed = _run_lane(stub, "release-campaign")
     assert completed.returncode != 0, completed.stdout + completed.stderr
     assert _targets_called(log) == list(_CAMPAIGN[: _CAMPAIGN.index(lane) + 1]), _targets_called(
         log

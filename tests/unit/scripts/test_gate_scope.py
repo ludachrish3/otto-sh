@@ -9,6 +9,7 @@ import shlex
 import subprocess
 import sys
 import types
+from collections.abc import Mapping
 from pathlib import Path
 
 import pytest
@@ -41,8 +42,8 @@ from tests.unit.test_tier_marker_invariants import (
 
 pytestmark = pytest.mark.interpreter_agnostic
 
-# The memoised real-collection fixture: pytest registers a fixture per module by attribute
-# name, so binding it here gives this module its own cache (and its own single collection).
+# The real-collection fixture, bound here so that pytest finds it in this module too. The
+# collection itself is the session's one (tests/_fixtures/collected_markers.py).
 collect_marker_sets = _lane_invariants.collect_marker_sets
 
 
@@ -1016,6 +1017,29 @@ def _head_paths() -> "set[str]":
     return set(_tracked("."))
 
 
+@functools.cache
+def _each_test_module_alone() -> "Mapping[str, gs.Scope]":
+    """The scope of every tracked test module, changed alone, by path.
+
+    The tests that ask something of every module share it, and one xdist group keeps them in
+    one worker: classifying them all takes most of a minute on a CI runner.
+    """
+    head = _head_paths()
+    return types.MappingProxyType(
+        {
+            path: gs.classify(
+                [gs.Change(path, "M")],
+                _at_head(path, (CHECKOUT_ROOT / path).read_text(encoding="utf-8")),
+                "base",
+                "head",
+                head,
+            )
+            for path in _tracked("tests")
+            if gs._is_test_module(path)
+        }
+    )
+
+
 def _at_head(changed: str, text: "str | None"):
     """A reader for the real tree: `text` for the changed path, the file on disk otherwise."""
 
@@ -1150,6 +1174,7 @@ def test_a_cli_change_runs_its_direct_tests():
     )
 
 
+@pytest.mark.xdist_group("lane_leg_membership")
 def test_every_tracked_test_module_classifies_to_a_runnable_scope():
     """Every test module, changed alone: a class, and either quick roots that hold a test
     at head, guard files, a special lane, or a stated full-gate reason — never nothing.
@@ -1159,11 +1184,7 @@ def test_every_tracked_test_module_classifies_to_a_runnable_scope():
     """
     head = _head_paths()
     silent = []
-    for path in _tracked("tests"):
-        if not gs._is_test_module(path):
-            continue
-        text = (CHECKOUT_ROOT / path).read_text(encoding="utf-8")
-        scope = gs.classify([gs.Change(path, "M")], _at_head(path, text), "base", "head", head)
+    for path, scope in _each_test_module_alone().items():
         runs = scope.quick_paths or scope.guard_files or scope.special or scope.full_at_commit
         if not runs or any(not gs._holds_a_test(p, head) for p in scope.quick_paths):
             silent.append(f"{path}: {scope}")
@@ -1784,15 +1805,10 @@ def test_every_collected_item_is_selected_by_the_oracles_commit_lanes(collect_ma
     legs — the full gate's included — or the pull request's hostless CI legs (the venue of
     the hostless half a full column no longer runs locally) select every item pytest
     collects in it."""
-    head = _head_paths()
     makefile = (CHECKOUT_ROOT / "Makefile").read_text()
     ci = _ci_hostless_legs()
     gaps = []
-    for path in _tracked("tests"):
-        if not gs._is_test_module(path):
-            continue
-        text = (CHECKOUT_ROOT / path).read_text(encoding="utf-8")
-        scope = gs.classify([gs.Change(path, "M")], _at_head(path, text), "base", "head", head)
+    for path, scope in _each_test_module_alone().items():
         lines = gs.commands(scope, tip=False, base="origin/main")
         gaps += [
             f"{nodeid}  ← {lines}"
@@ -2002,6 +2018,7 @@ def test_every_row_item_the_tip_does_not_run_is_in_ci_s_hostless_selection(
     )
 
 
+@pytest.mark.xdist_group("lane_leg_membership")
 def test_no_tip_list_runs_the_hostless_matrix_locally():
     """The hostless sessions, docs and TypeScript are the pull request's CI (#795): every
     tip line over the real tracked modules names only bed or live goals. (The commit
@@ -2010,13 +2027,16 @@ def test_no_tip_list_runs_the_hostless_matrix_locally():
     tip_goals = set(gs.STAMPED_GOALS + gs.LIVE_GOALS)
     head = _head_paths()
     stray = []
-    paths = [p for p in _tracked("tests") if gs._is_test_module(p)]
-    paths += [f"src/otto/{package}/x.py" for package in _SRC_ROWS]
+    scopes = dict(_each_test_module_alone())
+    paths = [f"src/otto/{package}/x.py" for package in _SRC_ROWS]
     paths += ["scripts/gate_tip.py", "Makefile", "uv.lock", "docs/index.md", "web/src/App.tsx"]
     for path in paths:
         on_disk = CHECKOUT_ROOT / path
         text = on_disk.read_text(encoding="utf-8") if on_disk.is_file() else ""
-        scope = gs.classify([gs.Change(path, "M")], _at_head(path, text), "base", "head", head)
+        scopes[path] = gs.classify(
+            [gs.Change(path, "M")], _at_head(path, text), "base", "head", head
+        )
+    for path, scope in scopes.items():
         stray += [
             f"{path}: {line}"
             for line in gs.commands(scope, tip=True, base="origin/main")
@@ -2057,17 +2077,13 @@ def test_the_full_gate_runs_every_static_lane_before_any_test_suite():
     assert gs.FULL_GATE[:2] == ["make check-python", "make check-ts"], "together: `make check`"
 
 
+@pytest.mark.xdist_group("lane_leg_membership")
 def test_no_special_tree_is_ever_handed_to_quick():
     """Both quick legs deselect the busybox, conformance and stability trees by marker (and
     browser items by `not browser`): a `quick` over such a tree runs and selects nothing, and
     two empty legs are red. Every tracked module, alone."""
-    head = _head_paths()
     offenders = []
-    for path in _tracked("tests"):
-        if not gs._is_test_module(path):
-            continue
-        text = (CHECKOUT_ROOT / path).read_text(encoding="utf-8")
-        scope = gs.classify([gs.Change(path, "M")], _at_head(path, text), "base", "head", head)
+    for path, scope in _each_test_module_alone().items():
         quick_lines = [
             c
             for c in gs.commands(scope, tip=False, base="origin/main")

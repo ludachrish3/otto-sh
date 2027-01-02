@@ -21,6 +21,18 @@ from pathlib import PurePosixPath
 
 _BED = ("tests/integration", "tests/e2e")
 
+WRITTEN_MARKER = "interpreter_agnostic"
+"""The marker that stands in the test module itself, in words: no conftest stamps it.
+
+So the module's text tells whether its tests carry it, without an import. The guards session
+reads only the modules that name it, and the unit sessions, which leave its tests
+out, skip the modules that are marked as a whole. Every run holds the text to the truth, as it
+does the table: a test that its module's text speaks wrongly of is an error (:func:`misread`).
+The session that skipped such a module cannot say so, but the other one reads it: a module that
+does not name the marker is read by the unit sessions, and one marked as a whole by the guards
+session. Every pull request runs both.
+"""
+
 MARKER_FOLDERS: "dict[str, tuple[str, ...]]" = {
     "integration": _BED,
     "embedded": _BED,
@@ -30,12 +42,17 @@ MARKER_FOLDERS: "dict[str, tuple[str, ...]]" = {
     "conformance": ("tests/conformance",),
     "busybox": ("tests/busybox", "tests/unit/host"),
     "kmodcov": ("tests/e2e/cov",),
+    WRITTEN_MARKER: ("tests/unit",),
 }
 """Each marker whose lanes need only some folders, and those folders, from the checkout's root.
 
 The conftests of some of these folders stamp the marker on all their tests. The two cannot
 drift apart unseen: a stamp outside its row is refused, and a folder too many costs only time.
 """
+
+
+_WHOLE_MODULE = re.compile(rf"^pytestmark = pytest\.mark\.{WRITTEN_MARKER}$", re.MULTILINE)
+"""The one spelling that is read as "every test of this module carries it"."""
 
 
 _PLAIN = re.compile(r"[\w\s()]+", re.ASCII)
@@ -50,26 +67,43 @@ def could_hold(path: PurePosixPath, marker: str) -> bool:
     return any(path.is_relative_to(home) or home.is_relative_to(path) for home in homes)
 
 
-def _value(node: ast.expr, absent: "frozenset[str]") -> "bool | None":
-    """*node*'s value for a test that carries none of *absent*; None when other markers decide."""
+def _value(node: ast.expr, known: "dict[str, bool]") -> "bool | None":
+    """*node*'s value where *known* says which markers a test has; None when others decide."""
     if isinstance(node, ast.Name):
-        return False if node.id in absent else None
+        return known.get(node.id)
     if isinstance(node, ast.UnaryOp) and isinstance(node.op, ast.Not):
-        value = _value(node.operand, absent)
+        value = _value(node.operand, known)
         return None if value is None else not value
     if isinstance(node, ast.BoolOp):
         decides = isinstance(node.op, ast.Or)  # True decides an `or`, False an `and`
-        values = [_value(operand, absent) for operand in node.values]
+        values = [_value(operand, known) for operand in node.values]
         if decides in values:
             return decides
         return None if None in values else not decides
     return None  # a marker with arguments, or a word Python reads otherwise
 
 
-def may_select(expression: str, path: PurePosixPath) -> bool:
+def _written(source: str) -> "bool | None":
+    """Whether the tests of the module *source* carry :data:`WRITTEN_MARKER`.
+
+    True: all of them. False: none. None: the text does not settle it.
+    """
+    if WRITTEN_MARKER not in source:
+        return False
+    return True if _WHOLE_MODULE.search(source) else None
+
+
+def misread(source: str, markers: "Iterable[str]") -> bool:
+    """Whether a test with *markers* is not what the text of its module, *source*, says."""
+    written = _written(source)
+    return written is not None and written is not (WRITTEN_MARKER in markers)
+
+
+def may_select(expression: str, path: PurePosixPath, source: "str | None" = None) -> bool:
     """Whether the marker *expression* may pick a test in *path*, from the checkout's root.
 
-    *path* is a folder or a test module.
+    *path* is a folder or a test module, and *source* the module's text; without it
+    only the folder tells of :data:`WRITTEN_MARKER`.
 
     True whenever the table does not settle it, so an expression this reader
     cannot follow costs time and never a test.
@@ -80,8 +114,11 @@ def may_select(expression: str, path: PurePosixPath) -> bool:
         tree = ast.parse(expression.strip(), mode="eval")
     except SyntaxError:
         return True
-    absent = frozenset(marker for marker in MARKER_FOLDERS if not could_hold(path, marker))
-    return _value(tree.body, absent) is not False
+    known = {marker: False for marker in MARKER_FOLDERS if not could_hold(path, marker)}
+    written = None if source is None else _written(source)
+    if written is not None:
+        known.setdefault(WRITTEN_MARKER, written)  # outside its folder it is refused, not skipped
+    return _value(tree.body, known) is not False
 
 
 def misplaced(path: PurePosixPath, markers: "Iterable[str]") -> "list[str]":

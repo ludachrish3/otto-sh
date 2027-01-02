@@ -76,6 +76,14 @@ names it. Give a new marker with a lane of its own a row there; without one,
 every worker of that lane reads all tests before its first one starts. A marker
 that moves into a new folder needs that folder in its row.
 
+The row of `interpreter_agnostic` is all of `tests/unit`, so there pytest also
+reads the text of each test module. The guards session skips a module that does
+not name the marker. A session that leaves the guards out skips a module marked
+as a whole by the line `pytestmark = pytest.mark.interpreter_agnostic`, and reads
+one that spells it another way. Write the marker in the test's own module, never
+in a `conftest.py`. If a test carries the marker and its module's text does not
+say so, or the reverse, the run that collects it stops and names the module.
+
 Reading any test, then, is two lookups: which directory is it under (its
 realism level), and which markers does it declare or inherit (what it
 actually needs to run). Together those two answers are exactly what every
