@@ -510,7 +510,7 @@ async def test_after_as_user_the_switched_login_is_the_one_asked():
     seen = _per_login_sudo(host, {"admin": True, "guest": False})
     await host.exec("id", sudo=True)
     mgr = host._live_session_mgr()
-    mgr._session = SimpleNamespace(current_user="guest")
+    mgr._session = SimpleNamespace(current_user="guest", alive=True)
     await host.exec("id", sudo=True)
     userland = host._userland()
     assert (userland.sudo_form(login="admin"), userland.sudo_form(login="guest")) == (

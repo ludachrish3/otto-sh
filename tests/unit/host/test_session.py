@@ -1500,6 +1500,7 @@ def test_session_manager_set_current_user_updates_default_session():
     conn.credentials = ("alice", "pw")
     mgr = session_manager(connections=conn, name="h")
     s = MockSession()
+    s._alive = True
     mgr._session = s
     mgr._set_current_user("root")
     assert s.current_user == "root"
