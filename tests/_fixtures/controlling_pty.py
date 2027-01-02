@@ -92,6 +92,15 @@ class ControllingPty:
             _groups_of(session_members(self.proc.pid)), drain=True, before_closing=before_closing
         )  # sid == pid
 
+    def disconnect(self) -> None:
+        """Close the controller and signal nothing, as a lost connection does.
+
+        What ends then is what the kernel's own hang-up reaches. The program
+        is not reaped: call :meth:`close` afterwards.
+        """
+        self._pty_open = False
+        os.close(self.controller)
+
     def hang_up(self) -> None:
         """Kill the program's group and its foreground job's, reap the program, close the pty.
 

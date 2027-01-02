@@ -7,14 +7,20 @@ pty (``_pty_session``), after an rc that defines the aliases a person has:
 alias and, in zsh, a global alias that rewrites a bare word.
 """
 
+import asyncio
+import re
 import shlex
 from pathlib import Path
 
 import pytest
 
 from otto.host.command_frame import BashFrame, ExecInput, ExecRestore
+from otto.host.session import render_payload
 from otto.result import CommandResult
+from otto.utils import wait_for
+from scripts.process_group import process_state, session_members
 from tests.unit.host._pty_session import PTY_SHELLS, PtySession, pty_session
+from tests.unit.host.test_exec_frame import ARMED, _cancel_once_armed
 from tests.unit.host.test_exec_stdin import _FD3_SHELLS
 from tests.unit.host.test_frame_shell_portability import FRAME_EDGE_CASES
 
@@ -236,3 +242,49 @@ async def test_a_signal_death_reports_the_same_status_owned_and_unowned(name, sh
         owned = await _go(s, cmd, shape, True)
     assert (owned.timed_out, unowned.timed_out) == (False, False)
     assert owned.retcode == unowned.retcode
+
+
+_ENDS = ["ctrl-c", "hang-up"]
+
+
+def _left(shell: int) -> "list[int]":
+    """What still runs of the session the *shell* leads, the shell itself left out."""
+    return [
+        pid
+        for pid in session_members(shell)
+        if pid != shell and process_state(pid) not in (None, "Z")
+    ]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("how", _ENDS)
+@pytest.mark.parametrize("shape", _SHAPES)
+@pytest.mark.parametrize("name", PTY_SHELLS)
+async def test_a_command_of_ottos_ends_with_its_terminal(name, shape, how):
+    """Ctrl-C and a lost connection end it, and the shell answers after a Ctrl-C.
+
+    The payload is a program that waits as a hung one does. Its first line says it runs.
+    """
+    payload = "sh -c 'echo arm\"\"ed; exec sleep 300'"
+    exec_input = None
+    if shape == "exec":
+        exec_input = ExecInput(stdin_eof=True, restore=ExecRestore.BASELINE)
+    async with pty_session(name) as s:
+        assert s._pty is not None
+        shell = s._pty.proc.pid
+        if how == "ctrl-c":
+            await _cancel_once_armed(
+                lambda cmd, sink: s.run_cmd(
+                    cmd=cmd, exec_input=exec_input, owned=True, timeout=40, on_output=sink
+                ),
+                payload,
+            )
+            assert (await s.run_cmd(cmd="echo again", timeout=5)).output == "again"
+        else:
+            typed = render_payload(
+                s._frame, payload, m=s._markers, exec_input=exec_input, terminal=True, owned=True
+            )
+            await s.write_transport(data=typed)
+            await asyncio.wait_for(s.read_transport_until(pattern=re.compile(ARMED)), 5)
+            s._pty.disconnect()
+        wait_for(lambda: not _left(shell), 5, on_timeout=lambda: f"still runs: {_left(shell)}")

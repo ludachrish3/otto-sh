@@ -1451,18 +1451,18 @@ def _ash_mgr():
 class TestOwnedLinesAreMeasuredRendered:
     @pytest.mark.parametrize("frame", [BashFrame(), AshFrame()])
     @pytest.mark.parametrize(
-        ("xi", "today", "owned"), [(None, 52, 174), ("BASE", 165, 287), ("START", 215, 337)]
+        ("xi", "today", "owned"), [(None, 52, 174), ("BASE", 165, 283), ("START", 215, 333)]
     )
     def test_the_spec_bytes_for_test_e_are_pinned(self, frame, xi, today, owned):
         assert _command_line_length(frame, "test -e /tmp/x", exec_input=XI[xi]) == today
         assert _command_line_length(frame, "test -e /tmp/x", exec_input=XI[xi], owned=True) == owned
 
-    @pytest.mark.parametrize("xi", [None, "BASE", "START"])
-    def test_an_empty_owned_command_costs_122_on_either_shape(self, xi):
+    @pytest.mark.parametrize(("xi", "cost"), [(None, 122), ("BASE", 118), ("START", 118)])
+    def test_an_empty_owned_command_costs_122_as_a_run_and_118_as_an_exec(self, xi, cost):
         def first(owned):
             return len(_synthetic_lines(AshFrame(), "", exec_input=XI[xi], owned=owned)[0])
 
-        assert first(True) - first(False) == 122
+        assert first(True) - first(False) == cost
 
     @pytest.mark.parametrize("xi", ["BASE", "START"])
     @pytest.mark.parametrize("root", ["/tmp", "/var/lib/" + "a" * 200])
@@ -1471,9 +1471,9 @@ class TestOwnedLinesAreMeasuredRendered:
             AshFrame(), walk_script(root), echoes=True, exec_input=XI[xi], owned=True
         )
 
-    def test_the_unquoted_chunk_line_is_363_owned(self):
+    def test_the_unquoted_chunk_line_is_359_owned(self):
         t = "printf %s  | base64 -d >> /tmp/.otto.abc"
-        assert _command_line_length(AshFrame(), t, exec_input=_START, owned=True) == 363
+        assert _command_line_length(AshFrame(), t, exec_input=_START, owned=True) == 359
 
     @pytest.mark.parametrize(("echoes", "ceiling"), [(True, 1022), (False, 4095)])
     @pytest.mark.parametrize("xi", [None, "BASE", "START", "GUARDED", "CREDENTIAL"])
@@ -1572,10 +1572,10 @@ class TestOwnedChunksFit:
     @pytest.mark.parametrize(
         ("echoes", "xi", "n", "chunks"),
         [
-            (True, _START, 492, 134),
-            (True, _BASE, 531, 124),
-            (False, _START, 2799, 24),
-            (False, _BASE, 2835, 24),
+            (True, _START, 495, 133),
+            (True, _BASE, 534, 123),
+            (False, _START, 2802, 24),
+            (False, _BASE, 2838, 24),
         ],
         ids=["echo-START", "echo-BASELINE", "quiet-START", "quiet-BASELINE"],
     )

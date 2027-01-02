@@ -63,8 +63,11 @@ _EXEC_FRAME_RE = re.compile(
 _OWN_MARK = "OTTOOWNMARK"
 """A quote-free word, rendered by ``BashFrame.own_body`` to find the wrapper around a command."""
 
-_OWN_HEAD, _OWN_TAIL = BashFrame().own_body(cmd=_OWN_MARK).split(_OWN_MARK)
-"""The own-command wrapper's text before and after the body, as the product renders it."""
+_OWN_WRAPPERS = [
+    body(cmd=_OWN_MARK).split(_OWN_MARK)
+    for body in (BashFrame().own_body, BashFrame()._own_exec_body)
+]
+"""The own-command wrappers' text before and after the body, run's and exec's, as rendered."""
 
 
 def _unwrapped(cmd: str) -> "tuple[str, bool]":
@@ -74,8 +77,9 @@ def _unwrapped(cmd: str) -> "tuple[str, bool]":
     quotes, each ``'\\''`` back to a ``'``, so a double answers otto's command
     as it would the same command typed unowned.
     """
-    if cmd.startswith(_OWN_HEAD) and cmd.endswith(_OWN_TAIL):
-        return cmd[len(_OWN_HEAD) : -len(_OWN_TAIL)].replace("'\\''", "'"), True
+    for head, tail in _OWN_WRAPPERS:
+        if cmd.startswith(head) and cmd.endswith(tail):
+            return cmd[len(head) : -len(tail)].replace("'\\''", "'"), True
     return cmd, False
 
 

@@ -770,6 +770,10 @@ class CommandFrame(ABC):
         """
         return cmd
 
+    def _own_exec_body(self, *, cmd: str) -> str:
+        """Return what :meth:`frame_exec` is handed for *cmd*, a command otto wrote."""
+        return self.own_body(cmd=cmd)
+
     @abstractmethod
     def frame(self, cmd: str, *, m: SessionMarkers) -> str:
         """Full write payload that runs ``cmd`` bracketed by the sentinels."""
@@ -1452,7 +1456,27 @@ class BashFrame(CommandFrame):
         would form ``((``, which a shell reads as arithmetic: it must put a
         space or newline there.
         """
-        return f"( \\unalias -a 2>&- || :; {OWN_INT_TRAP}{self.quoted_body(cmd=cmd)} )"
+        return f"( {self._own_words(cmd)} )"
+
+    def _own_words(self, cmd: str) -> str:
+        """Return :meth:`own_body`'s text without its subshell; never asks :meth:`own_body`."""
+        return f"\\unalias -a 2>&- || :; {OWN_INT_TRAP}{self.quoted_body(cmd=cmd)}"
+
+    _exec_gives_own_subshell: ClassVar[bool] = True
+    """:meth:`frame_exec`'s subshell serves as the one :meth:`own_body` would add."""
+
+    @override
+    def _own_exec_body(self, *, cmd: str) -> str:
+        # A second subshell inside frame_exec's keeps a ^C and a hang-up from
+        # ending the command on ksh93. A class with a wrapper or an exec frame
+        # of its own gets own_body's whole command, which fits wherever a
+        # command does.
+        if all(
+            _promise_covers(type(self), "_exec_gives_own_subshell", method=method)
+            for method in ("own_body", "frame_exec")
+        ):
+            return self._own_words(cmd)
+        return self.own_body(cmd=cmd)
 
     @override
     def frame(self, cmd: str, *, m: SessionMarkers) -> str:
@@ -2624,6 +2648,7 @@ _COMMAND_LINES = (
     "frame",
     "frame_exec",
     "own_body",
+    "_own_exec_body",
     "quoted_body",
     "identity_guard",
     "typed",
