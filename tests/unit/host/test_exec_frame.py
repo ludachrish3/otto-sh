@@ -24,6 +24,7 @@ from pathlib import Path
 
 import pytest
 
+from otto.cancel_safe import result_within
 from otto.host.command_frame import (
     AshFrame,
     BashFrame,
@@ -44,17 +45,21 @@ from otto.host.output_codec import PatternReader
 from otto.host.terminal_mapping import establish_exec_state
 from otto.logger.mode import LogMode
 from tests._fixtures import exec_frame_payloads
+from tests._fixtures.clock import LONG_DEADLINE
 from tests._fixtures.fake_shell import end_record, parse_bash_frame
 from tests._fixtures.interactive_shell import RC_EDITING
 from tests._fixtures.paths import ensure_custom_hosts_on_path
 from tests.conformance._vocabulary import POSIX
 from tests.unit.host._pty_session import (
+    ARM_AND_SLEEP,
+    ARMED,
     PTY_SHELLS,
     PtySession,
+    owned_run_expired,
     pty_session,
     reads_bang_and_hash_as_a_script_does,
 )
-from tests.unit.host._session_feed import scripted_shell, scripted_shell_unopened
+from tests.unit.host._session_feed import expired_once, scripted_shell, scripted_shell_unopened
 from tests.unit.host.test_frame_shell_portability import FRAME_EDGE_CASES
 from tests.unit.host.test_session_exec_pooled import _exec, _mgr
 
@@ -155,9 +160,6 @@ _CANCEL_SHELLS = [n for n in ("bash", "dash", "busybox-sh") if n in PTY_SHELLS]
 Each skips the frame's tail when a ``^C`` ends a user's command, so what the
 tail puts back is recovery's to restore."""
 
-ARMED = "armed"
-"""What the cancelled exec prints once its terminal change is made."""
-
 
 def test_the_cancel_pins_have_a_shell_to_run_on():
     assert _CANCEL_SHELLS, "none of bash, dash, busybox sh is installed: the pins run nowhere"
@@ -172,7 +174,7 @@ async def _cancel_once_armed(run_one, cmd):
             armed.set()
 
     task = asyncio.ensure_future(run_one(cmd, sink))
-    await asyncio.wait_for(armed.wait(), 5)
+    await result_within(armed.wait(), LONG_DEADLINE)
     task.cancel()
     with pytest.raises(asyncio.CancelledError):
         await task
@@ -235,7 +237,7 @@ async def test_a_pooled_session_cancelled_mid_exec_is_closed_not_handed_out(name
         (session,) = made
         assert (await session.run_cmd(cmd="set -e", timeout=5)).retcode == 0
         task = asyncio.ensure_future(pooled(_DAMAGE))
-        await asyncio.wait_for(session.armed.wait(), 5)
+        await result_within(session.armed.wait(), LONG_DEADLINE)
         task.cancel()
         with pytest.raises(asyncio.CancelledError):
             await task
@@ -290,15 +292,16 @@ async def _stop_pooled(mgr, made, how):
     assert first.retcode == 0
     (kept,) = _idle_names(mgr)
     (session,) = made
-    cmd = f"echo {_PARTIAL}; echo arm''ed; sleep 30"
+    cmd = f"echo {_PARTIAL}; {ARM_AND_SLEEP}"
     written = len(session.writes)
     result = None
     if how == "timeout":
-        result = await _exec(mgr, cmd=cmd, timeout=3, exec_input=exec_input)
-        assert session.armed.is_set(), "the command never started within its budget"
+        result = await expired_once(
+            _exec(mgr, cmd=cmd, timeout=LONG_DEADLINE, exec_input=exec_input), session.armed.wait()
+        )
     else:
         task = asyncio.ensure_future(_exec(mgr, cmd=cmd, timeout=40, exec_input=exec_input))
-        await asyncio.wait_for(session.armed.wait(), 5)
+        await result_within(session.armed.wait(), LONG_DEADLINE)
         task.cancel()
         with pytest.raises(asyncio.CancelledError):
             await task
@@ -457,9 +460,9 @@ class _ClosingWitness(_RecordingPty):
 def _long_running(start, *, trap: bool) -> str:
     """A command that writes its pid to *start*, prints :data:`ARMED`, and runs until stopped.
 
-    With *trap* its INT trap sleeps first, so it dies a moment after the
-    interrupt and only a stop that waits for the shell to come back sees it
-    gone. Without, it dies on the interrupt.
+    With *trap* its INT trap sleeps first, past the stop's pause and its first
+    probe of the shell, so only a stop that asks again and waits for the shell to
+    come back sees it gone. Without, it dies on the interrupt.
     """
     handler = 'trap "sleep 1; exit 0" INT; ' if trap else ""
     return f"sh -c '{handler}echo $$ > {start}; echo arm\"\"ed; while :; do sleep 0.1; done'"
@@ -483,23 +486,27 @@ async def _stop_pooled_witnessed(name, start, *, trap: bool, owned: bool) -> Non
     """Time out one pooled exec of :func:`_long_running`; its command is gone by the close."""
     mgr = _mgr()
     made: list[_ClosingWitness] = []
+    armed = asyncio.Event()
 
     def factory():
         made.append(_ClosingWitness(name, start))
+        made[-1].armed = armed
         return made[-1]
 
     mgr._session_factory = factory
     try:
-        result = await _exec(
-            mgr,
-            cmd=_long_running(start, trap=trap),
-            timeout=3,
-            exec_input=ExecInput(stdin_eof=True, restore=ExecRestore.BASELINE),
-            owned=owned,
+        result = await expired_once(
+            _exec(
+                mgr,
+                cmd=_long_running(start, trap=trap),
+                timeout=LONG_DEADLINE,
+                exec_input=ExecInput(stdin_eof=True, restore=ExecRestore.BASELINE),
+                owned=owned,
+            ),
+            armed.wait(),
         )
         assert result.timed_out
         (session,) = made
-        assert session.armed.is_set(), "the command never started within its budget"
         assert not session.alive
         assert session.running_at_close is False, (
             f"the session was closed while its command still ran: {session.running_at_close}"
@@ -518,22 +525,26 @@ async def _stop_on_the_shared_terminal(name, start, *, trap: bool, owned: bool) 
     """
     mgr = _mgr()
     made: list[_RecordingPty] = []
+    armed = asyncio.Event()
 
     def factory():
         made.append(_RecordingPty(name))
+        made[-1].armed = armed
         return made[-1]
 
     mgr._session_factory = factory
     try:
-        result = await mgr.run_cmd(
-            cmd=_long_running(start, trap=trap),
-            timeout=3,
-            exec_input=ExecInput(stdin_eof=True, restore=ExecRestore.START),
-            **({"owned": True} if owned else {}),
+        result = await expired_once(
+            mgr.run_cmd(
+                cmd=_long_running(start, trap=trap),
+                timeout=LONG_DEADLINE,
+                exec_input=ExecInput(stdin_eof=True, restore=ExecRestore.START),
+                **({"owned": True} if owned else {}),
+            ),
+            armed.wait(),
         )
         assert result.timed_out
         (session,) = made
-        assert session.armed.is_set(), "the command never started within its budget"
         pid = int(start.read_text())
         if _running(pid):
             report = await _outlived_report(pid)
@@ -581,11 +592,9 @@ async def test_nothing_after_the_interrupted_part_of_an_owned_run_runs(name, tmp
     """The wrapper exits once its foreground command has ended, and the session goes on."""
     resumed = tmp_path / "resumed"
     async with pty_session(name) as s:
-        stopped = await s.run_cmd(
-            cmd=f"echo arm''ed; /bin/sleep 30; echo > {resumed}", timeout=2, owned=True
-        )
+        stopped = await owned_run_expired(s, then=f"; echo > {resumed}")
+        assert ARMED in stopped.output
         assert stopped.timed_out
-        assert "armed" in stopped.output
         nxt = await s.run_cmd(cmd="echo again", timeout=10)
         assert s.alive
     assert nxt.output == "again"
@@ -600,11 +609,8 @@ async def test_an_owned_command_interrupted_by_its_caller_is_not_a_success(name,
     exec_input = ExecInput(stdin_eof=False, restore=ExecRestore.BASELINE) if exec_ else None
     async with pty_session(name) as s:
         r = await s.run_cmd(
-            # One child prints it and becomes the sleep. The wrapper is then waiting
-            # for that child, and the child starts no other: dash loses an
-            # interrupt that arrives while it starts one.
-            cmd="sh -c 'echo arm\"\"ed; exec sleep 30'; echo resumed",
-            expects=[("armed", "\x03")],
+            cmd=f"{ARM_AND_SLEEP}; echo resumed",
+            expects=[(ARMED, "\x03")],
             timeout=10,
             exec_input=exec_input,
             owned=True,
@@ -622,12 +628,12 @@ async def test_a_stopped_exec_on_a_session_of_its_own_is_still_recovered(how):
         await s._ensure_initialized()
         written = len(s.writes)
         if how == "timeout":
-            r = await s.exec_("echo arm''ed; sleep 30", timeout=3)
+            r = await expired_once(s.exec_(ARM_AND_SLEEP, timeout=LONG_DEADLINE), s.armed.wait())
             assert r.timed_out
         else:
             await _cancel_once_armed(
                 lambda cmd, sink: s.exec_(cmd, timeout=40, on_output=sink),
-                "echo arm''ed; sleep 30",
+                ARM_AND_SLEEP,
             )
         assert len(s.writes[written:]) > 2, "recovered: a probe and a restore after the ^C"
         assert s.alive
@@ -663,7 +669,7 @@ async def test_a_session_whose_restore_is_not_confirmed_gets_no_next_command(nam
     try:
         await s._ensure_initialized()
         task = asyncio.ensure_future(s.exec_(_DAMAGE, timeout=40))
-        await asyncio.wait_for(s.armed.wait(), 5)
+        await result_within(s.armed.wait(), LONG_DEADLINE)
         s.refuse_restore = True
         task.cancel()
         with pytest.raises(asyncio.CancelledError):

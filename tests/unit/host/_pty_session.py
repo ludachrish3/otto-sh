@@ -40,9 +40,31 @@ from tests._fixtures.interactive_shell import (
     person_state_line,
     shell_env,
 )
+from tests.unit.host._session_feed import run_cmd_expired_after
 
 PTY_SHELLS: list[str] = [name for name, _argv in SHELLS]
 """The matrix shells installed here, the required ones first."""
+
+
+ARMED = "armed"
+"""What a command prints once it runs and may be stopped."""
+
+ARM_AND_SLEEP = "sh -c 'echo arm\"\"ed; exec sleep 30'"
+"""Prints :data:`ARMED`, then blocks. One child does both: a shell can lose an interrupt
+that arrives while it starts a program."""
+
+
+async def owned_run_expired(s: "PtySession", *, then: str = "") -> CommandResult:
+    """Run :data:`ARM_AND_SLEEP` and *then* as an owned run on *s*, timed out once it runs."""
+    armed = asyncio.Event()
+
+    def sink(line: str) -> None:
+        if ARMED in line:
+            armed.set()
+
+    return await run_cmd_expired_after(
+        s, armed.wait(), cmd=ARM_AND_SLEEP + then, owned=True, on_output=sink
+    )
 
 
 class PtySession(_PatternReaderTransport, ShellSession):
