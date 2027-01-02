@@ -119,6 +119,9 @@ local busybox(k, version, pin=null, host={}, element={}, os=ashOnUnix) = {
     valid_transfers: ['shell', 'nc'],
     is_virtual: true,
     hop: 'test1',
+    // Its telnet server throws the no-operation command away, so commands
+    // through the hop need not wait 40 ms each.
+    telnet_options: { accepts_iac_nop: true },
     creds: [{ login: 'root', password: 'otto' }],
     [if pin != null then 'userland_options']: pin,
   } + host],

@@ -408,8 +408,8 @@ def _assert_tap_unimpaired(qdisc: str, why: str) -> None:
 
 _GUEST_DIAL_PORT = 23
 """The TCP port test1 dials to log in to the guest: bb1350's lab term is
-``telnet`` (the first of its ``valid_terms``) with no ``telnet_options``, so
-the default port. The guard on the TAP exempts it as a destination port."""
+``telnet`` (the first of its ``valid_terms``) with no port of its own, so
+the default one. The guard on the TAP exempts it as a destination port."""
 
 _TAP_HOOKS = (guard_safety.ROOT, guard_safety.INGRESS)
 """What test1's safety timers for the TAP clear, one each."""

@@ -388,7 +388,7 @@ one.
 
 | Program | Throws the command away? | Version whose source was read |
 |---|---|---|
-| BusyBox `telnetd` | yes, with the exception below | 1.16.1, 1.21.1, 1.31.0, 1.35.0, 1.36.1 |
+| BusyBox `telnetd` | yes, with the exception below | 1.16.1, 1.21.1, 1.28.1, 1.31.0, 1.35.0, 1.36.1 |
 | `netkit-telnet` | yes | 0.17 |
 | GNU `inetutils-telnetd` | yes | 2.2 |
 | ser2net, on a port with telnet enabled | yes | `gensio` 2.8.7, its telnet library |

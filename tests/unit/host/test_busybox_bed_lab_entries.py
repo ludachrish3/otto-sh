@@ -80,6 +80,10 @@ def test_every_busybox_guest_entry_builds_a_telnet_shell_unix_host():
         assert host.term == "telnet"
         assert host.transfer == "shell"
         assert host.hop == "test1"
+        # The guest's own telnetd throws the no-operation command away; what
+        # answers a console is QEMU, which does not.
+        assert host.telnet_options.accepts_iac_nop is True
+        assert host.console_options.accepts_iac_nop is False
         # The guest's OWN address on its /30, not the hop's and not loopback:
         # each guest sits behind a TAP that exists only on test1, so the
         # address is real but routable from test1 alone. A LAN IP here would
@@ -132,8 +136,8 @@ def test_guest_entries_override_neither_the_telnet_port_nor_the_nc_window():
     would break the bed while the entries still looked clean.
     """
     for data in _guest_entries():
-        assert "telnet_options" not in data, (
-            f"{data['element']} re-declares telnet_options; the guests' telnetd "
+        assert "port" not in data.get("telnet_options", {}), (
+            f"{data['element']} re-declares the telnet port; the guests' telnetd "
             "binds 23 and nothing forwards it any more"
         )
         assert "nc_options" not in data, (
