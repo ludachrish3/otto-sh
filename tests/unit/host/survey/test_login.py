@@ -31,6 +31,7 @@ from otto.host.survey.login import (
 from otto.host.transport import HopTransportTornDownError
 from otto.host.unix_host import UnixHost
 from otto.logger.mode import LogMode
+from tests.unit.host._session_feed import running_at
 
 _CREDS = [
     Cred(login="admin", password="pw"),
@@ -534,10 +535,10 @@ async def test_a_close_after_the_outer_budget_cancelled_the_attempt_is_bounded(m
         task = asyncio.ensure_future(attempt_ftp_login(_host(), 2121, login=None, timeout=60.0))
         await asyncio.sleep(0)
         task.cancel()  # the outer budget, as engine._bounded's wait_for does
-        await entered.wait()
-        with pytest.raises(asyncio.CancelledError):
-            # A bound that only turns a hang into a failure, never a pass.
-            await asyncio.wait_for(task, 5)
+        async with running_at(task, entered.wait(), cmd="the attempt"):
+            with pytest.raises(asyncio.CancelledError):
+                # A bound that only turns a hang into a failure, never a pass.
+                await asyncio.wait_for(task, 5)
     finally:
         reset_binding(binding)
 

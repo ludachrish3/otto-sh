@@ -2,9 +2,10 @@
 
 A double row: the survey's real own-session opener and the real
 ``session_login``, over a host whose ``run`` never answers. The login's
-timeout is ``0.2`` s and the survey's budget its usual 90 s, and both are
-measured on one stepped clock: the loop's, which ``asyncio.wait_for`` reads,
-and the survey's own ``time.monotonic``, read through the same offset.
+timeout is ``0.2`` s and the survey's budget its usual 90 s. One step of the
+clock takes both past the login's end: the loop's, which ``asyncio.wait_for``
+reads, and the survey's own ``time.monotonic``, which moves by that step alone,
+so that a slow machine cannot spend a short budget before the login is opened.
 
 The judge checks the row's state, tier and the survey's return time first,
 each as a plain assertion, so a wrong double never reads as the known
@@ -21,6 +22,7 @@ import pytest
 
 from otto.host.survey import engine
 from tests._fixtures.clock import stepped_loop_clock
+from tests.unit.host._session_feed import running_at
 from tests.unit.host.survey._seams import row, unix
 
 LOGIN_S = 0.2
@@ -63,10 +65,12 @@ def judge_login_row(
     assert not faults, f"{sorted(faults)}: {row.detail!r}"
 
 
-async def _survey_over_a_silent_login(monkeypatch) -> "tuple[object, float, list[str]]":
+async def _survey_over_a_silent_login(
+    monkeypatch, *, login_s: float = LOGIN_S
+) -> "tuple[object, float, list[str]]":
     """Run the survey over a host whose login never answers; the row, the time, the opens."""
     monkeypatch.setattr(engine, "_open_own_session", _OPENER)
-    monkeypatch.setattr(engine, "_shell_login_budget", lambda host, term=None: LOGIN_S)
+    monkeypatch.setattr(engine, "_shell_login_budget", lambda host, term=None: login_s)
     entered: list[str] = []
     opened = asyncio.Event()
 
@@ -79,12 +83,11 @@ async def _survey_over_a_silent_login(monkeypatch) -> "tuple[object, float, list
     monkeypatch.setattr(host, "run", never)
     with stepped_loop_clock() as clock:
         loop = asyncio.get_running_loop()
-        monkeypatch.setattr(engine, "time", types.SimpleNamespace(monotonic=loop.time))
-        start = loop.time()
-        survey = asyncio.ensure_future(engine.run_survey(host))
-        await opened.wait()
-        clock.advance(1.0)
-        got = await survey
+        monkeypatch.setattr(engine, "time", types.SimpleNamespace(monotonic=lambda: clock.offset))
+        async with running_at(engine.run_survey(host), opened.wait(), cmd="the survey") as survey:
+            start = loop.time()
+            clock.advance(1.0)
+            got = await survey
         elapsed = loop.time() - start
     return row(got, "ssh", 1), elapsed, entered
 
@@ -106,11 +109,13 @@ async def test_a_login_that_outlasts_its_timeout_is_reported_as_that_timeout(mon
 @pytest.mark.asyncio
 @pytest.mark.usefixtures("seams")
 async def test_control_a_spent_budget_is_still_worded_as_the_budget(monkeypatch):
+    """The step of one second lies between the two limits: only the budget can have ended it."""
+    login = 5.0
     monkeypatch.setattr(engine, "SURVEY_BUDGET_S", 0.05)
-    row, elapsed, entered = await _survey_over_a_silent_login(monkeypatch)
+    row, elapsed, entered = await _survey_over_a_silent_login(monkeypatch, login_s=login)
     assert entered == ["true"], f"the login was opened other than once: {entered}"
     assert engine._BUDGET_SPENT in row.detail, row
-    judge_login_row(row, elapsed, login_s=LOGIN_S, budget_s=0.05, returned_by=1.5)
+    judge_login_row(row, elapsed, login_s=login, budget_s=0.05, returned_by=login - 1)
 
 
 def _judge_planted(row, elapsed: float) -> None:
