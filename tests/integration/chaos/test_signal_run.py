@@ -1,4 +1,4 @@
-"""Real SIGINT/SIGTERM against a mid-flight ``otto … run`` (chaos spec, Tier 2).
+"""Real SIGINT, SIGTERM and SIGHUP against a mid-flight ``otto … run`` (chaos spec, Tier 2).
 
 Phase gating: the ``@<host>   | <cmd>`` INFO line in verbose.log marks
 "command running" (the one reliable INFO-level marker; connection lines
@@ -57,9 +57,13 @@ def _wait_remote_running(target, cmd: str, timeout: float = 20.0) -> None:
     )
 
 
-def _interrupt_mid_run(chaos_target, tmp_path, *, tag: str, sig: int, expected_rc: int) -> None:
+def _interrupt_mid_run(
+    chaos_target, tmp_path, *, tag: str, sig: int, expected_rc: int, options: "tuple[str, ...]" = ()
+) -> None:
     cmd = _sleep_cmd(tag)
-    p = spawn_otto(["host", chaos_target.host_id, "exec", cmd], xdir=tmp_path, target=chaos_target)
+    p = spawn_otto(
+        ["host", chaos_target.host_id, "exec", *options, cmd], xdir=tmp_path, target=chaos_target
+    )
     p.wait_for_log(re.escape(f"| {cmd}"), timeout=_MARKER_TIMEOUT)  # phase: command running
     _wait_remote_running(chaos_target, cmd)
     p.signal(sig)
@@ -76,6 +80,24 @@ def test_sigint_mid_run_cleans_up_and_exits_130(chaos_target, tmp_path) -> None:
 
 def test_sigterm_mid_run_cleans_up_and_exits_143(chaos_target, tmp_path) -> None:
     _interrupt_mid_run(chaos_target, tmp_path, tag="02", sig=signal.SIGTERM, expected_rc=143)
+
+
+def test_sighup_mid_run_stops_a_command_without_a_terminal_and_exits_129(
+    chaos_target, tmp_path
+) -> None:
+    """Nothing on the host notices that otto is gone, so otto must stop the command."""
+    before = signal.signal(signal.SIGHUP, signal.SIG_DFL)  # otto inherits it; nohup ignores it
+    try:
+        _interrupt_mid_run(
+            chaos_target,
+            tmp_path,
+            tag="06",
+            sig=signal.SIGHUP,
+            expected_rc=129,
+            options=("--no-terminal",),
+        )
+    finally:
+        signal.signal(signal.SIGHUP, before)
 
 
 def _forced_mid_run(chaos_target, tmp_path, *, tag: str, sig: int, expected_rc: int) -> None:

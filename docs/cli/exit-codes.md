@@ -31,3 +31,45 @@ same on every kind of host is answered on {ref}`Command contracts <command-contr
 
 The setup checks, `otto link check` and `otto tunnel check`, exit by their
 verdicts instead: see {doc}`check-verdicts`.
+
+(when-otto-is-stopped)=
+
+## When otto is stopped or your connection drops
+
+If your connection dropped while otto was running a command, that command is
+normally not still running on the host: otto stops it. The exceptions are
+listed below.
+
+Ctrl-C, `kill`, and closing the terminal or losing the connection to the
+machine otto runs on all do the same: otto stops the commands it is running on
+your hosts and closes its connections. It has 10 seconds for that
+(`OTTO_TEARDOWN_DEADLINE`, {doc}`environment-variables`).
+
+| What ends otto | Exit code |
+| --- | --- |
+| The terminal was closed (SIGHUP) | 129 |
+| Ctrl-C (SIGINT) | 130 |
+| `kill` (SIGTERM) | 143 |
+
+Press Ctrl-C a second time and otto exits at once, with its cleanup unfinished.
+
+Once the terminal is closed, otto prints nothing more to it. If the command
+writes a run directory, what otto logs from then on is in its log files
+({ref}`run-directory-files`).
+
+To keep otto running after you log out, start it with `nohup otto ...`.
+
+A command can be left running on a host in these cases:
+
+- it runs in a docker container: what otto stops is the `docker exec` on the
+  parent host ({ref}`docker-exec-stop` has the workaround)
+- otto was killed with `kill -9`, crashed, or its machine lost power
+- the network to the host was down
+- the cleanup was cut short, by a second Ctrl-C or the 10 seconds
+- otto ended with an error, or was stopped just as it was ending, while another
+  command was still running at the same time
+
+A command that has a terminal on the host, the default over ssh, normally ends
+when its connection closes. One started with `--no-terminal`, and the commands
+otto runs for its own work, do not. {ref}`What the stop reaches
+<exec-stop-reach>` has the details for each kind of host.

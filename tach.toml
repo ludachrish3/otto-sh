@@ -847,7 +847,8 @@ layer = "foundation"
 # without importing inside a signal handler.
 # otto.invocation: every teardown-deadline reader reads the installed run policy,
 # and run_command holds a cleanup boundary on the command's loop.
-depends_on = ["otto.invocation", "otto.logger"]
+# otto.utils: a run whose terminal went away points its streams at /dev/null.
+depends_on = ["otto.invocation", "otto.logger", "otto.utils"]
 
 [[modules]]
 path = "otto.link"
@@ -914,7 +915,7 @@ layer = "foundation"
 # and what the --log-days prune may delete (is_run_dir: the run-name pattern
 # and the .otto-run marker, the fence on its walk of the xdir). A leaf, so no cycle.
 # otto.utils: a broken process pipe is pointed at /dev/null
-# (point_at_devnull), the one sequence a completing TAB uses too.
+# (point_at_devnull; leave_terminal for a terminal that is gone), the one sequence a completing TAB uses too.
 depends_on = ["otto.console", "otto.layout", "otto.utils"]
 
 [[modules]]

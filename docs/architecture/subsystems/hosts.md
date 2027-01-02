@@ -277,7 +277,10 @@ the session started, a background job from an earlier command included. It
 does not reach a process that changed user (its environment cannot be read)
 or one that removed the token from its environment. It needs `/proc` and a
 second channel on the host: without them only the shell is killed, and on a
-dropbear server the command it was running is then left behind.
+dropbear server the command it was running is then left behind. Otto stops its
+commands this way when it is itself stopped, by Ctrl-C or a closed terminal
+too; what can still be left behind then is under
+{ref}`when-otto-is-stopped`.
 
 (exec-moving-from-0-20)=
 

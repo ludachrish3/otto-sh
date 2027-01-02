@@ -21,6 +21,12 @@ and the reference can link them. The public names are on :doc:`/api/utils`.
 
 .. autofunction:: otto.utils.point_at_devnull
 
+.. autofunction:: otto.utils.print_stderr
+
+.. autofunction:: otto.utils.leave_terminal
+
+.. autofunction:: otto.utils.leave_terminals
+
 .. autofunction:: otto.utils.ottopath_entries
 
 .. autofunction:: otto.utils.root_key

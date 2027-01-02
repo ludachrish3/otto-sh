@@ -15,6 +15,7 @@ name their buffer as the process stream through ``management._process_streams``
 """
 
 import datetime as dt
+import errno
 import io
 import logging
 import os
@@ -37,6 +38,7 @@ from typer.testing import CliRunner
 
 from otto import lifecycle
 from otto.logger import management
+from otto.utils import point_at_devnull
 from tests._fixtures.held_console import (
     AsciiTerminal,
     Terminal,
@@ -431,6 +433,122 @@ def test_a_broken_pipe_marks_the_route_dead_silently(pytestconfig, tmp_path, mon
     assert _queues("stderr")
     with pytest.raises(BrokenPipeError):
         print("the caller sees it now")  # noqa: T201 — the route under test
+
+
+def test_printing_goes_on_when_the_terminal_is_gone(pytestconfig, tmp_path, monkeypatch):
+    """A closed terminal is no reader that left: a signal ends the command, or nothing does.
+
+    The listener can meet the dead terminal before the signal is handled, and a
+    command started to ignore the signal never gets one.
+    """
+    controller, terminal = os.openpty()
+    err = Terminal()
+    with os.fdopen(terminal, "w") as out:
+        os.close(controller)
+        with pytest.raises(OSError, match="Input/output error"):
+            os.write(terminal, b"really gone")
+        _install_over(tmp_path, monkeypatch, pytestconfig, out, err)
+
+        for line in ["into a terminal that is gone", "and again", "and again"]:
+            print(line, flush=True)  # noqa: T201 — the route under test
+            assert management.drain_log_queue(timeout=10) is True
+
+        assert management._state.dead_routes == {}
+        assert _queues("stdout")
+        out.flush()  # the interpreter's last flush: it would turn the exit status into 120
+        assert err.getvalue() == ""
+        management.reset()
+
+
+def test_logging_goes_on_when_the_terminal_is_gone(pytestconfig, tmp_path, monkeypatch):
+    """A log record reaches the terminal through its own handler, not the queued stream."""
+    controller, terminal = os.openpty()
+    err = Terminal()
+    with os.fdopen(terminal, "w") as out:
+        _install_over(tmp_path, monkeypatch, pytestconfig, out, err)
+        os.close(controller)
+        for line in ["the terminal is gone", "and the run goes on"]:
+            logging.getLogger("otto").warning(line)
+            assert management.drain_log_queue(timeout=10) is True
+        management.reset()
+
+        assert err.getvalue() == "", "a logging error was printed"
+        out.flush()  # the interpreter's last flush
+    (log,) = tmp_path.rglob("console.log")
+    assert "and the run goes on" in log.read_text()
+
+
+@pytest.mark.parametrize("through", ["print", "log"])
+def test_a_hang_up_handled_between_the_failed_write_and_the_recovery_loses_nothing(
+    pytestconfig, tmp_path, monkeypatch, through
+):
+    """The signal's handler leaves the terminal first: the recovery finds ``/dev/null`` there."""
+    controller, terminal = os.openpty()
+
+    class _HandledMeanwhile(Terminal):
+        def fileno(self) -> int:
+            return terminal
+
+        def write(self, text: str) -> int:
+            try:
+                return os.write(terminal, text.encode())
+            except OSError:
+                point_at_devnull(terminal)
+                raise
+
+    err = Terminal()
+    try:
+        _install_over(tmp_path, monkeypatch, pytestconfig, _HandledMeanwhile(), err)
+        os.close(controller)
+        if through == "print":
+            print("the terminal is gone")  # noqa: T201 — the route under test
+        else:
+            logging.getLogger("otto").warning("the terminal is gone")
+        assert management.drain_log_queue(timeout=10) is True
+        assert management._state.dead_routes == {}
+        management.reset()
+        assert err.getvalue() == ""
+    finally:
+        os.close(terminal)
+
+
+def test_a_stream_without_a_descriptor_does_not_end_the_listener(
+    pytestconfig, tmp_path, monkeypatch
+):
+    class _NoDescriptor:
+        def write(self, text: str) -> int:
+            raise OSError(errno.EIO, "Input/output error")
+
+        def flush(self) -> None:
+            pass
+
+    err = Terminal()
+    _install_over(tmp_path, monkeypatch, pytestconfig, _NoDescriptor(), err)
+    sys.stdout.write("lost")
+    assert management.drain_log_queue(timeout=10) is True
+    typer.echo("still written", err=True)
+    assert management.drain_log_queue(timeout=10) is True
+    assert "still written" in err.getvalue()
+
+
+def test_a_file_on_a_failing_disk_is_still_reported(pytestconfig, tmp_path, monkeypatch):
+    """The same error from a file is a lost report, not a closed terminal."""
+    with (tmp_path / "redirected").open("w") as sink:
+
+        class _FailingDisk(Terminal):
+            def write(self, text: str) -> int:
+                raise OSError(errno.EIO, "Input/output error")
+
+            def fileno(self) -> int:
+                return sink.fileno()
+
+        out, err = _FailingDisk(), Terminal()
+        _install_over(tmp_path, monkeypatch, pytestconfig, out, err)
+        print("into a file on a failing disk")  # noqa: T201 — the route under test
+        assert management.drain_log_queue(timeout=10) is True
+
+        assert management._state.dead_routes["stdout"].cause is OSError
+        assert err.getvalue().count("--- console output error ---") == 1
 
 
 class _CountingBrokenPipe(Terminal):
@@ -981,7 +1099,7 @@ async def test_the_interactive_pump_drains_before_it_writes_to_the_descriptor(
         return chunks.pop(0)
 
     logging.getLogger("otto").info("logged first")
-    interact._print_stderr("[otto] connected")
+    interact.print_stderr("[otto] connected")
     await interact._pump_remote_to_stdout(read, interact._LineBuffer(lambda line: None))
     out = sinks.release()
 

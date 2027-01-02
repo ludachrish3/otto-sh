@@ -53,7 +53,7 @@ from ..logger.formatters import display_text
 from ..logger.mode import LogMode
 from ..logger.relay import host_command_prefix, host_output_prefix
 from ..models.base import Cred
-from ..utils import strip_escape_sequences
+from ..utils import print_stderr, strip_escape_sequences
 from .command_frame import CommandFrame
 from .errors import SessionSetupError
 from .exit_status import exit_status_of
@@ -380,14 +380,6 @@ def _force_restore_guard(stdin_fd: int, saved_attrs: "Any") -> "Generator[None, 
         unregister()
 
 
-def _print_stderr(msg: str) -> None:
-    try:
-        sys.stderr.write(msg + "\n")
-        sys.stderr.flush()
-    except OSError:
-        pass
-
-
 class _BridgeProxyIO:
     r"""Adapts a login driver's ``write_remote``/``read_remote`` closures.
 
@@ -645,7 +637,7 @@ async def _run_session_setup_on_bridge(  # noqa: PLR0913 — wide bridge entry p
         fold_log=identity_fold,
     )
     if proxy_hops:
-        _print_stderr(f"[otto] proxying to {proxy_hops[-1].login}...")
+        print_stderr(f"[otto] proxying to {proxy_hops[-1].login}...")
     for hop in proxy_hops:
         await run_proxy(io, hop, via=Cred(login=via), host_id=host_id, shell_prefix=prefix)
         via = hop.login
@@ -681,7 +673,7 @@ async def _run_session_setup_on_bridge(  # noqa: PLR0913 — wide bridge entry p
         params=dict(setup.params),
         kind="bridge",
     )
-    _print_stderr(f"[otto] running session setup {setup.name!r}...")
+    print_stderr(f"[otto] running session setup {setup.name!r}...")
     await apply_session_setup(session, handle, ctx, setup, target_frame)
     restore = session._restore_line(target_frame)  # noqa: SLF001 — the bridge is this session's manager
     if restore is not None:
@@ -720,7 +712,7 @@ async def _replay_proxy_hops(
     """
     if not proxy_hops:
         return b""
-    _print_stderr(f"[otto] proxying to {proxy_hops[-1].login}...")
+    print_stderr(f"[otto] proxying to {proxy_hops[-1].login}...")
     bridge_io = _BridgeProxyIO(write_remote, read_remote, newline)
     # The transport's login returned at the password: the first hop waits for
     # the shell it starts, as a session's handshake does (#2080).
@@ -782,7 +774,7 @@ async def _run_bridge(
 
     with _force_restore_guard(stdin_fd, saved_attrs):
         if banner is not None:
-            _print_stderr(banner)
+            print_stderr(banner)
 
         if prelude:
             line_buffer_prelude = _LineBuffer(on_output_line)
@@ -1025,7 +1017,7 @@ async def run_ssh_login(
             process.close()
         log_file_effective.write_marker("Interactive session ended")
         log_file_effective.close()
-        _print_stderr(f"[otto] disconnected from {host_name}.")
+        print_stderr(f"[otto] disconnected from {host_name}.")
 
 
 async def run_telnet_login(
@@ -1162,7 +1154,7 @@ async def run_telnet_login(
 
     try:
         if notice is not None:
-            _print_stderr(f"[otto] {notice}")
+            print_stderr(f"[otto] {notice}")
             log_file.write_line(f"[otto] {notice}")
         prelude: bytes | None = None
         if bridge_setup is None:
@@ -1210,4 +1202,4 @@ async def run_telnet_login(
     finally:
         log_file.write_marker("Interactive session ended")
         log_file.close()
-        _print_stderr(f"[otto] disconnected from {host_name}.")
+        print_stderr(f"[otto] disconnected from {host_name}.")

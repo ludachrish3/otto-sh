@@ -3455,7 +3455,8 @@ class ShellSession(ABC, _ReadHookGuard):
         The stop a timeout gets (:meth:`_stop_under_bound`), with this
         cancellation held: it is the one the stop re-raises, whatever else
         lands while the stop runs, and the stop is cut by its bound and the
-        teardown deadline.
+        teardown deadline. When otto itself ends,
+        :func:`otto.lifecycle.run_command` gets here by cancelling the body.
         """
         from ..lifecycle import held_cancellation
 
@@ -9638,6 +9639,9 @@ class SessionManager:
         cancellation goes on. Nothing closes this manager's sessions
         afterwards, and one that kept a client of its own would hold the one
         line of a host that serves one client.
+
+        Closing does not stop a command: when otto itself ends,
+        :func:`otto.lifecycle.run_command` cancels the body first.
         """
         try:
             if self._session:

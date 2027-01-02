@@ -20,6 +20,7 @@ import inspect
 import math
 import os
 import re
+import stat
 import sys
 import time
 import types
@@ -449,6 +450,41 @@ def point_at_devnull(fd: int) -> None:
         os.dup2(devnull, fd)
     finally:
         os.close(devnull)
+
+
+def print_stderr(line: str) -> None:
+    """Print *line* on stderr if it can take it, and never raise over one that cannot.
+
+    For a line that may not stop what comes after it, such as a cleanup.
+    ``sys.stderr`` is ``None`` when otto was started without one (``2>&-``);
+    a broken pipe raises ``OSError``, and a closed stream ``ValueError``.
+    """
+    if sys.stderr is None:
+        return
+    with contextlib.suppress(OSError, ValueError):
+        sys.stderr.write(line + "\n")
+        sys.stderr.flush()
+
+
+def leave_terminal(fd: int) -> bool:
+    """Make descriptor *fd* write to ``/dev/null`` unless it is a file or a pipe; whether it does.
+
+    For a terminal that is gone: a write to it fails with ``EIO``, and so does
+    the interpreter's last flush, which turns any exit status into 120. A
+    descriptor that has left its terminal already gives the same answer. Only
+    system calls: a signal handler calls it.
+    """
+    if not stat.S_ISCHR(os.fstat(fd).st_mode):
+        return False
+    point_at_devnull(fd)
+    return True
+
+
+def leave_terminals() -> None:
+    """:func:`leave_terminal` for stdout and stderr: the terminal hung up."""
+    for fd in (1, 2):
+        with contextlib.suppress(OSError):  # in a signal handler: nothing may leave it
+            leave_terminal(fd)
 
 
 def parse_cache_ttl(text: str, *, setting: str = "cache_ttl") -> timedelta:

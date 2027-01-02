@@ -5,14 +5,14 @@ a unit guard (tests/unit/test_no_bare_asyncio_run.py) enforces this. It
 holds a cleanup boundary on the command's loop, so hosts that connected
 during the command are closed before the command's loop exits, with or
 without an ``OttoContext``, and owns the two-stage
-SIGINT/SIGTERM interrupt policy (the chaos-hardening spec).
+interrupt policy for SIGINT, SIGTERM and SIGHUP.
 
 Unit tests drive the state machine by calling ``_CommandRun._on_signal``
 directly (``install_handlers=False``): installing real handlers in-process
 would replace the test harness's chained SIGINT faulthandler. Real signal
-delivery is exercised by the tier-2 subprocess tests in
-tests/integration/chaos/, which signal a real otto process over a loopback
-sshd rather than calling the handler.
+delivery is exercised by subprocess tests: the tests/unit/test_lifecycle_*.py
+modules signal child interpreters, and tests/integration/chaos/ signals a
+real otto process over a loopback sshd.
 """
 
 # Spec: docs/superpowers/specs/2026-07-30-chaos-hardening-design.md
@@ -20,6 +20,7 @@ sshd rather than calling the handler.
 import asyncio
 import contextlib
 import contextvars
+import errno
 import functools
 import importlib
 import inspect
@@ -69,8 +70,34 @@ _FORCE_AFTER_DELIVERIES = 2
 """Signal deliveries that trip the force path: the first arms the teardown
 deadline, the second stops waiting. The two-stage policy's whole content."""
 
+_HANG_UP: "int | None" = getattr(signal, "SIGHUP", None)  # ty: ignore[unsound-assignment] — getattr() is Any
+"""What the kernel and the shell send when otto's terminal goes away; ``None`` where
+the platform has no such signal."""
+
+
+def _stop_signals() -> "tuple[int, ...]":
+    """Name the signals that begin otto's orderly stop, for a caller about to handle them.
+
+    SIGINT and SIGTERM always. SIGHUP (the terminal was closed) only while it
+    has its default effect: under ``nohup`` it stays ignored, and a handler
+    that an embedding program set stays. So read it once per installation.
+    """
+    if _HANG_UP is not None and signal.getsignal(_HANG_UP) is signal.SIG_DFL:
+        return (signal.SIGINT, signal.SIGTERM, _HANG_UP)
+    return (signal.SIGINT, signal.SIGTERM)
+
+
+def _asks_again(signum: int) -> bool:
+    """Whether *signum*, arriving once a stop has begun, asks for an exit now.
+
+    Any stop signal but the hang-up: closing one terminal can send it twice,
+    from the shell and from the kernel, and asks for nothing after a Ctrl-C.
+    """
+    return signum != _HANG_UP
+
+
 _phase_guards: "list[Any]" = []
-"""Live :func:`sync_phase` guards that hold the process's SIGINT/SIGTERM.
+"""Live :func:`sync_phase` guards that hold the process's stop signals (:func:`_stop_signals`).
 
 A guard joins only once its handlers are actually installed, so an inert
 phase (``install_handlers=False``) never appears here. Read by
@@ -406,12 +433,14 @@ class SyncPhaseGuard:
     """State handed back by :func:`sync_phase`; read after the phase returns.
 
     ``interrupted_signum`` is ``None`` for an undisturbed phase, else the
-    first signal received (``signal.SIGINT`` / ``signal.SIGTERM``) — the
-    caller exits ``128 + interrupted_signum`` to match :func:`run_command`'s
-    contract.
+    first signal received (``signal.SIGINT``, ``signal.SIGTERM`` or
+    ``signal.SIGHUP``) — the caller exits ``128 + interrupted_signum`` to
+    match :func:`run_command`'s contract.
     """
 
     def __init__(self, bound: float, what: str, shutdown_listener: "Callable[[], None]") -> None:
+        from .utils import leave_terminals
+
         # Everything the signal handler and the watchdog need is resolved
         # HERE, in normal execution context: a signal handler interrupts the
         # main thread at an arbitrary bytecode boundary, possibly while it
@@ -424,6 +453,8 @@ class SyncPhaseGuard:
         # defeat the guard entirely.)
         self._bound = bound
         self._shutdown_listener = shutdown_listener
+        self._leave_terminals = leave_terminals
+        self._signals = _stop_signals()
         self._notice = (
             f"\notto: interrupt received — finishing {what} teardown "
             f"(bounded, {bound:g}s); interrupt again to force-exit\n"
@@ -519,7 +550,7 @@ class SyncPhaseGuard:
         Why the SEED: the watchdog forces on the LARGER of two per-channel
         delivery counts, and a channel that comes online at delivery #1 is
         permanently one behind — the interpreter had already declined to write
-        this signal's byte before we took the fd back, so a second signal
+        this signal's byte before we took the fd back, so a further one
         would leave both counts at 1 and force nothing. Writing the byte the
         interpreter would have written credits the channel with the delivery
         that armed us; ``_watch`` needs no special case, because a raw signal
@@ -592,9 +623,9 @@ class SyncPhaseGuard:
         # non-event — the opcodes were arriving all along.
         #
         # Foreign signals ride the same fd while this phase owns it, so
-        # anything that is not SIGINT/SIGTERM is skipped rather than counted:
-        # a terminal resize must never force-exit a command.
-        watched = {int(signal.SIGINT), int(signal.SIGTERM)}
+        # anything that is not one of the phase's own is skipped rather than
+        # counted: a terminal resize must never force-exit a command.
+        watched = {int(signum) for signum in self._signals}
         by_handler = by_wakeup = 0
         first_signum: "int | None" = None
         expires_at: "float | None" = None
@@ -621,14 +652,14 @@ class SyncPhaseGuard:
                 break  # deadline expiry after arming; unreachable before it
             if byte in (b"A", b"F"):
                 by_handler += 1
-            elif byte[0] in watched:
+            elif byte[0] in watched and (by_wakeup == 0 or _asks_again(byte[0])):
                 by_wakeup += 1
                 if first_signum is None:
                     first_signum = byte[0]
             else:
-                continue  # someone else's signal: not ours to count
+                continue  # someone else's signal, or a repeated hang-up: not ours to count
             if max(by_handler, by_wakeup) >= _FORCE_AFTER_DELIVERIES:
-                break  # a second signal, on either channel: force now
+                break  # a further SIGINT or SIGTERM, on either channel: force now
             if expires_at is None:  # the graceful-teardown deadline starts here
                 expires_at = time.monotonic() + self._bound
         # The handler's record is the authoritative "which signal was first",
@@ -692,16 +723,21 @@ class SyncPhaseGuard:
         # FUNCTION IS NOT GUARANTEED TO RUN. A signal pending alongside one
         # whose handler raises can stay undispatched until an eval checkpoint
         # that a wedged teardown never reaches. Hence two channels.
-        if self.interrupted_signum is None:
+        first = self.interrupted_signum is None
+        if first:
             self.interrupted_signum = signum
             self._reclaim_wakeup_fd(signum)
             self._wake(b"A")  # start the watchdog's deadline countdown
             with contextlib.suppress(OSError):
                 os.write(2, self._notice)
+        if signum == _HANG_UP:
+            self._leave_terminals()
+        if first:
             # Deliver the phase's own graceful-teardown path (pytest unwinds
-            # fixtures on KeyboardInterrupt); SIGTERM maps to the same path.
+            # fixtures on KeyboardInterrupt); every stop signal maps to it.
             raise SyncPhaseInterrupt(signum)
-        self._wake(b"F")  # second signal: the watchdog force-exits at once
+        if _asks_again(signum):
+            self._wake(b"F")  # the watchdog force-exits at once
 
 
 @contextlib.contextmanager
@@ -711,13 +747,13 @@ def sync_phase(
     what: str = "synchronous phase",
     install_handlers: bool = True,
 ) -> "Generator[SyncPhaseGuard, None, None]":
-    """Two-stage SIGINT/SIGTERM policy for a synchronous phase.
+    """Two-stage policy for a synchronous phase's SIGINT, SIGTERM and SIGHUP.
 
     The sibling of :func:`run_command` for phases that own their own event
     loops (the in-process pytest session): the first signal raises
     ``KeyboardInterrupt`` (:class:`SyncPhaseInterrupt`) into the phase — its
     graceful teardown — and arms the teardown deadline (*deadline*, else the
-    installed run policy's ``teardown_deadline``); a second signal,
+    installed run policy's ``teardown_deadline``); a further SIGINT or SIGTERM,
     or the deadline expiring, makes a watchdog thread run the force-exit
     hooks, flush the log listener (bounded), and ``os._exit(128 + signum)``.
     The watchdog is spawned at entry in normal context so the force path
@@ -752,7 +788,7 @@ def sync_phase(
     prior: "dict[int, Any]" = {}
     try:
         guard._start()  # noqa: SLF001 — sync_phase owns its guard's lifecycle
-        for sig in (signal.SIGINT, signal.SIGTERM):
+        for sig in guard._signals:  # noqa: SLF001
             prior[sig] = signal.signal(sig, guard._on_signal)  # noqa: SLF001
         # Joined once the handlers are actually installed, so a nested command
         # never defers to a phase that does not own the signals.
@@ -1141,6 +1177,7 @@ def _report_refused_host_work(loop: asyncio.AbstractEventLoop) -> None:
     def handler(target: asyncio.AbstractEventLoop, context: "dict[str, Any]") -> None:
         nonlocal reported
         from .invocation import _ForcedLoopRefusal  # this path only: off the startup graph
+        from .utils import print_stderr
 
         if not isinstance(context.get("exception"), _ForcedLoopRefusal):
             if previous is not None:
@@ -1151,11 +1188,7 @@ def _report_refused_host_work(loop: asyncio.AbstractEventLoop) -> None:
         if reported:
             return
         reported = True
-        try:
-            sys.stderr.write(_REFUSED_HOST_WORK_LINE + "\n")
-            sys.stderr.flush()
-        except (OSError, ValueError):  # a broken or closed stderr, as for the status line
-            pass
+        print_stderr(_REFUSED_HOST_WORK_LINE)
 
     loop.set_exception_handler(handler)
 
@@ -1181,15 +1214,18 @@ class _CommandRun:
     """Two-stage interrupt state machine for a single command invocation.
 
     First signal: cancel the body, announce, start the teardown deadline.
-    Second signal or deadline expiry: set the force event — every lifecycle
-    await races against it via :meth:`_race_force`, so the run abandons
-    whatever it was waiting on. ``install_handlers=False`` is the tier-1 test
+    A further SIGINT or SIGTERM, or deadline expiry: set the force event —
+    every lifecycle await races against it via :meth:`_race_force`, so the
+    run abandons whatever it was waiting on. ``install_handlers=False`` is the tier-1 test
     mode: tests call :meth:`_on_signal` directly.
     """
 
     def __init__(self, *, teardown_deadline: float, install_handlers: bool = True) -> None:
+        from .utils import leave_terminals
+
         self.teardown_deadline = teardown_deadline
         self.install_handlers = install_handlers
+        self._leave_terminals = leave_terminals
         self.interrupted: "int | None" = None
         self.forced = False
         self._force = asyncio.Event()
@@ -1214,7 +1250,7 @@ class _CommandRun:
         """Force the stop once the teardown deadline ran out, naming the bound and its lever.
 
         The one place a deadline-forced stop is reported, whichever stop armed
-        it. A second signal forces the stop too, but that is the person's
+        it. A further SIGINT or SIGTERM forces the stop too, but that is the person's
         choice and names no deadline.
         """
         logger.warning(
@@ -1225,26 +1261,20 @@ class _CommandRun:
 
     def _on_signal(self, signum: int) -> None:
         """Loop-callback signal entry: first → graceful, repeat → force."""
+        from .utils import print_stderr
+
         if self.interrupted is None:
             self.interrupted = signum
             if self._body is not None:
                 self._body.cancel()
             self._arm_deadline()
-            # Best-effort status line, emitted LAST: closed/broken stderr
-            # (e.g. BrokenPipeError on a closed pipe) must never break
-            # interrupt handling — cancellation and the deadline are already
-            # committed above, so a raise here can't skip them.
-            try:
-                sys.stderr.write(_INTERRUPT_STATUS_LINE + "\n")
-                sys.stderr.flush()
-            except (OSError, ValueError):
-                # Best-effort: a broken pipe raises OSError, a CLOSED file
-                # object raises ValueError. Either way the cancellation and
-                # deadline above are already committed; diagnostics must not
-                # unwind a signal callback.
-                pass
-        else:
+            # Best-effort status line, emitted LAST: cancellation and the
+            # deadline are already committed, whatever becomes of stderr.
+            print_stderr(_INTERRUPT_STATUS_LINE)
+        elif _asks_again(signum):
             self._force.set()
+        if signum == _HANG_UP:
+            self._leave_terminals()
 
     async def _race_force(self, aw: "Coroutine[Any, Any, Any] | asyncio.Task[Any]") -> Any:
         """Await *aw* unless the force event fires first.
@@ -1274,11 +1304,11 @@ class _CommandRun:
         boundary = acquire_boundary(loop, deadline=self.teardown_deadline)
         installed: "list[int]" = []
         if self.install_handlers:
-            for signum in (signal.SIGINT, signal.SIGTERM):
+            for signum in _stop_signals():
                 try:
                     loop.add_signal_handler(signum, self._on_signal, signum)
                     installed.append(signum)
-                except (NotImplementedError, RuntimeError):  # noqa: PERF203 — two-iteration loop, not a hot path
+                except (NotImplementedError, RuntimeError):  # noqa: PERF203 — three iterations at most, not a hot path
                     # Non-main thread or unsupported platform: default
                     # dispositions stay — exactly today's behavior.
                     break
@@ -1353,12 +1383,7 @@ class _CommandRun:
                 loop.remove_signal_handler(signum)
             if active is not None:
                 _ACTIVE_RUN.reset(active)
-        # Precedence: the body's own error (an external cancellation included),
-        # then a signal, then a forced stop the body began itself. An error
-        # that is a run's outcome rather than its failure yields to a signal.
-        if body_error is not None and not (
-            self.interrupted is not None and yields_to_signal(body_error)
-        ):
+        if body_error is not None:
             raise body_error
         if self.interrupted is not None:
             raise _InterruptedCommand(self.interrupted, self.forced)
@@ -1370,15 +1395,18 @@ class _CommandRun:
 def yields_to_signal(exc: BaseException) -> bool:
     """Whether *exc*, raised by a command body, gives way to a signal that stops the run.
 
-    The one reader of the marker: an exception class that sets
+    Two kinds do, whichever came first. An exception class that sets
     ``yields_to_signal = True`` describes how a run ended (a timed monitor
     run whose collection died) rather than a failure the person must see
-    over their own interrupt. When a signal lands while the lifecycle is
-    still cleaning up after such an error, :func:`run_command` exits with
-    the signal's status (``128 + signum``) instead. Every other body error
-    keeps its precedence over a signal.
+    over their own interrupt; this is the one reader of that marker. And
+    ``EIO`` is what a print meets on a terminal that is gone, often before
+    the hang-up itself is handled. :func:`run_command` then logs the error
+    and exits with the signal's status (``128 + signum``). Every other body
+    error keeps its precedence over a signal.
     """
-    return getattr(type(exc), "yields_to_signal", False) is True
+    return getattr(type(exc), "yields_to_signal", False) is True or (
+        isinstance(exc, OSError) and exc.errno == errno.EIO
+    )
 
 
 _ACTIVE_RUN: "contextvars.ContextVar[_CommandRun | None]" = contextvars.ContextVar(
@@ -1421,17 +1449,24 @@ def run_command(
 
     Holds a cleanup boundary on the command's loop for the body's duration;
     releasing it closes every host that connected on that loop, context or
-    not, before the loop exits. On interruption raises
-    ``SystemExit(128 + signum)`` — 130 for SIGINT, 143 for SIGTERM — after
-    the graceful sweep, or after abandoning it on a second signal /
-    teardown-deadline expiry (then the registered force-exit hooks run, after
-    the loop has closed). One forced exit does not raise: when an
+    not, before the loop exits. On interruption the body is cancelled first,
+    which stops its commands (``ShellSession._stop_cancelled``); only then are
+    the sessions closed (:meth:`~otto.host.session.SessionManager.close_all`).
+
+    Then it raises ``SystemExit(128 + signum)`` — 130 for SIGINT, 143 for
+    SIGTERM, 129 for SIGHUP — after the graceful sweep, or after abandoning
+    it on a further SIGINT or SIGTERM / teardown-deadline expiry (then the
+    registered force-exit hooks run, after the loop has closed). One forced
+    exit does not raise: when an
     :func:`interruptible_prompt` thread may still be writing to the terminal,
     the process exits with that status directly, past the interpreter's
     shutdown (``atexit`` handlers do not run; the log listener is flushed
-    first, bounded). A further SIGINT that lands once the command has given
-    the signal back, while the loop is still returning, exits the same way:
-    the same status, and after a forced abandon the same hooks. A stop the
+    first, bounded). SIGHUP also points stdout and stderr at ``/dev/null``
+    where they are a terminal, a live one included (``kill -HUP``).
+
+    A further SIGINT that lands once the command has given the signal back,
+    while the loop is still returning, exits the same way: the same status,
+    and after a forced abandon the same hooks. A stop the
     body began itself and bounded with :func:`arm_stop_deadline` that runs
     past the deadline is forced the same way and exits with status 1, or
     130 when a SIGINT lands while its loop is still returning. A stop the
@@ -1464,38 +1499,35 @@ def run_command(
     )
     try:
         return asyncio.run(ctrl._main(coro))  # noqa: SLF001 (_main is test-visible seam, required for tier-1 state machine testing)
-    except _InterruptedCommand as exc:
-        _exit_interrupted(exc.signum, forced=exc.forced)
-    except _ForcedStop:
-        _exit_with(1, forced=True)
-    except (KeyboardInterrupt, RuntimeError) as exc:
-        if (ctrl.interrupted is None and not ctrl.forced) or not _is_late_interrupt(exc):
-            raise
-        # ``_main`` had given its handlers back and finished. The status is
-        # the one the first signal announced, and a forced run is still owed
-        # its hooks: after a forced abandon this interrupt lands while
-        # asyncio unwinds the abandoned body. A forced stop the body began
-        # itself recorded no signal, so this interrupt is the first: SIGINT's.
-        _exit_interrupted(
-            ctrl.interrupted if ctrl.interrupted is not None else signal.SIGINT,
-            forced=ctrl.forced,
-        )
+    except BaseException as exc:
+        _exit_if_stopped(ctrl, exc)
+        raise
 
 
-def _exit_interrupted(signum: int, *, forced: bool) -> "NoReturn":
-    """Leave an interrupted command with ``128 + signum``; a forced one runs its hooks first.
+def _exit_if_stopped(ctrl: _CommandRun, error: BaseException) -> None:
+    """Leave with the status of the stop *ctrl* recorded; return where *error* stands.
 
-    The one exit of an interrupted run, whichever way the interruption left
-    the loop.
+    The one place that decides it, once the loop has closed: a signal counts
+    the same whether it landed before the body's *error* or during the cleanup.
     """
-    _exit_with(128 + signum, forced=forced)
+    if ctrl.interrupted is None and not ctrl.forced:
+        return
+    signum = ctrl.interrupted
+    late = _is_late_interrupt(error)
+    if signum is None and late:  # the first signal of a stop the body began itself
+        signum = signal.SIGINT
+    if not late and not isinstance(error, (_InterruptedCommand, _ForcedStop)):
+        if signum is None or not yields_to_signal(error):
+            return
+        logger.warning(f"otto: stopped by {signal.Signals(signum).name}, after: {error!r}")
+    _exit_with(1 if signum is None else 128 + signum, forced=ctrl.forced)
 
 
 def _exit_with(status: int, *, forced: bool) -> "NoReturn":
     """Leave a stopped command with *status*; a forced one runs its hooks first.
 
-    The one exit core of every stop: an interruption (:func:`_exit_interrupted`)
-    and a forced stop the body began itself (:func:`arm_stop_deadline`).
+    The one exit core of every stop: an interruption, and a forced stop the
+    body began itself (:func:`arm_stop_deadline`).
     """
     if forced:
         # Decided, and the flush resolved, BEFORE the hooks: SIGINT is the
@@ -1526,6 +1558,6 @@ def _is_late_interrupt(exc: BaseException) -> bool:
     interpret (a command nested in a :func:`sync_phase` receives the phase's
     interrupt this way).
     """
-    if isinstance(exc, KeyboardInterrupt):
-        return True
-    return isinstance(exc.__context__, KeyboardInterrupt)
+    return isinstance(exc, KeyboardInterrupt) or (
+        isinstance(exc, RuntimeError) and isinstance(exc.__context__, KeyboardInterrupt)
+    )

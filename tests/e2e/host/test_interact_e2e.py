@@ -175,7 +175,7 @@ class TestHostLoginSession:
     """
 
     def test_banner_and_clean_exit(self, login_session):
-        # Banner and disconnect messages come from _print_stderr; clean
+        # Banner and disconnect messages come from print_stderr; clean
         # exit proves _run_bridge's finally-block restored the terminal
         # and the process returned normally.
         assert b"Press Ctrl+] to disconnect" in login_session["banner_seen"]

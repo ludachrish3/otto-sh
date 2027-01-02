@@ -934,10 +934,10 @@ def _guarded_pytest_session(
 ) -> "tuple[_SessionOutcome | None, int | None]":
     """Run one in-process pytest session under the sync-phase interrupt policy.
 
-    Returns ``(outcome, interrupted_signum)``. The first SIGINT/SIGTERM
-    reaches pytest as its normal graceful KeyboardInterrupt teardown (fixtures
+    Returns ``(outcome, interrupted_signum)``. The first SIGINT, SIGTERM or
+    SIGHUP reaches pytest as its normal graceful KeyboardInterrupt teardown (fixtures
     unwind, suite fixtures release connections) with the teardown deadline
-    armed; a second signal or deadline expiry force-exits ``128 + signum``
+    armed; a further SIGINT or SIGTERM, or deadline expiry, force-exits ``128 + signum``
     (see :func:`otto.lifecycle.sync_phase`). ``outcome`` is ``None`` only if
     KeyboardInterrupt escaped pytest itself (hard abort); a graceful
     in-session interrupt still returns pytest's outcome, with the signal
