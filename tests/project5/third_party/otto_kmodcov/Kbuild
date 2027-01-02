@@ -19,8 +19,8 @@ ifeq ($(VERSION).$(PATCHLEVEL),2.6)
 KMODCOV_OLD_KBUILD := $(shell test $(SUBLEVEL) -lt 24 && echo old)
 endif
 # A kmodcov_local.h beside the sources replaces kernel-facing names (see the
-# KMODCOV_ macros in kmodcov_compat.h); force-included first so it wins the
-# #ifndef defaults. Absent, nothing changes.
+# KMODCOV_ macros in kmodcov_compat.h); force-included before every source, after
+# the kernel's configuration, so it wins the #ifndef defaults. Absent, nothing changes.
 ifeq ($(KMODCOV_OLD_KBUILD),old)
 EXTRA_CFLAGS += $(if $(wildcard $(src)/kmodcov_local.h),-include $(src)/kmodcov_local.h)
 else

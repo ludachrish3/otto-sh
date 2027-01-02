@@ -398,11 +398,17 @@ def test_coverage_flags_only_on_consumer_units(tree):
     assert not any("-fprofile-arcs" in args for name, args in units.items() if name not in covered)
 
 
-def test_local_header_is_force_included_first(tree):
+def forced_headers(args: list[str]) -> list[str]:
+    return [args[i + 1] for i, a in enumerate(args) if a == "-include"]
+
+
+def test_local_header_follows_the_configuration(tree):
+    """As with kbuild: a header that includes the kernel's own needs the configuration."""
     (tree / "kmodcov_local.h").write_text("")
     assert run(tree, "--local", "kmodcov_local.h").returncode == 0
+    config = str(tree / "linux/include/linux/autoconf.h")
     for args in compiles(tree).values():
-        assert args[args.index("-include") + 1] == str(tree / "kmodcov_local.h")
+        assert forced_headers(args) == [config, str(tree / "kmodcov_local.h")]
 
 
 def test_link_order(tree):
@@ -1304,18 +1310,17 @@ def test_a_split_header_tree_takes_kbuild_s_include_order_and_kconfig_h(tree, er
     for name, args in compiles(tree).items():
         dirs = [a[2:] for a in args if a.startswith("-I") and a[2:].startswith(str(kdir))]
         assert dirs == [str(kdir / d) for d in MODERN_INCLUDES], name
-        forced = [args[i + 1] for i, a in enumerate(args) if a == "-include"]
-        assert forced == [str(kdir / "include" / "linux" / "kconfig.h")], name
+        assert forced_headers(args) == [str(kdir / "include" / "linux" / "kconfig.h")], name
         assert not any("mach-default" in a for a in args)
 
 
-def test_a_split_header_tree_takes_the_local_header_first(tree):
+def test_a_split_header_tree_takes_the_local_header_after_kconfig_h(tree):
     kdir = make_era(tree, "5.15")
     (tree / "kmodcov_local.h").write_text("")
     assert run(tree, "--local", "kmodcov_local.h").returncode == 0
+    config = str(kdir / "include/linux/kconfig.h")
     for args in compiles(tree).values():
-        forced = [args[i + 1] for i, a in enumerate(args) if a == "-include"]
-        assert forced == [str(tree / "kmodcov_local.h"), str(kdir / "include/linux/kconfig.h")]
+        assert forced_headers(args) == [config, str(tree / "kmodcov_local.h")]
 
 
 @pytest.mark.parametrize(("era", "warned"), [("2.6.32", False), ("3.13", True), ("5.15", False)])

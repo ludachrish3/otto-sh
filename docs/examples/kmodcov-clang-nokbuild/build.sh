@@ -296,6 +296,7 @@ LIBOUT=$OUT/otto_kmodcov MODOUT=$OUT/$NAME
 mkdir -p "$LIBOUT" "$MODOUT"
 if [ -n "$VERSIONED" ]; then : > "$LIBOUT/exports"; fi
 
+# After the configuration, as kbuild does: the header may include the kernel's own.
 LOCAL_INCLUDE=()
 [ -n "$LOCAL" ] && LOCAL_INCLUDE=(-include "$LOCAL")
 # The configuration every unit sees first. A tree with linux/kconfig.h has
@@ -319,7 +320,8 @@ compile() {
   shift 3
   base=$(basename "$src" .c)
   "$CLANG" "${TARGET_FLAGS[@]}" -nostdinc -isystem "$("$CLANG" -print-resource-dir)/include" \
-    ${LOCAL_INCLUDE[@]+"${LOCAL_INCLUDE[@]}"} ${KERNEL_INCLUDE[@]+"${KERNEL_INCLUDE[@]}"} ${ARCH_INCLUDE[@]+"${ARCH_INCLUDE[@]}"} "${CONFIG_INCLUDE[@]}" \
+    ${KERNEL_INCLUDE[@]+"${KERNEL_INCLUDE[@]}"} ${ARCH_INCLUDE[@]+"${ARCH_INCLUDE[@]}"} \
+    "${CONFIG_INCLUDE[@]}" ${LOCAL_INCLUDE[@]+"${LOCAL_INCLUDE[@]}"} \
     -D__KERNEL__ -DMODULE -O2 \
     -mno-sse -mno-mmx -mno-sse2 -mno-3dnow -fno-pic -fno-common -fno-strict-aliasing \
     -fno-delete-null-pointer-checks -fno-strict-overflow -fno-stack-protector \

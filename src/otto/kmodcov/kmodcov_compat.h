@@ -4,8 +4,8 @@
  *
  * Every kernel-facing name the library uses is a KMODCOV_ macro, defined here
  * only when nothing defined it first. Kbuild force-includes a kmodcov_local.h
- * beside the sources when one exists, ahead of everything else, so a build
- * replaces a name by defining it there, one name at a time — and an
+ * beside the sources, if there is one, before every source and after the kernel's
+ * configuration, so a build defines a name there to replace it, one at a time — and an
  * overridden name compiles NONE of its default below, which is what lets a
  * distribution kernel with backported APIs (a version number that lies)
  * build against the arm its headers actually have. Each default is chosen

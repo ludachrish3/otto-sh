@@ -590,8 +590,8 @@ Whatever your own build looks like, it must do what the example does:
 - **Compile.** Use the kernel's own flags for a module: `-D__KERNEL__
   -DMODULE`, the tree's include paths, and its generated configuration
   header force-included. Define `KBUILD_MODNAME` and `KBUILD_BASENAME`. When
-  you have a `kmodcov_local.h`, force-include it first (`--local` in the
-  example).
+  you have a `kmodcov_local.h`, force-include it right after the
+  configuration header (`--local` in the example).
 - **Coverage flags.** `-fprofile-arcs -ftest-coverage` go on the consumer's
   own files only. Never on the library, the two sentinel files or a module
   descriptor.
