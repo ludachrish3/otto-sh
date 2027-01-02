@@ -10,6 +10,8 @@ from scripts.bed_lease import load_labs
 from tests._fixtures._host_pool import lease_unix_host
 from tests._fixtures.docker_reap import docker_parents
 from tests._fixtures.labdata import lab_data_path
+from tests.conftest import DOCKER_POOL_GROUP
+from tests.e2e import _otto_subprocess
 from tests.e2e._otto_subprocess import PREPARATION_TIMEOUT, PROJECT1
 
 from ._cli import (
@@ -28,6 +30,19 @@ from ._cli import (
 # (test1 and test3; `tests/unit/test_docker_reap.py` pins it), so the pool
 # and the bed reap's docker step cannot drift apart.
 _DOCKER_POOL = tuple(docker_parents(load_labs(lab_data_path("tech1"), ["unix"]).hosts.values()))
+
+
+def pytest_itemcollected(item: pytest.Item) -> None:
+    """Let the pool run alongside tests tied to test3 when coverage is off.
+
+    xdist combines this mark with the module's ``docker_e2e`` mark. Use the
+    fixture closure so indirect users such as ``throwaway`` join the same
+    second worker group. The host lease still protects each daemon through
+    teardown. With subprocess coverage, keep one group to avoid concurrent
+    coverage database initialization (see test_docker_e2e_cli.py).
+    """
+    if "docker_host" in getattr(item, "fixturenames", ()) and not _otto_subprocess._measuring():
+        item.add_marker(pytest.mark.xdist_group(DOCKER_POOL_GROUP))
 
 
 @pytest.fixture

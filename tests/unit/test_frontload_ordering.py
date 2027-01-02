@@ -9,12 +9,35 @@ collection order is the xdist LoadGroupScheduling dispatch order.
 """
 
 
+def test_only_uninstrumented_docker_pool_items_get_a_second_group(monkeypatch):
+    """The pool can overlap test3. Workers writing coverage must still serialize."""
+    from types import SimpleNamespace
+
+    from tests.e2e import _otto_subprocess
+    from tests.e2e.docker import conftest as docker
+
+    def groups(fixtures):
+        marks = []
+        item = SimpleNamespace(fixturenames=fixtures, add_marker=marks.append)
+        docker.pytest_itemcollected(item)
+        return [(mark.name, mark.args) for mark in marks]
+
+    pooled = ["throwaway", "docker_host", "tmp_path"]
+    fixed = ["default_parent_host", "built_images_default_parent"]
+    monkeypatch.setattr(_otto_subprocess, "_measuring", lambda: True)
+    assert groups(pooled) == groups(fixed) == []
+    monkeypatch.setattr(_otto_subprocess, "_measuring", lambda: False)
+    assert groups(pooled) == [("xdist_group", ("docker_pool",))]
+    assert groups(fixed) == groups([]) == []
+
+
 def test_frontload_key_heavy_groups_return_zero():
     """All named heavy groups map to priority 0."""
     from tests.conftest import _frontload_key
 
     assert _frontload_key("zephyr_llext") == 0
     assert _frontload_key("docker_e2e") == 0
+    assert _frontload_key("docker_pool") == 0
     assert _frontload_key("coverage_e2e") == 0
     assert _frontload_key("zephyr_fanout") == 0
 
@@ -80,7 +103,7 @@ def test_sort_puts_heavy_item_first():
 
     # All heavy items should come before all plain items.
     groups = [group_of(it) for it in items]
-    heavy_groups = {"zephyr_llext", "docker_e2e", "coverage_e2e", "zephyr_fanout"}
+    heavy_groups = {"zephyr_llext", "docker_e2e", "docker_pool", "coverage_e2e", "zephyr_fanout"}
     first_plain_idx = next((i for i, g in enumerate(groups) if g not in heavy_groups), len(groups))
     last_heavy_idx = max((i for i, g in enumerate(groups) if g in heavy_groups), default=-1)
     assert last_heavy_idx < first_plain_idx, (
@@ -89,11 +112,11 @@ def test_sort_puts_heavy_item_first():
 
 
 def test_frontload_groups_contains_expected_names():
-    """_FRONTLOAD_GROUPS contains exactly the four validated heavy groups."""
+    """_FRONTLOAD_GROUPS contains exactly the validated heavy groups."""
     from tests.conftest import _FRONTLOAD_GROUPS
 
     assert (
-        frozenset({"zephyr_llext", "docker_e2e", "coverage_e2e", "zephyr_fanout"})
+        frozenset({"zephyr_llext", "docker_e2e", "docker_pool", "coverage_e2e", "zephyr_fanout"})
         == _FRONTLOAD_GROUPS
     )
 
