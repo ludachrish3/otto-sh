@@ -108,6 +108,10 @@ The lane's limit, `KMODCOV_TIMEOUT`, is 9600 s: that run times 1.3, rounded up
 to the next ten minutes. The parts are measured under
 [One coverage cell, end to end](../architecture/subsystems/kmodcov-guests.md#one-coverage-cell-end-to-end).
 
+The tests on the guests also run every night on GitHub, in the `ordinary` jobs of
+[the old kernels](../contributing.md#the-old-kernels-jobs). The compilers' proofs, the builds for
+every kernel and the comparison with the matrix do not.
+
 Where a gcc puts its constructor is decided when that gcc was configured,
 not by its version: Ubuntu's `x86_64-linux-gnu-gcc-9` cross package, a
 compiler `make kmodcov` does not build with, emits `.ctors.65435` where the
@@ -136,18 +140,28 @@ tracked as #530.
 ## What `make kmodcov-nightly` proves
 
 `make kmodcov` loads the library a few times on each guest. Two more lanes ask
-what happens over hundreds of loads and when something goes wrong. No other
-target runs them, neither `make kmodcov` nor `make release`:
+what happens over hundreds of loads and when something goes wrong. Neither
+`make kmodcov` nor `make release` runs them:
 
 ```bash
 make kmodcov-nightly                                   # both lanes, every guest
 make kmodcov-nightly KMODCOV_GUESTS=kg54-64 KMODCOV_ROUNDS=20
 make kmodcov-nightly KMODCOV_GUESTS=kg54-64 KMODCOV_SCENARIOS=full,read-only
+make kmodcov-nightly KMODCOV_GUESTS=kg54-64 KMODCOV_COMPILER=clang21 KMODCOV_BOOTS=1
 ```
 
-The **stability lane** boots each plain and debug guest twice. In each boot it
-repeats one round: load the library and two consumers, exercise them, dump,
-reset, exercise, dump, unload. It fails unless
+`KMODCOV_COMPILER` builds the modules: `gcc`, the default, is the gcc of the guest's
+build column, and `clang21` is the pinned clang 21. Each test reads the compiler
+from the built modules and fails when it is another one. Every guest must pass with
+both. On GitHub both lanes run every night with each compiler
+([the old kernels' jobs](../contributing.md#the-old-kernels-jobs), which also says what to do when one
+is red).
+
+### The stability lane
+
+The **stability lane** boots each plain and debug guest twice, or as often as
+`KMODCOV_BOOTS` says. In each boot it repeats one round: load the library and two
+consumers, exercise them, dump, reset, exercise, dump, unload. It fails unless
 
 - every round's counter files are the first round's, byte for byte, and the
   first and the last round's hold the exact counts;
@@ -156,29 +170,58 @@ reset, exercise, dump, unload. It fails unless
 - the kernel's leak detector finds nothing lost since the library's first load,
   where the guest has it, and does find the memory that a test module loses on
   purpose;
-- the kernel lost no more memory between round 50 and the last round than an
-  allowance measured on that guest. The loss of a control boot is subtracted
-  first. It does the same work without the library: its modules have no
-  coverage, and the test script writes the files a dump would. A boot of fewer
-  than 100 rounds has no control boot and no memory check, and its record says
-  so with an empty value. The leak detector then still runs, but without the
-  loss on purpose that shows it works.
+- the kernel lost no more memory than the guest is allowed to
+  ([the memory check](#the-memory-check)).
 
-The number of rounds is the guest's own unless `KMODCOV_ROUNDS` sets it. A guest
-with the lock checker has a ceiling, because every load fills the checker's
-tables and it turns itself off when one is full. Asking for more is refused.
+The number of rounds is the guest's own unless `KMODCOV_ROUNDS` sets it. Some
+guests have a ceiling, and asking for more is refused:
 
-| Guests | Rounds in a boot | Memory allowance | Leak the memory check caught |
-|---|---|---|---|
-| `kg2625-32`, `kg2625-64`, `kg2632-64`, `kg313-64` | at most 150 | 256 KiB | 8 KiB a round |
-| `kg44-64` | at most 300 | 324 KiB | 4 KiB a round |
-| `kg54-64`, `kg515-32`, `kg515-64`, `kg617-64` | at most 300 | 256 KiB | 4 KiB a round |
-| every other guest | 300, no ceiling | 256 KiB | 4 KiB a round |
+| Guests | Rounds in a boot | Why |
+|---|---|---|
+| `kg2625-32`, `kg2625-64`, `kg2632-64`, `kg313-64` | at most 150 | every load fills the tables of the lock checker, which turns itself off when one is full |
+| `kg44-64`, `kg54-64`, `kg515-32`, `kg515-64`, `kg617-64` | at most 300 | the same |
+| `kg2616-64`, `kg2616-64-plain` | at most 300 | the kernel keeps nine finished threads of its own a round, and can start no process after about 450 |
+| `kg617-64-plain` | 1,200, no ceiling | its memory settles only then |
+| every other guest | 300, no ceiling | |
 
-The last column was measured on 2026-12-31: a module that loses that much was
+### The memory check
+
+The check takes what the kernel lost between round 50 and the last round,
+subtracts what a **control boot** lost over the same rounds, and fails when the
+rest is more than the guest's allowance. The control boot does the same work
+without the library: its modules have no coverage, and the test script writes the
+files a dump would. Each guest and compiler has a control boot of its own, and a
+boot is compared only with a control boot of as many rounds and the same kind of
+work. A boot of fewer than 100 rounds has no control boot and no memory check,
+and its record says so with an empty value. The leak detector then still runs,
+but without the loss on purpose that shows it works.
+
+| Guests | Memory allowance | Leak the check caught |
+|---|---|---|
+| `kg2625-32`, `kg2625-64`, `kg2632-64` | 256 KiB | 8 KiB a round |
+| `kg313-64` | 256 KiB, judged only in its memory boot | 8 KiB a round, in a boot of 150 rounds |
+| `kg44-64` | 324 KiB | 4 KiB a round |
+| `kg617-64-plain` | 256 KiB | 4 KiB a round, in a boot of 300 rounds |
+| every other guest | 256 KiB | 4 KiB a round |
+
+The last column was measured on 2026-12-31 with gcc: a module that loses that much was
 loaded in every round, and the check failed on every guest. A smaller leak can
 pass the memory check. On the debug guests from 2.6.32 on, the leak detector
 looks for those. On the plain guests and on 2.6.16 and 2.6.25 nothing does.
+
+**`kg313-64` has a boot of its own for its memory.** After its 150 rounds the
+leak detector's own records still weigh too much for a verdict: some boots were
+over the allowance, and far longer ones showed no steady leak. So its ordinary boots
+keep every other check, and their record has `memory_judged: false`.
+`KMODCOV_MEMORY_BOOT=1` adds a boot of 700 rounds, with a control boot, in which the
+memory is judged. Lock checking is switched off in both, because its tables would
+not last. On GitHub this boot runs once a week, with each compiler.
+
+**The check is proved in every gcc run.** A test of its own boots
+`kg617-64-plain` with a module that loses 512 bytes a round, and `kg54-64-plain`
+with one that loses 4 KiB a round. It passes only when the memory check reports the loss
+and nothing else is wrong. A run with `KMODCOV_ROUNDS`, or with other guests, leaves it
+out.
 
 An allowance is one and a half times the largest loss measured on the guest,
 and at least 256 KiB. To set one for a new guest:
@@ -195,13 +238,19 @@ and at least 256 KiB. To set one for a new guest:
    make kmodcov-nightly KMODCOV_GUESTS=kg54-64 KMODCOV_LEAK=4096
    ```
 
+On `kg313-64` the boots of step 3 run as its memory boot does, for 700 rounds.
+
 The kernel of the two 64-bit 2.6.16 guests loses about 40 KiB in every module
 load, 30 MB in a boot, whatever is loaded. The control boot loses the same, and
 the check there rests on it.
 
-For all 22 guests together, the stability lane takes seven to eight and a half
+For all 22 guests together with gcc, the stability lane took seven to eight and a half
 hours (25,600 s and 30,061 s, measured 2026-12-30 and 2026-12-31 on the development
 VM), and the chaos lane below about four and a half (16,705 s, measured 2026-12-31).
+The stability lane takes longer since then: `kg617-64-plain` ran 300 rounds, and the
+proof of the memory check did not exist.
+
+### The chaos lane
 
 The **chaos lane** boots a guest once per scenario. Each repeats its fault
 several times, and an epoch in which the fault never met a dump, a load or an
@@ -222,11 +271,19 @@ that operation.
 | `allocation-failure` | the kernel fails memory allocations in a load and in a dump |
 
 `writers` and `churn` run on the plain guests too, the others on the debug
-guests alone. How allocations are made to fail depends on what the kernel
-survives. `INJECTION_METHODS` in `tests/_fixtures/kmodcov_routes.py` has a row
-per guest. Where the kernel cannot do it, a second build of the library is used,
+guests alone.
+
+In `full`, the first dump onto the full disk must fail. In every epoch a later dump must
+also start on the full disk with a valid file of every unit to write over: that is what the
+library has to survive. Whether such a dump costs a file depends on luck, so the test counts the
+files that were lost and demands none: `files_lost` in its record may be 0. A counter file that is
+gone after a dump, not only shorter, is a failure. In `removed`, `dumps_enoent` counts in the same
+way the dumps that failed because their directory was being deleted.
+
+How allocations are made to fail depends on what the kernel survives.
+`INJECTION_METHODS` in `tests/_fixtures/kmodcov_routes.py` has a row per guest. Where the kernel cannot do it, a second build of the library is used,
 whose allocations fail on request, so those results say nothing about the
-library as shipped:
+library as shipped. The compiler of the run builds it too:
 
 | Guests | Failed allocations in a load | Failed allocations in a dump |
 |---|---|---|
@@ -234,10 +291,14 @@ library as shipped:
 | `kg2625-32`, `kg2625-64`, `kg313-64`, `kg44-64` | kernel's injector | kernel's injector, and the second build for the dump's buffers |
 | `kg54-64`, `kg515-32`, `kg515-64`, `kg617-64` | kernel's injector | kernel's injector |
 
+### What a run of the lanes leaves
+
 Each test leaves a JSON record in `reports/kmodcov-nightly/records/`, and its
-kernel log, console and script output in a directory of its own beside it. Each
-`make kmodcov-nightly` empties the records first, so they are all of one run. A
-failed test also has `evidence/`: where each CPU was and what the script had
+kernel log, console and script output in a directory of its own beside it. The
+record names the compiler the modules were built with, the processor model, and
+whether the guest was emulated (`tcg`) or ran on KVM (`kvm`). Each
+`make kmodcov-nightly` and `make kmodcov-nightly-job` empties the records first, so
+they are all of one run. A failed test also has `evidence/`: where each CPU was and what the script had
 written, taken before the guest was stopped. The compatibility matrix never
 reads any of it.
 
@@ -260,6 +321,10 @@ those kernels any more. There are five 2.6 debug guests; the newer guests, 3.13 
 Every kernel, 2.6 and newer, also has a `-plain` guest (`kg2616-64-plain`),
 built from its base's recipe entry with the debugging options off and symbol
 versions on.
+
+`scripts/bed/guests/kmodcov.sh` installs all of them on `test1`, the VM as well as the
+container of the bed on GitHub
+([Provisioning](../architecture/subsystems/kmodcov-guests.md#provisioning)).
 
 `scripts/build_kmodcov_guest_images.py` builds them from the recipe in
 `scripts/kmodcov_guests/` (its header is the one home of how), inside the
@@ -316,7 +381,8 @@ under `${OTTO_KMODCOV_KERNELS_DIR}/<id>/`. Provisioning any of these ids
 also writes and keeps:
 
 - `${OTTO_KMODCOV_KERNELS_DIR}/gcov-4.7-wrapper`: gcov 4.7 run in the
-  2.6.32 image, with the working directory mounted at its own path;
+  2.6.32 image, with the working directory mounted at its own path. It never
+  pulls the image: without it, the wrapper fails;
 - `${OTTO_KMODCOV_KERNELS_DIR}/clang-21/`: the pinned clang 21.1.8 for
   the machine's own architecture, from the inputs release; the tests run its compiler,
   `clang-21/usr/lib/llvm-21/bin/clang`.
@@ -632,9 +698,21 @@ It needs `gh` with read access. It fails when a file is missing or different, or
 when a release cannot be read, and names every such file, not only the first. A call
 that GitHub does not answer is made again a few times before that.
 
-It sees the releases only. Two things the 2.6.32 column's image is built from are not
+The nightly runs it in the job `Old-kernel releases (pins vs GitHub)`, and its log
+names each file. What to do when that job is red:
+
+- **`cannot be read`:** GitHub did not answer, or the release is gone. Rerun the job. If it
+  stays red, look whether the release is still there.
+- **`is missing`, or another sha256 than the pinned one:** someone changed a published
+  release. Find out who and why. Never pin the new bytes, and never repair the
+  release by hand: [the rule above](#the-two-releases) holds for a repair too.
+
+The [old kernels' jobs](../contributing.md#the-old-kernels-jobs) can be green on the
+same night, because they have their files from a cache.
+
+The check sees the releases only. Two things the 2.6.32 column's image is built from are not
 in them: its Ubuntu 12.04 base on Docker Hub, and its packages on
-old-releases.ubuntu.com. When one of those goes away, this stays green and the next
+old-releases.ubuntu.com. When one of those goes away, the check stays green and the next
 build of that image fails.
 
 ### The files of one kernel
@@ -724,11 +802,17 @@ included.
 While a new guest awaits its release, the unit tests that say every recipe
 guest is published have to allow for it, in the same commits.
 
+A new kernel, an entry of its own under `kernels`, needs one thing more. It has no
+[nightly job](../contributing.md#the-old-kernels-jobs) until one of its guests is published. The
+pull request that pins them also adds its planned minutes to `TEST_MINUTES` in
+`tests/_fixtures/kmodcov_nightly_plan.py`; without them a unit test and the bed's lanes on GitHub
+fail.
+
 A change to a guest's kernel command line or memory alone needs no rebuild and
 no release: both are in `scripts/kmodcov_guests/recipe.json` and reach `test1`
 in the guest's `run.sh`. It does need `test1` provisioned again. The check
-before a guest starts compares the kernel image only, so an old `run.sh` is
-not refused. The guest's file in `tests/unit/host/data/kmodcov_run_sh/`
+before a guest starts compares only the kernel image and the initramfs, so an old
+`run.sh` is not refused. The guest's file in `tests/unit/host/data/kmodcov_run_sh/`
 changes in the same commit.
 
 The earlier releases keep the superseded files, so the pin file of an older
@@ -918,6 +1002,8 @@ The pin commit's pull request carries what the bed shows with the new images:
    checkout, and one on older pins then refuses to start those guests. Only
    a checkout that has this check refuses: have every session using the bed
    rebase onto it first.
+   The bed on GitHub needs nothing: each job installs the guests its own checkout
+   pins, and a new pin is a new cache entry.
 2. Provision each rebuilt guest's build tree that was prepared by hand again, or
    clear it. The suite refuses a tree of the old archive.
 3. When a 5.15 i386 guest was rebuilt with `CONFIG_COMPAT_32BIT_TIME`, show on

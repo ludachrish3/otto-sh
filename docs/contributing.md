@@ -337,8 +337,8 @@ Every start gives the guest a new disk, so no module or file of an earlier run i
 reap and returns to its tests when both are ready. A green local lane stops them again at its end.
 A failed lane leaves them running, and the next reap whose view holds the lab `modules` stops
 them. `make kmodcov` is the exception: its compiler tests stop both as soon as they end, green or
-not, because the old-kernel guests that follow need the memory. `make kmodcov-nightly` starts
-neither: it loads only in old-kernel guests. On a runner they keep running. By hand, under the bed lease ([The bed lease](#bed-lease)):
+not, because the old-kernel guests that follow need the memory. `make kmodcov-nightly` and
+`make kmodcov-nightly-job` start neither: they load only in old-kernel guests. On a runner they keep running. By hand, under the bed lease ([The bed lease](#bed-lease)):
 
 ```bash
 make bed-lease PURPOSE="module guests"
@@ -597,7 +597,7 @@ the archive's current debs, and a pull request's own entry may differ from `main
 consistent, since it takes one directory, whole. The artifact is stored uncompressed, and uploaded only when a guests lane will take it; a push to
 `main` fills `main`'s entry.
 
-The job of a lane with one old kernel (the record field `kmodcov_kernel`) takes none of these files. It
+The job of a lane with one old kernel ([The old kernels' jobs](#the-old-kernels-jobs)) takes none of these files. It
 fetches its own, with the same verbs and `--kernel <kernel>`: what the guests of that kernel boot from,
 the build tree and the kernel configuration of each of them, and the compilers their modules are
 built with, each from this project's releases and held to its pin in `tests/_fixtures/kmodcov_guest_pins.json`. They are kept in
@@ -647,11 +647,12 @@ it can run is [hosted](#hosted-lanes) or [a nightly one](#the-nightlys-bed-lanes
 `RUNNER_LANES` in `scripts/bed/hosted.py` is the one table of what it can run: each lane's key (the
 oracle's exact line, or a soak's own line, which is also the command), the labs its bed holds, which of the guests'
 downloads its view needs, the group of guests whose Zephyr versions it builds the coverage
-products for, if any, and the number of pytest workers, where one per processor is not right. The workflow names no lane. Its `admission` job asks `hosted.py lanes` for the
+products for, if any, the number of pytest workers, where one per processor is not right, and for an
+old kernel's job that kernel and the job's own time limits. The workflow names no lane. Its `admission` job asks `hosted.py lanes` for the
 job matrices of the run: a pull request gets every lane that is neither hosted nor
-a nightly one (today none), a manual run gets the nine lanes that are not nightly ones (only when `lanes` is left
+a nightly one (today none), a manual run gets every lane that is not a nightly one (only when `lanes` is left
 out), a push gets none, and a call gets exactly the
-lanes it lists (or the nightly ones, for the word `nightly`).
+lanes it lists (or one night's, for the word `nightly` or `weekly`).
 
 `coverage-bed-modules` runs on the view `modules` alone (`test1`, `test2` and the two module guests)
 and takes the guest files. Its record carries one more field, `kernel_release`, which only a lane
@@ -673,7 +674,7 @@ ones ([Ready-made images](#ready-made-images)), and otherwise makes them with th
 `zephyr_build.sh workspaces <group>` of `scripts/bed/guests`, the script the `firmware` job runs.
 None of it is in the Actions cache: an entry of several GB would crowd the 10 GB that cache has in
 all. The step has a 40-minute limit and the job 190 minutes, against 153 for the other guests jobs
-(the Unix jobs have 108). A piece that is missing fails where it is first needed, naming it, and
+(the Unix jobs have 108, and [an old kernel's job](#the-old-kernels-jobs) has a limit of its own). A piece that is missing fails where it is first needed, naming it, and
 never turns into a skipped test.
 
 (ready-made-images)=
@@ -779,10 +780,11 @@ the page has one version for each part and key, not untagged extras.
 
 Open Actions, pick `bed` and run it on a branch with `runs` set to a number
 from 1 to 10. `lanes` is optional: a JSON list of lane keys, which are the lanes' local commands, or the
-word `nightly` for the nightly's six. Without it every copy runs every lane but the nightly ones. Each
-copy runs its lanes on fresh runners (the firmware, guest-files and
-base-images jobs run once, whatever `runs` is), so ten copies of all nine lanes are 94 jobs with
-`admission`, `firmware`, `guest-files` and `base-images`. From a terminal:
+word `nightly` or `weekly` for all lanes of [that night](#the-nightlys-bed-lanes). Without it every copy
+runs every lane but the nightly ones. Each copy runs its lanes on fresh runners (the firmware,
+guest-files and base-images jobs run once, whatever `runs` is). GitHub takes at most 256 jobs in one
+matrix, so the `admission` job refuses a larger run: six copies of a whole night are accepted, seven are
+not. From a terminal:
 
 ```bash
 gh workflow run bed.yml --ref <branch> -f runs=3 \
@@ -794,12 +796,16 @@ COUNT=1`.
 
 ### The nightly's bed lanes
 
-The nightly run (`nightly.yml`, job `bed-lanes`) calls `bed.yml` with
-`lanes: nightly`, which `scripts/bed/hosted.py` expands to the rows of `RUNNER_LANES` marked
-`nightly`: one copy of each, on a bed of its own. No other nightly test job waits for it, a red lane does
-not stop another, and the nightly's issue names a red lane by its job, `bed-lanes / <lane> (copy 1)`.
+The nightly run (`nightly.yml`, job `bed-lanes`) starts at 06:00 UTC and calls `bed.yml` with one word:
+`lanes: weekly` on Sunday and `lanes: nightly` on the other six days and when someone starts
+`nightly.yml` by hand. `scripts/bed/hosted.py` expands the word to the rows of `RUNNER_LANES` marked with
+it: one copy of each, on a bed of its own. Both nights have the six lanes of the table below and 33
+jobs for [the old kernels](#the-old-kernels-jobs); only the old kernels' jobs differ between the two. No
+other nightly test job waits for them, a red lane does not stop another, and the nightly's issue names a
+red lane by its job, `bed-lanes / <lane> (copy 1)`.
 A soak has a job name of its own (`-soak`), so that it shares no job or artifact with the single pass
-of its target. Job times are those of the first run (2026-12-28); each lane's step has 85 minutes.
+of its target. Job times are those of the first run (2026-12-28); the step that runs one of these six
+lanes has 85 minutes.
 
 If `firmware`, `guest-files` or `base-images` is red, it is the cause of the red lanes that need it:
 rerun the failed jobs. Otherwise look in the lane's artifact, which holds its log, the journals of the
@@ -820,6 +826,158 @@ Each lane's labs are the Makefile's list for it (`CHAOS_LABS`, `CHAOS_EMBEDDED_L
 lease; with no `BED_LABS` the lanes take the whole bed. `runner_bed up` gives each host's bed
 interfaces the transmit queue length of a lab VM's network card (1000), because otto refuses to
 impair an interface whose length is 0, as a container's is.
+
+### The old kernels' jobs
+
+`otto_kmodcov` is otto's library for the coverage of kernel modules. Every night GitHub loads it into
+eleven Linux kernels: eight versions from 2.6.16 to 6.17, three of them in both a 32-bit and a 64-bit
+build. Each kernel runs in small QEMU guests of its own
+([the guest set](architecture/subsystems/kmodcov-guests.md#the-guest-set)). Each has three jobs, so a
+night has 33:
+
+| Part | What it runs | Planned time of the tests |
+|---|---|---|
+| `ordinary` | the guest tests of [`make kmodcov`](developing/kmodcov-provisioning.md#what-make-kmodcov-proves) | 3 to 7 minutes |
+| `gcc` | the stability lane, then the chaos lane, with modules built by gcc | 20 to 50 minutes |
+| `clang21` | the same two lanes, with modules built by clang 21 | 20 to 40 minutes |
+
+What the two lanes check is under
+[What `make kmodcov-nightly` proves](developing/kmodcov-provisioning.md#what-make-kmodcov-nightly-proves).
+No pull request and no release waits for these jobs.
+
+**Names.** A lane key is `make kmodcov-nightly-job KERNEL=<kernel> PART=<part>`, and its job is
+`kmodcov-<kernel>-<part>`, such as `kmodcov-kg313-64-gcc`. The kernels are the entries of `kernels` in
+`scripts/kmodcov_guests/recipe.json`. On Sunday the key ends with ` WEEKLY=1` and the job's name with
+`-weekly`.
+
+**What Sunday adds.** The `gcc` and `clang21` jobs boot each debug guest twice in the stability lane, not
+once. The two of `kg313-64` also have a long boot for that guest's
+[memory check](developing/kmodcov-provisioning.md#the-memory-check). The `ordinary` jobs are the same on
+both nights.
+
+**To start some by hand.** One job, on a branch that is pushed:
+
+```bash
+gh workflow run bed.yml --ref <branch> \
+    -f lanes='["make kmodcov-nightly-job KERNEL=kg313-64 PART=gcc"]'
+```
+
+Add ` WEEKLY=1` inside the quotes for its Sunday form, more keys to the list for more jobs, and
+`-f runs=3` for three copies. For a whole night, the six other lanes included, give the word:
+
+```bash
+gh workflow run bed.yml --ref <branch> -f lanes=nightly      # or weekly
+```
+
+For the 33 jobs of a night and no other lane, let the plan write the list (`weekly=True` for Sunday's):
+
+```bash
+lanes=$(uv run python -c 'import json
+from tests._fixtures.kmodcov_nightly_plan import jobs
+print(json.dumps([job.command for job in jobs(weekly=False)]))')
+gh workflow run bed.yml --ref <branch> -f lanes="$lanes"
+```
+
+**To see what a job runs**, without a bed or a lease. Each line is one run of pytest, a *leg*: its name,
+its limit in seconds, its markers and its test modules.
+
+```bash
+make kmodcov-nightly-job-legs KERNEL=kg313-64 PART=gcc             # add WEEKLY=1 for Sunday
+```
+
+**On the local bed**, do not use `make kmodcov-nightly-job`. It is made for GitHub: its time limits are
+for guests on KVM, and the local bed emulates its guests. In the last full local run (2026-12-31) the
+guests of 4.4, 5.4, 6.17 and 64-bit 5.15 needed longer than these limits, so such a job would be stopped
+before its end. Run the two lanes with the target whose limits are made for emulation:
+
+```bash
+make kmodcov-nightly KMODCOV_GUESTS=kg313-64,kg313-64-plain KMODCOV_COMPILER=gcc KMODCOV_BOOTS=1
+```
+
+For Sunday's form, leave `KMODCOV_BOOTS` out and, for `kg313-64`, add `KMODCOV_MEMORY_BOOT=1`. (A
+plain guest then has two boots as well.) The local form of `ordinary` is `make kmodcov`.
+
+**The plan and the limits.** `tests/_fixtures/kmodcov_nightly_plan.py` decides what each job runs and
+how long it may take; the rows of `RUNNER_LANES` and the collection of the tests both come from it. A job
+runs all its tests: pytest refuses an option that takes some of them, such as `-k`, and a skipped test
+fails.
+
+These jobs do not have the 85 minutes of the other lanes. A leg may take twice its planned time. The step that
+runs the legs has the sum of their limits and some room, and the job has the sum of its steps' limits
+and some room, from 90 to 180 minutes. So a test or a leg that hangs is stopped first, and the job still
+has time to save what it has. The steps that fetch the kernel's files and bring the bed up have limits
+too. Those that every lane has before its tests, such as the checkout and the download of the base
+images, have none: one that hangs lasts until the job's limit ends it.
+
+**What a job keeps.** The processor is in the artifacts' names, because GitHub gives each job one of
+several models and times from two models do not compare.
+
+| Artifact | When | What is in it |
+|---|---|---|
+| `bed-<job>-<processor>-copy<n>-<attempt>` | always | `junit/`, the JUnit files; `bed/lane.txt`, the output; `bed/diag/`, the journals of `test1` and the end of each guest's serial log; `kmodcov-nightly/records/`, one JSON record a test of the two lanes; `kmodcov-observations/`, the records of the `ordinary` tests |
+| `bed-evidence-<job>-<processor>-copy<n>-<attempt>` | only when the job did not pass | `kmodcov-nightly/`, a directory for each boot of the two lanes; `kmodcov-guests/`, what the boots of the `ordinary` tests left |
+
+A directory of `kmodcov-nightly/` is named after the guest, the compiler unless it is gcc, and what the
+boot was for: `kg54-64--boot-1`, `kg54-64--control`, `kg54-64--clang21--full`. It has the build's output
+(`build.log`), the serial log (`<guest>.serial`) and the kernel's messages (`kernel.log`). A failed test
+also has `evidence/`, taken before its guest was stopped.
+
+#### When an old kernel's job is red
+
+1. Find the red step on the job's page.
+
+   - **A step before "Run the lane":** no test ran. A step that was stopped at its time limit waited for
+     the network: rerun the job. When the job `firmware`, `guest-files` or
+     `base-images` is red, rerun the failed jobs: every guests lane waits for all three, also
+     one that uses none of their files. When the kernel's own files could not be had, see
+     [The guests' downloads](#the-guests-downloads). The build trees and compilers of the five 2.6 kernels
+     need Docker Hub and old-releases.ubuntu.com; when one of the two is down, rerun the job later.
+   - **"Run the lane", with `runner_bed:` and the reason in its last lines:** the bed is not the
+     one the job needs, for example because `/dev/kvm` cannot be opened. No test ran. Rerun the job.
+   - **"Run the lane", with failed tests:** go on with 2.
+   - **"Run the lane", with no failed test named:** a leg was stopped at its time limit. Either the last
+     test that `lane.txt` names hung, or the whole leg was slow. Compare with the same job of earlier
+     nights on the same processor.
+
+2. Download both artifacts of the job:
+
+   ```bash
+   gh run download <run id> -p 'bed-kmodcov-kg313-64-gcc-*' -p 'bed-evidence-kmodcov-kg313-64-gcc-*'
+   ```
+
+3. Read the failure of each failed test in `bed/lane.txt` or in the JUnit file. In the two lanes, its text
+   says which check failed (a failure of an `ordinary` job is one of a test of `make kmodcov`, and its
+   boots are in `kmodcov-guests/`):
+
+   | The text | The check | Where to look |
+   |---|---|---|
+   | `the kernel lost ... KiB more than in the control boot` | memory | `memory_growth_kb` and `memory_control_kb` in the test's record (`kmodcov-nightly/records/`); then step 4 |
+   | `every round lost ... bytes, and the memory check is content` | the proof of the memory check: memory was lost on purpose and the check did not see it | the same fields. Until this is fixed, a green memory check proves nothing |
+   | `the leak detector reports:` | the kernel's own leak scan | the text under it: its call trace names the code that allocated the block |
+   | `the leak detector does not report ...` | the proof of the leak scan, in the control boot | the directory that ends in `control` |
+   | `after checkpoint ...:` and a line of the kernel | the kernel log | that line in the boot's `kernel.log`, and what stands around it |
+   | `the lock prover turned itself off` | the kernel's lock checker | `kernel.log`, for the reason it gave |
+   | `unit ... had a file, and after the dump it has none` | a counter file is gone in the scenario `full` | `events` in the boot's directory |
+   | `counts ..., not ...` or `left other counter files than round 1` | the counts | the named round or epoch |
+   | `nothing new for ... s` | the guest hung or crashed | the end of the serial log, and `evidence/` |
+   | `epoch ...: no ... overlapped a dump`, or another fault that was not met | the chaos scenario never made its fault happen, so it proved nothing | `events` in the boot's directory |
+
+   `files_lost` in the record of a `full` test is a count and never a failure: a full disk may cost a file.
+
+4. For a memory failure, start the same job again with `-f runs=3` (and with ` WEEKLY=1` when it was
+   Sunday's), and compare the records. A loss that is there every time, or grows with the rounds, is a
+   leak: find it. One boot can be over its limit by chance, so the three copies may all be green. That helps to
+   find the cause; the red night stays a failure.
+
+A damaged cache entry does not turn a job red. It puts a warning on the job's page that names the entry:
+delete that entry, as [The guests' downloads](#the-guests-downloads) says.
+
+**Never raise a limit to make a job green**, neither a guest's memory allowance nor a time limit. A guest's
+allowance comes from [a measurement](developing/kmodcov-provisioning.md#the-memory-check), and a new one is
+a change with its own pull request and its own numbers.
+
+The nightly's job `Old-kernel releases (pins vs GitHub)` is another check: it runs no test. When it is
+red, see [Checking the releases](developing/kmodcov-provisioning.md#checking-the-releases).
 
 ### The firmware's cache
 
@@ -845,8 +1003,9 @@ By case:
 - To look at the files of a run that verified, download its `firmware` artifact. A run that did
   not verify uploads none: the verify step names the file that failed.
 
-Every lane job tries to keep an artifact named `bed-<lane>-copy<n>-<attempt>`. It holds the JUnit
-files, the lane's output (`reports/bed/lane.txt`) and `diag/`: per host the boot journal, failed
+Every lane job tries to keep an artifact named `bed-<lane>-copy<n>-<attempt>` ([an old kernel's
+job](#the-old-kernels-jobs) has the processor in the name, and a second artifact when it is red). It
+holds the JUnit files, the lane's output (`reports/bed/lane.txt`) and `diag/`: per host the boot journal, failed
 units, the container's own log, addresses, routes, peak memory and disk. The upload of that artifact and the
 diagnostics step are allowed to fail without failing the job, so a red or missing artifact never
 turns a green lane red, and a lane that is red stays red whatever they did. A half of the
@@ -2561,7 +2720,7 @@ the hosts of the labs they name, accept a view: `make bed-reap`, `make vm-health
 `make coverage-bed-unix`, `make conformance-bed-unix`, `make stability-tunnel`,
 `make coverage-bed-modules`, `make coverage-bed-guests`, `make conformance-bed-guests`, `make stability-unix`,
 `make stability-embedded`, `make chaos`, `make chaos-embedded`, `make console-release-bed`,
-`make docs-captures` and `make docs-captures-check`.
+`make kmodcov-nightly-job`, `make docs-captures` and `make docs-captures-check`.
 They touch only the view's
 hosts, and the lease reserves only the view's resources. Each names the labs it
 needs, and a view that holds every one serves it:
@@ -2574,6 +2733,7 @@ needs, and a view that holds every one serves it:
 | `stability-unix` | `unix`, `busybox` |
 | `stability-embedded`, `chaos-embedded`, `console-release-bed` | `embedded` |
 | `chaos` | `unix`, `busybox`, `chaos` |
+| `kmodcov-nightly-job` | `kmodcov` |
 | `docs-captures`, `docs-captures-check` | `unix`, `busybox`, `embedded` and the lab of the module hosts, as `coverage-bed-modules` |
 
 A view that lacks any one (`BED_LABS=embedded` for `make conformance-bed-unix`, or
@@ -2851,7 +3011,9 @@ what you want to exercise:
 | Host-contract conformance, hermetic venue (opt-in; also the GitHub nightly job) | `make conformance` (`OTTO_CONFORMANCE_CELLS=N\|all`) | none — loopback sshd + pinned BusyBox artifacts as subprocesses |
 | Host-contract conformance, real bed venue (opt-in; the whole on the dev VM only) | `make conformance-bed` (`CONFORMANCE_CELLS=N` to sample); judged against `tests/conformance/expected.toml`. [Its parts](#the-parts-of-conformance-bed): `make conformance-bed-unix` and `make conformance-bed-guests` | full lab: test1–test4, the five BusyBox guests, the seven Zephyr guests (the unix part: `test1` to `test3` alone) |
 | `otto_kmodcov` toolchain proofs (opt-in, dev VM only; `make release` runs it) | `make kmodcov` (`KMODCOV_TOOLCHAINS=gcc-9,…,clang`, `KMODCOV_CROSS_KDIR=<prepared kernel source tree>`, `KMODCOV_KERNELS=x86_64-cross,2.6.32,…,6.17` — the host's own cross build plus the kernels `scripts/provision_kmodcov_kernels.sh` provisions under `KMODCOV_KERNELS_DIR` (the script itself reads `OTTO_KMODCOV_KERNELS_DIR`), idempotently: re-runs are cheap, and a re-pin rebuilds only what it changes; `KMODCOV_GUEST_CELLS=kg2625-64-plain/gcc,…` — the guest cells, `<guest>/<gcc\|clang21>` (`gcc` is the guest kernel's era gcc), each guest booted on test1 for its own conformance tests and version controls, one at a time; empty or unset, the default set: the 22 cells of the eleven plain guests, each plain guest's `gcc` cell plus its `clang21` cell where `tests/_fixtures/kmodcov_route_support.json` records that tree's route supported; to run one cell, name it: `KMODCOV_GUEST_CELLS=kg54-64-plain/clang21 make kmodcov`; a debug guest's cell named by hand (`kg54-64/gcc`) builds and runs, but its matrix column is retired, so its records are discarded; each debug base guest also gets one round trip of the library, which this variable does not select; a guest's build tree that is missing is staged just before its cells and removed after them, `KMODCOV_STAGE_TREES=1` by default (a tree prepared from the pinned archive is used as found and never removed, and any other tree already there is refused), while a direct pytest run stages only with `OTTO_KMODCOV_STAGE_TREES=1`); verifies against `schemas/kmodcov_matrix.json` (the {ref}`compatibility matrix <kmodcov-matrix>`) and leaves the tree clean; the release certifies (`make release-kmodcov-matrix`) | test1/test2 and the twenty-eight kmodcov guests behind test1, plus gcc 9–14, clang 18, the 6.8 source tree, docker with the qemu-x86_64 binfmt (`qemu-user-static` with `binfmt-support`) and the provisioned kernel set on the dev VM |
-| `otto_kmodcov` stability and chaos lanes (opt-in, dev VM only) | `make kmodcov-nightly` (`KMODCOV_GUESTS=kg54-64,…`, `KMODCOV_ROUNDS=N`, `KMODCOV_SCENARIOS=full,…`; empty or unset, everything). [What they prove](developing/kmodcov-provisioning.md#what-make-kmodcov-nightly-proves) | the old-kernel guests behind test1 |
+| `otto_kmodcov` stability and chaos lanes (opt-in, dev VM only) | `make kmodcov-nightly` (`KMODCOV_GUESTS=kg54-64,…`, `KMODCOV_ROUNDS=N`, `KMODCOV_SCENARIOS=full,…`; empty or unset, everything; `KMODCOV_COMPILER=clang21`, by default gcc; `KMODCOV_BOOTS=N`, by default 2; `KMODCOV_MEMORY_BOOT=1`). [What they prove](developing/kmodcov-provisioning.md#what-make-kmodcov-nightly-proves) | the old-kernel guests behind test1 |
+| One old kernel's share of a night of `otto_kmodcov` tests, as [a nightly job on GitHub](#the-old-kernels-jobs) runs it; its time limits are for guests on KVM | `make kmodcov-nightly-job KERNEL=kg313-64 PART=gcc` (`PART` is `ordinary`, `gcc` or `clang21`; `WEEKLY=1` for Sunday's form) | that kernel's guests behind test1 |
+| The test runs that job makes, printed and not run | `make kmodcov-nightly-job-legs KERNEL=kg313-64 PART=gcc` | none |
 | Everything (the dev-VM contract) | `make all` | lab VMs |
 | Cross-Python matrix | `make nox-unit` (quick, no VMs) / `make nox` (full on 3.10 + 3.14, trimmed hostless on the middle versions) / `make nox-full` (full, all Pythons) | `nox`/`nox-full` need VMs |
 

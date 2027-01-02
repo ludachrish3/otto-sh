@@ -511,7 +511,9 @@ a lost verdict stops the release: the
 {ref}`kmodcov compatibility matrix <kmodcov-matrix>`, verified by `make kmodcov` and
 certified by `make release-kmodcov-matrix`. The library's stability and chaos lanes,
 `make kmodcov-nightly`, keep records of their own, which no matrix reads
-([what they prove](../developing/kmodcov-provisioning.md#what-make-kmodcov-nightly-proves)).
+([what they prove](../developing/kmodcov-provisioning.md#what-make-kmodcov-nightly-proves)). They run
+[every night on GitHub](../contributing.md#the-old-kernels-jobs), with the tests `make kmodcov` has for the
+guests. No matrix reads those jobs' results either.
 
 `make kmodcov` only verifies: it folds what it measured into a candidate under
 `reports/` (`reports/.kmodcov-matrix-candidate.json`), fails on a downgrade against the

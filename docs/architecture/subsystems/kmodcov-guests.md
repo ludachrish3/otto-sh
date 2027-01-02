@@ -69,8 +69,20 @@ Each kernel has up to three images, and each serves different tests:
 | debug base | `kg2616-64`, ..., `kg617-64` | one short round trip of the library per guest, with the gcc of its build column; the stability lane and every chaos scenario |
 | kernel gcov | `<base>-gcov` | the module-vs-kernel-method comparison, paired with the debug base |
 
-The two lanes are `make kmodcov-nightly`
-([what they prove](../../developing/kmodcov-provisioning.md#what-make-kmodcov-nightly-proves)).
+The two lanes are `make kmodcov-nightly`, and both run with gcc or with clang 21. In short:
+
+- **Stability:** hundreds of rounds of load, use and unload in one boot, each guest with its own
+  number of rounds. Every round's counts must be the same, the kernel log clean, and the memory the
+  kernel lost within the guest's allowance, after the loss of a control boot without the
+  library is taken off. `kg313-64` has a longer boot of its own for the memory. On two plain guests a
+  module that leaks on purpose proves that the memory check sees a leak.
+- **Chaos:** dumps and unloads during races, disk faults and failed allocations. Whether a full disk
+  destroys a valid counter file is luck, so that scenario counts such files and demands none.
+
+The rules and the numbers are under
+[What `make kmodcov-nightly` proves](../../developing/kmodcov-provisioning.md#what-make-kmodcov-nightly-proves).
+Everything in the table also runs every night on GitHub:
+[the old kernels' jobs](../../contributing.md#the-old-kernels-jobs).
 
 A plain image is the base kernel with the debugging options off: no `DEBUG_KERNEL`, no
 debugfs, and no forced module loading. Module symbol versions are on
@@ -170,9 +182,13 @@ CPUs as two sockets (2.6.16 brings up only one CPU of a two-core socket) and an 
 NIC. ACPI stays on: `kg2632-64` calibrates its clock through it. The memory (256 MB
 unless the entry says otherwise) and the kernel command line are the guest's values in
 `scripts/kmodcov_guests/recipe.json`, and the fetch helper's `test1_run_sh` renders each
-guest's `run.sh` from them, so the smoke and `test1` cannot drift apart.
+guest's `run.sh` from them, so the smoke and `test1` cannot drift apart. The accelerator and, on KVM,
+the CPU are chosen when the guests are [installed](#provisioning).
 
 ## Measured on `test1`
+
+These are times of the local bed, where the guests are emulated. On GitHub the guests run on KVM, so
+these times do not hold there.
 
 Measured on 2026-12-14 by `tests/e2e/cov/test_kmodcov_guest_access_e2e.py`, which boots
 each guest through `tests/e2e/cov/_kmodcov_guests.py`. The clock starts on `test1` just
@@ -334,10 +350,10 @@ differs (written beside it under a temporary name, then renamed), adds only miss
 TAPs (and refuses a device of a TAP's name that is not a tap owned by `vagrant`), writes
 the unit and reloads systemd. It enables and starts no guest: the script's `start` checks that
 every guest is installed, for the accelerator asked for, and makes the TAPs. The suite refuses to start a
-guest whose installed kernel image is not the one its own checkout pins.
+guest whose installed kernel image or initramfs is not the one its own checkout pins.
 
-These checks have three limits. The suite hashes the image before the start and again after
-the login, so it cannot see an image that was replaced and put back between the two. A module
+These checks have three limits. The suite hashes both files before the start and again after
+the login, so it cannot see one that was replaced and put back between the two. A module
 build tree is checked before a build uses it, so one that a provisioning run by hand replaces
 after that is not detected. A lane that stages its build trees clears the trees it asked the
 script for, so a tree that a run by hand prepared in that moment is cleared with them.
