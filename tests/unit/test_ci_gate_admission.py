@@ -60,15 +60,12 @@ def test_gate_admission_runs_on_every_event_and_polls_only_when_it_awaits_the_st
     assert len(noop) == 1
 
 
-def test_each_push_to_main_has_its_own_run_and_a_pull_request_keeps_only_its_newest():
-    """In one group for all of main, a landing's run would wait for the one before it, and
-    GitHub would drop all but the newest of the waiting ones."""
-    pull_request = "github.event_name == 'pull_request'"
+def test_a_newer_commit_cancels_the_run_before_it_but_no_run_started_again_cancels_the_newest():
+    """A run on main that is started again tests one older landing, beside the newest one's run."""
+    newest = "(github.event_name == 'pull_request' || github.run_attempt == 1)"
     assert CI["concurrency"] == {
-        "group": "ci-${{ github.workflow }}-${{ "
-        + pull_request
-        + " && github.ref || github.sha }}",
-        "cancel-in-progress": "${{ " + pull_request + " }}",
+        "group": "ci-${{ github.workflow }}-${{ " + newest + " && github.ref || github.run_id }}",
+        "cancel-in-progress": True,
     }
 
 
@@ -93,7 +90,7 @@ def test_only_a_pull_request_dependabot_did_not_author_awaits_the_status():
         "a run started again would skip what failed"
     )
     others = [s["if"] for s in job["steps"] if s["if"] != asks]
-    assert set(others) == {SKIPS, AWAITS}
+    assert set(others) == {SKIPS, AWAITS, "github.event_name == 'push'"}
     assert "local-gate" in _required()
 
 
@@ -112,7 +109,11 @@ def test_an_issue_is_filed_only_for_a_failed_run_on_main(workflow):
     """A pull request's checks run on ``refs/pull/<n>/merge`` and a hand-dispatched run on
     its own branch; only a red ``main`` is worth an issue, in every workflow that files one.
     """
-    assert workflow["jobs"]["report-failure"]["if"] == MAIN_ONLY_REPORT
+    condition = workflow["jobs"]["report-failure"]["if"]
+    if workflow is CI:  # a newer landing cancels a run, and its certificate jobs are then red
+        condition = condition.replace(" && !cancelled()", "", 1)
+        assert condition != workflow["jobs"]["report-failure"]["if"]
+    assert condition == MAIN_ONLY_REPORT
 
 
 def test_every_required_context_but_the_status_and_the_approval_is_a_declared_job():
@@ -531,7 +532,7 @@ def test_the_budget_scope_job_asks_gate_scope_and_the_delta_s_base_tag_verb_and_
     job = CI["jobs"]["budget-scope"]
     assert job["needs"] == ["gate-admission"]
     assert set(job["outputs"]) == {
-        *("run", "every_python", "host_record", "tag", "base", "head", "trusted")
+        *("run", "every_python", "host_record", "tag", "base", "since", "head", "trusted")
     }
     runs = "\n".join(_step_runs(job))
     # gate_scope imports gate_stamp_common, which imports tomli on 3.10, and
@@ -632,13 +633,15 @@ def test_the_middle_pythons_follow_a_red_end_or_a_change_that_needs_every_python
 def test_each_scope_answer_comes_from_its_own_question_and_a_push_measures_every_python(
     tmp_path, event, yes, answers
 ):
-    """The step is run with a ``uv`` that says yes to the one question *yes*."""
+    """The step is run with a ``uv`` that says yes to the one question *yes*,
+    asked since the green commit."""
     job = CI["jobs"]["budget-scope"]
     [step] = [s for s in job["steps"] if s.get("id") == "scope"]
     assert step["env"]["EVENT_NAME"] == "${{ github.event_name }}"
     uv = tmp_path / "uv"
     uv.write_text(
-        f'#!/bin/sh\ncase " $* " in *" {yes} "*) echo run=true ;; *) echo run=false ;; esac\n'
+        f'#!/bin/sh\ncase " $* " in *" {yes} --base green "*) echo run=true ;;\n'
+        "*) echo run=false ;; esac\n"
     )
     uv.chmod(0o755)
     output = tmp_path / "output"
@@ -646,7 +649,8 @@ def test_each_scope_answer_comes_from_its_own_question_and_a_push_measures_every
         "PATH": f"{tmp_path}:/usr/bin:/bin",
         "GITHUB_OUTPUT": str(output),
         "EVENT_NAME": event,
-        "BASE": "a",
+        "BASE": "the commit before",
+        "SINCE": "green",
         "HEAD": "b",
     }
     subprocess.run(["bash", "-e", "-c", step["run"]], env=env, check=True)

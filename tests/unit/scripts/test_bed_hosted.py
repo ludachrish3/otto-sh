@@ -986,7 +986,7 @@ def _bed_scope(
 ):
     """Run the steps of ``bed-scope``, given the range budget-scope made and the event."""
     context = {
-        "needs.budget-scope.outputs.base": base,
+        "needs.budget-scope.outputs.since": base,
         "needs.budget-scope.outputs.head": head,
         "needs.budget-scope.outputs.trusted": base if trusted is None else trusted,
         "github.event_name": event,
@@ -994,11 +994,13 @@ def _bed_scope(
     return _run_steps("bed-scope", tmp_path, repo, context, clone=True)
 
 
-def _budget_scope(tmp_path: Path, repo: Path, before: str, head: str):
-    """Run the steps of ``budget-scope`` for a push of *head* over *before*."""
+def _budget_scope(tmp_path: Path, repo: Path, before: str, head: str, since: "str | None" = None):
+    """Run the steps of ``budget-scope`` for a push of *head* over *before*, a green commit or,
+    with *since*, one whose run was cancelled after that green one."""
     context = {
         "github.event_name": "push",
         "github.event.before": before,
+        "needs.gate-admission.outputs.since": since or before,
         "github.sha": head,
     }
     return _run_steps("budget-scope", tmp_path, repo, context)
@@ -1052,7 +1054,7 @@ def _the_bed_job(tmp_path: Path, repo: Path, outputs: "dict[str, str]", **result
     context = {f"needs.bed-scope.outputs.{k}": v for k, v in outputs.items()}
     for need in ("gate-admission", "budget-scope", "bed-scope", "bed-lanes"):
         context[f"needs.{need}.result"] = results.get(need.replace("-", "_"), "success")
-    context["needs.budget-scope.outputs.base"] = base
+    context["needs.budget-scope.outputs.since"] = base
     context["needs.budget-scope.outputs.trusted"] = results.pop("budget_trusted", base)
     context["needs.budget-scope.outputs.head"] = head
     context["github.event_name"] = event
@@ -1230,6 +1232,20 @@ def test_a_head_that_forges_the_output_lines_of_budget_scope_cannot_choose_the_b
     _ran(scoped, out)
     assert json.loads(out["run"]) == [UNIX]
     assert _the_bed_job(tmp_path, repo, out, budget_base=budget["base"]).returncode == 1
+
+
+def test_the_lanes_of_a_landing_whose_run_was_cancelled_run_for_the_newest_landing(tmp_path):
+    """Its files count since main's last green commit; the budget's release does not move back."""
+    repo, green, cancelled = _scratch(tmp_path)
+    _git(repo, "commit", "-q", "--allow-empty", "-m", "the newest landing reaches no lane")
+    newest = _git(repo, "rev-parse", "HEAD").strip()
+    for since, lanes in ((green, [UNIX]), (None, [])):
+        done, budget = _budget_scope(tmp_path, repo, cancelled, newest, since)
+        assert done[0].returncode == 0, done[0].stderr
+        assert (budget["base"], budget["trusted"]) == (cancelled, cancelled)
+        scoped, out = _bed_scope(tmp_path, repo, budget["since"], newest, trusted=cancelled)
+        _ran(scoped, out)
+        assert json.loads(out["run"]) == lanes
 
 
 def test_a_head_whose_needed_rewrites_the_bases_checkout_is_still_held_to_the_bases_list(tmp_path):
@@ -1446,7 +1462,12 @@ def test_the_range_step_gives_the_main_commit_the_run_was_merged_with_as_trusted
     done, out = _run_steps("budget-scope", tmp_path, repo, _pull_request(trusted, head, merged))
     assert done[0].returncode == 0, done[0].stderr
     assert (out["base"], out["head"], out["trusted"]) == (base, head, trusted)
-    pushed = {"github.event_name": "push", "github.event.before": base, "github.sha": head}
+    pushed = {
+        "github.event_name": "push",
+        "github.event.before": base,
+        "needs.gate-admission.outputs.since": base,
+        "github.sha": head,
+    }
     done, out = _run_steps("budget-scope", tmp_path, repo, pushed)
     assert (out["base"], out["trusted"]) == (base, base)
 

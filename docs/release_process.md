@@ -116,7 +116,9 @@ does not ship a bound below a version that was already out.
         release again once that run finishes;
       - `main's CI on <sha> is not green: <failed jobs>; <run url>`: fix
         `main` through a pull request (or re-run a job that failed for a
-        reason outside the tree), then branch from the new tip;
+        reason outside the tree), then branch from the new tip. With `it was
+        cancelled; start that run again`, a newer landing cancelled the run:
+        start it again and wait for it;
       - `main's CI on <sha> cannot be read: …`: usually `gh` auth or the
         network; fix it and run again.
 

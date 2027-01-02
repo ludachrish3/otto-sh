@@ -704,6 +704,8 @@ def judge_run(
             pending = True
         elif job.get("conclusion") != "success":
             detail.append(f"{name}: {job.get('conclusion')}")
+    if detail and run_done and view.get("conclusion") == "cancelled":  # by a newer landing
+        detail = ["it was cancelled; start that run again"]
     others = {job.get("conclusion") for name, job in jobs.items() if name != ADMISSION_JOB}
     skipped = run_done and view.get("conclusion") == "success" and others == {"skipped"}
     green = not detail and not pending

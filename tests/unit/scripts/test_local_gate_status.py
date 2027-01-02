@@ -289,6 +289,18 @@ def test_ci_verdict_reports_a_missing_context_a_pending_job_and_a_failure():
     assert v.detail == ["tests_hostless-3.10: no job", "lint-python: failure"]
 
 
+CANCELLED = {"conclusion": "cancelled"}
+
+
+def test_a_run_that_a_newer_landing_cancelled_says_how_to_get_its_verdict():
+    """The release reads it for its own commit, which is not the newest once something lands."""
+    view = json.loads(_jobs(**{"lint-python": "cancelled"}))
+    gh = fg.scripted_gh([fg.GhReply(["run", "view"], stdout=json.dumps({**view, **CANCELLED}))])
+    v = lgs.judge_run("o/r", 1, "u", REQ, gh=gh)
+    assert (v.green, v.pending) == (False, False)
+    assert v.detail == ["it was cancelled; start that run again"]
+
+
 @pytest.mark.parametrize(
     ("run", "jobs", "skipped"),
     [

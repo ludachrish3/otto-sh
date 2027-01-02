@@ -1,7 +1,8 @@
 """Whether a pull request's CI run already tested exactly what landed, so ``main`` need not again.
 
 ``ci.yml`` asks first on every push to ``main`` (job ``gate-admission``) and skips every other job
-when there is such a run. All or nothing: whatever differs, or cannot be read, runs every job.
+when there is such a run and the commit before the push is green too. All or nothing: whatever
+differs, or cannot be read, runs every job.
 The release asks the same question about a run that skipped its jobs
 (``release_record.read_verdict``).
 
@@ -113,6 +114,7 @@ def main(argv: "list[str] | None" = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--repo-slug", required=True)
     parser.add_argument("--before", required=True, help="the commit main was at before the push")
+    parser.add_argument("--since", required=True, help="main's last green commit (main_since.py)")
     args = parser.parse_args(argv)
     try:
         repo = Path.cwd()
@@ -121,10 +123,12 @@ def main(argv: "list[str] | None" = None) -> int:
     except (NotTestedError, OSError) as exc:
         print(f"every job runs: {exc}", file=sys.stderr)
         return 0
-    if base == args.before:
-        print(f"tested_by={run['html_url']}")
-    else:
+    if base != args.before:
         print(f"every job runs: main was at {args.before[:12]}, not {base[:12]}", file=sys.stderr)
+    elif base != args.since:  # its run may not have tested what it changed
+        print(f"every job runs: no green run of {base[:12]} was found", file=sys.stderr)
+    else:
+        print(f"tested_by={run['html_url']}")
     return 0
 
 

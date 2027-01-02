@@ -1315,7 +1315,7 @@ jobs:
 
       # scripts/ci_failure_report.py names the jobs that did not pass, each with
       # its first failing line, the last green nightly and the commits since
-      # (#799). No `--before`: several landings sit between two nightlies, so
+      # (#799). No `--landing`: several landings sit between two nightlies, so
       # the report attributes nothing and suggests no revert. It runs on the
       # runner's own Python with nothing installed, and it writes a report
       # whatever GitHub answers; the fallback below is for the script itself
